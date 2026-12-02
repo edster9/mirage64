@@ -51,7 +51,14 @@ public:
         top_->clk = 1;
         top_->eval();         // rising edge: all `always @(posedge clk)` blocks run
         ++cycles_;
-        if (cpu_moves) ++cpu_cycles_;                            // the 6502 just took one step
+        if (cpu_moves) {                                        // the 6502 just took one step
+            ++cpu_cycles_;
+            if (root_->system_top__DOT__cpu__DOT__state == kStateDecode) {
+                // A new instruction starts. (The core's PC is already one past the opcode.)
+                instr_pc_ = uint16_t(root_->system_top__DOT__cpu__DOT__PC - 1);
+                ++instructions_;
+            }
+        }
         monitor_.Sample(top_->vga_hsync, top_->vga_vsync,
                         top_->vga_r, top_->vga_g, top_->vga_b);
     }
@@ -76,6 +83,27 @@ public:
     }
     static constexpr uint8_t kStateDecode = 12;
 
+    // Run until the CPU "traps": executes the same instruction address several
+    // times in a row (JMP * or a branch to itself). That's how 6502 test programs
+    // signal "done" or "failed here". Gives up after max_cpu_cycles.
+    struct TrapResult {
+        bool trapped = false;
+        uint16_t pc = 0;          // the trap address
+        uint64_t cpu_cycles = 0, instructions = 0;
+    };
+    TrapResult RunUntilTrap(uint64_t max_cpu_cycles);
+
+    // Run up to `clocks` master clocks, but stop as soon as a NEW instruction
+    // starts at address `bp` (a breakpoint). Returns true if it stopped there.
+    bool RunUntilBreak(uint64_t clocks, uint16_t bp) {
+        for (uint64_t i = 0; i < clocks; ++i) {
+            const uint64_t before = instructions_;
+            Tick();
+            if (instructions_ != before && instr_pc_ == bp) return true;
+        }
+        return false;
+    }
+
     // ---- Pins ----------------------------------------------------------------
     void SetSwitches(uint8_t sw) { top_->sw = sw & 7; }
     uint8_t Switches() const { return top_->sw; }
@@ -87,6 +115,8 @@ public:
     // ---- Debug probes (read-only, simulation only) ---------------------------
     CpuState Cpu() const;
     uint64_t CpuCycles() const { return cpu_cycles_; }
+    uint64_t Instructions() const { return instructions_; }
+    uint16_t InstrPc() const { return instr_pc_; }   // address of the instruction now executing
     uint8_t CpuSpeed() const { return root_->system_top__DOT__cpu_speed; }
     // What the CPU would read at `addr` (ROM at $E000+, RAM elsewhere; the I/O
     // page shows the RAM underneath, since reading registers could change them).
@@ -103,6 +133,8 @@ private:
     VgaMonitor monitor_{kClockHz};
     uint64_t cycles_ = 0;
     uint64_t cpu_cycles_ = 0;
+    uint64_t instructions_ = 0;
+    uint16_t instr_pc_ = 0;
 };
 
 // Headless tools (no window): used by `--bench` and `--screenshot`.

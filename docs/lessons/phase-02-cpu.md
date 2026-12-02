@@ -1,4 +1,4 @@
-# Lesson 2 — The 6502 Joins the Board (part 1)
+# Lesson 2 — The 6502 Joins the Board
 
 **Goal of this part:** put a real 6502 CPU on the motherboard with RAM, ROM and a few hardware registers, build its
 first program with cc65, and watch it run in a debugger.
@@ -6,7 +6,8 @@ first program with cc65, and watch it run in a debugger.
 ✅ **Milestone:** the 6502 boots from ROM, copies "HELLO FROM THE MIRAGE 64!" into RAM, and counts in binary on 8 LEDs.
 Flipping SW1/SW0 changes the CPU speed live.
 
-*(Part 2: Klaus Dormann's CPU test suite, a disassembler, and breakpoints.)*
+✅ **Milestone (part 2):** the CPU passes Klaus Dormann's full 6502 functional test, and the debugger shows a labelled
+disassembly and stops at breakpoints.
 
 ---
 
@@ -165,3 +166,97 @@ make bench                        # benchmark at all 4 CPU speeds
 3. Change the greeting in `sw/rom/main.s`, run `make run`. (The ROM rebuilds automatically.)
 4. Change the program to count *down* on the LEDs, or to show the switches on the LEDs (`LDA SWITCHES / STA LEDS`).
 5. Write `3` to SPEED at the start of `reset` and predict the LED rate.
+
+---
+
+# Part 2 — Proving the CPU, and a real debugger
+
+## 11. Klaus Dormann's functional test: `make test-cpu`
+
+The standard torture test for any 6502 (`third_party/6502_tests`, GPL-3.0, pinned as a git submodule). It runs every
+documented instruction in every addressing mode, checks every flag, decimal (BCD) arithmetic, the stack, `BRK`/`RTI`.
+On an error it stops in a tight loop **at the failing test**; if everything passes, it loops at `$3469`.
+
+The prebuilt image is a full 64 KB memory snapshot. We run it on a **test build of the same hardware**:
+
+| | Normal build | Test build |
+|---|---|---|
+| RAM at power-on | empty | the 64 KB image (`RAM_FILE` parameter) |
+| ROM | `sw/rom` program | the image's top 8 KB, reset vector patched to `$0400` |
+| CPU speed after reset | 0 (3.15 MHz) | 3 (25.2 MHz) (`RESET_SPEED` parameter) |
+
+Why patch the reset vector? The image's own reset vector points to `res_trap`, a trap that catches *unexpected* resets
+mid-test. The readme says to start at `$0400`. On real chips you'd burn a boot ROM that jumps there, which is the same
+thing.
+
+`RunUntilTrap()` runs until the same instruction address executes 3 times in a row (`JMP *`), then compares it with the
+success address.
+
+**Result:**
+
+```text
+Trapped at $3469 after 30646180 instructions, 96241379 CPU cycles
+  = 3.82 s on a real Mirage 64 at 25.2 MHz, 30.58 s at 3.15 MHz;  simulated in 7.00 s
+PASS
+```
+
+Another strict-width lesson: `-GRESET_SPEED=3` passes a 32-bit number into a 2-bit parameter, and Verilator refused.
+`-GRESET_SPEED=2'd3` says exactly what we mean.
+
+## 12. The disassembler (`sim/common/disasm.cpp`)
+
+Every 6502 instruction is an opcode byte plus 0–2 operand bytes. **The opcode alone decides both the mnemonic and the
+addressing mode**, and the mode decides how many bytes follow and how to print them. That's 151 documented opcodes and 13
+modes:
+
+| Mode | Example | Bytes |
+|---|---|---|
+| implied / accumulator | `INX`, `ASL A` | 1 |
+| immediate | `LDA #$FF` | 2 |
+| zero page (,X / ,Y) | `LDA $12`, `LDA $12,X` | 2 |
+| absolute (,X / ,Y) | `LDA $1234`, `STA $0200,X` | 3 |
+| indirect | `JMP ($1234)` | 3 |
+| indexed indirect / indirect indexed | `LDA ($12,X)`, `LDA ($12),Y` | 2 |
+| relative (branches) | `BNE @inner`: signed offset from the *next* instruction | 2 |
+
+**Labels:** the ROM build now uses `ca65 -g` (debug info) and `ld65 -Ln build/sw/rom.lbl` (a label file, one line per
+label: `al 00E023 .delay`). The debugger loads it plus the register names in `mirage64.inc`, so it shows
+`JSR delay` and `INC LEDS` instead of `JSR $E023` and `INC $D600`.
+
+**A limitation worth seeing:** after `RTI` the listing runs into `greeting:` and decodes "HELLO…" as nonsense
+instructions (`PHA`, `EOR $4C`, `JMP $204F`). Bytes don't say whether they are code or data; only the programmer knows.
+
+## 13. Breakpoints
+
+"Stop at" + an address (or pick a label from the list). `Machine::RunUntilBreak()` stops the moment a **new**
+instruction starts at that address, *before* executing it. Pressing Running again continues and stops at the next visit.
+
+In the native build the simulation thread pauses itself immediately on a hit (it doesn't wait for the GUI thread, which
+might be 16 ms away), and tells the GUI through a hit counter.
+
+**Cycle-exact proof:** with a breakpoint at `delay`, consecutive stops are **329,248 CPU cycles** apart. Counted by hand
+from the 6502 cycle table:
+
+```text
+inner:  (DEY 2 + BNE taken 3) × 256 − 1 (last BNE not taken)        =   1,279
+outer:  (LDY# 2 + 1,279 + DEX 2 + BNE 3) × 256 − 1                  = 329,215
+        LDX# 2 + RTS 6 + JSR 6                                      =      14
+loop:   LDA abs 4 + AND# 2 + STA abs 4 + INC abs 6 + JMP 3          =      19
+                                                                     ─────────
+                                                                      329,248  ✓
+```
+
+## 14. Try it yourself (part 2)
+
+```sh
+make test-cpu                     # the full CPU torture test: PASS
+make run
+```
+
+1. In the CPU panel, set **Stop at** → `delay` and tick it. The CPU stops; each press of *Running* advances the LEDs by
+   exactly one.
+2. While stopped, use **Step instruction** and watch the `>` marker walk through the disassembly.
+3. Break at `@copy` right after **Reset**: watch X and the greeting build up one letter per stop.
+4. Break the CPU on purpose (in a scratch copy!): in `rtl/cpu/ALU.v`, change one operator, then run `make test-cpu` and
+   see it trap at a failing test. Look up that address in
+   `third_party/6502_tests/bin_files/6502_functional_test.lst` to see *which* test caught it. Then undo the change.

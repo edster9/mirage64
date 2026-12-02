@@ -34,6 +34,7 @@ struct App {
     SDL_Texture* screen = nullptr;
     int tex_w = 640, tex_h = 480;
     Machine* machine = nullptr;
+    Symbols syms;
     UiControls controls;
     UiSnapshot snap;
     uint64_t shown_serial = ~0ull;
@@ -58,7 +59,19 @@ static void Frame(void* arg) {
     auto now = Clock::now();
     double dt = std::min(Seconds(now - a.last_frame).count(), 0.1);
     a.last_frame = now;
-    if (a.controls.running) {
+    if (a.controls.running && a.controls.bp_enabled) {
+        const auto deadline = now + std::chrono::milliseconds(12);
+        const uint64_t target = a.controls.throttle ? uint64_t(kClockHz * dt) : UINT64_MAX;
+        uint64_t done = 0;
+        while (done < target && Clock::now() < deadline) {
+            if (m.RunUntilBreak(4096, a.controls.bp_addr)) {   // breakpoint: pause
+                a.controls.running = false;
+                ++a.snap.break_hits;
+                break;
+            }
+            done += 4096;
+        }
+    } else if (a.controls.running) {
         const uint64_t target = a.controls.throttle ? uint64_t(kClockHz * dt) : UINT64_MAX;
         const auto deadline = now + std::chrono::milliseconds(12);
         uint64_t done = 0;
@@ -82,7 +95,7 @@ static void Frame(void* arg) {
         a.cpu_cycles0 = m.CpuCycles();
         a.speed_t0 = Clock::now();
     }
-    FillSnapshot(m, a.controls.mem_addr, a.snap);
+    FillSnapshot(m, a.controls.mem_addr, a.snap, &a.syms);
 
     // ---- New monitor picture? Upload it -------------------------------------
     if (m.Monitor().FrameSerial() != a.shown_serial) {
@@ -103,7 +116,7 @@ static void Frame(void* arg) {
     ImGui::NewFrame();
     DrawMonitorPanel(ImTextureID(intptr_t(a.screen)), a.tex_w, a.tex_h, a.snap.monitor);
     DrawBoardPanel(a.controls, a.snap);
-    DrawCpuPanel(a.snap);
+    DrawCpuPanel(a.controls, a.snap, &a.syms);
     DrawMemoryPanel(a.controls, a.snap);
     ImGui::Render();
     SDL_SetRenderDrawColor(a.renderer, 18, 18, 24, 255);
@@ -132,6 +145,7 @@ int main(int argc, char** argv) {
     ImGui_ImplSDLRenderer2_Init(app.renderer);
     SetDefaultLayout(float(win_w), float(win_h));
 
+    LoadSymbols(app.syms, "/rom.lbl", "/mirage64.inc");   // files embedded in the page
     app.machine = new Machine(argc, argv);
     app.machine->Reset();
 

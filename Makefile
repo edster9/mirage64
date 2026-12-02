@@ -14,6 +14,7 @@
 #   make serve        serve build/web at http://localhost:8064 (open in Windows browser)
 #   make web-bench    WebAssembly speed test under Node.js (no browser)
 #
+#   make test-cpu     run Klaus Dormann's 6502 functional test on the hardware (PASS/FAIL)
 #   make lint         strict Verilog check with Verilator (-Wall)
 #   make synth        would this build on an FPGA? Yosys synthesis for Gowin + stats
 #   make clean        delete everything generated (the build/ folder)
@@ -37,6 +38,7 @@ EXE       := mirage64
 # ---- 6502 software ----------------------------------------------------------
 # ca65 (assembler) -> ld65 (linker, placed by rom.cfg) -> 8 KB binary -> hex text
 # ($readmemh wants one hex byte per line: `xxd -p -c1` does exactly that).
+# -g + -Ln: debug info and a label file (rom.lbl) so the debugger can show names.
 SW_BUILD  := $(BUILD)/sw
 ROM_SRC   := $(wildcard sw/rom/*.s)
 ROM_HEX   := $(abspath $(SW_BUILD)/rom.hex)
@@ -81,7 +83,7 @@ VERILATOR_FLAGS := --cc --exe --build -j 0 $(VERILATOR_OPTS) '-GROM_FILE="$(ROM_
                    -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(NATIVE_OPT) $(SDL_LIBS) -pthread"
 
-.PHONY: all rom sim run bench screenshots web web-bench serve lint synth clean check-env check-emcc
+.PHONY: all rom sim run bench screenshots web web-bench serve test-cpu lint synth clean check-env check-emcc
 
 all: sim
 
@@ -91,8 +93,8 @@ rom: $(SW_BUILD)/rom.hex
 $(SW_BUILD)/rom.hex: $(ROM_SRC) sw/rom/rom.cfg $(wildcard sw/include/*.inc)
 	@command -v ca65 >/dev/null || { echo "ca65 not found — run: source ~/projects/electronics/env.sh"; exit 1; }
 	@mkdir -p $(SW_BUILD)
-	ca65 -I sw/include -l $(SW_BUILD)/main.lst -o $(SW_BUILD)/main.o sw/rom/main.s
-	ld65 -C sw/rom/rom.cfg -m $(SW_BUILD)/rom.map -o $(SW_BUILD)/rom.bin $(SW_BUILD)/main.o
+	ca65 -g -I sw/include -l $(SW_BUILD)/main.lst -o $(SW_BUILD)/main.o sw/rom/main.s
+	ld65 -C sw/rom/rom.cfg -m $(SW_BUILD)/rom.map -Ln $(SW_BUILD)/rom.lbl -o $(SW_BUILD)/rom.bin $(SW_BUILD)/main.o
 	xxd -p -c1 $(SW_BUILD)/rom.bin > $@
 	@echo "ROM: $(SW_BUILD)/rom.bin ($$(wc -c < $(SW_BUILD)/rom.bin) bytes), listing in $(SW_BUILD)/main.lst"
 
@@ -129,7 +131,8 @@ VL_DEFINES  := -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=
 #  Linux headers happen to pull it in indirectly, Emscripten's don't.)
 EM_FLAGS    = -O3 -flto -std=c++17 -include cstdint $(VL_DEFINES) -I$(WEB)/vobj -I$(VL_INC) -I$(VL_INC)/vltstd \
               -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends -sUSE_SDL=2 -sALLOW_MEMORY_GROWTH=1 \
-              --embed-file $(SW_BUILD)/rom.hex@/rom.hex
+              --embed-file $(SW_BUILD)/rom.hex@/rom.hex --embed-file $(SW_BUILD)/rom.lbl@/rom.lbl \
+              --embed-file sw/include/mirage64.inc@/mirage64.inc
 
 $(WEB)/vobj/Vsystem_top.h: $(RTL) $(VLT)
 	@mkdir -p $(WEB)/vobj
@@ -150,6 +153,36 @@ web-bench: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h
 serve:
 	@echo "Open http://localhost:8064 in your Windows browser (Ctrl+C to stop)"
 	python3 -m http.server 8064 --directory $(WEB)
+
+# ----------------------------------------------------------------- tests ----
+# Klaus Dormann's 6502 functional test (third_party/6502_tests, GPL-3.0).
+# The prebuilt image is a full 64 KB memory snapshot. A "test build" of the
+# SAME hardware: RAM preloaded with the image, ROM = its top 8 KB with the reset
+# vector ($FFFC) patched to the test's start ($0400), CPU powering up at 25 MHz.
+# Passing = the CPU ends up looping at the success address $3469.
+TEST         := $(BUILD)/test
+DORMANN_BIN  := third_party/6502_tests/bin_files/6502_functional_test.bin
+DORMANN_PASS := 3469
+
+$(TEST)/dormann_ram.hex: $(DORMANN_BIN)
+	@mkdir -p $(TEST)
+	xxd -p -c1 $< > $@
+
+$(TEST)/dormann_rom.hex: $(DORMANN_BIN)
+	@mkdir -p $(TEST)
+	dd if=$< of=$(TEST)/dormann_rom.bin bs=1 skip=$$((0xE000)) count=$$((0x2000)) status=none
+	printf '\000\004' | dd of=$(TEST)/dormann_rom.bin bs=1 seek=$$((0x1FFC)) conv=notrunc status=none
+	xxd -p -c1 $(TEST)/dormann_rom.bin > $@
+
+test-cpu: check-env $(TEST)/dormann_ram.hex $(TEST)/dormann_rom.hex
+	@mkdir -p $(TEST)/obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
+	  '-GROM_FILE="$(abspath $(TEST)/dormann_rom.hex)"' '-GRAM_FILE="$(abspath $(TEST)/dormann_ram.hex)"' \
+	  "-GRESET_SPEED=2'd3" --Mdir $(TEST)/obj -o cpu_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/cpu_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
+	./$(TEST)/obj/cpu_test --expect $(DORMANN_PASS)
 
 # ---------------------------------------------------------------- checks ----
 lint: check-env

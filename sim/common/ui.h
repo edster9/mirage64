@@ -10,6 +10,9 @@
 
 #include <cstdint>
 
+#include <vector>
+
+#include "disasm.h"
 #include "imgui.h"
 #include "machine.h"        // CpuState
 #include "vga_monitor.h"
@@ -24,6 +27,8 @@ struct UiControls {
     int step_instr = 0;           //   ... whole 6502 instructions
     int switches = 0;             // the 3 board switches (0..7)
     uint16_t mem_addr = 0x0200;   // memory viewer start address
+    bool bp_enabled = false;      // breakpoint on?
+    uint16_t bp_addr = 0xE000;    // ... stop when an instruction starts here
 };
 
 // What the machine is doing (read by the panels).
@@ -41,6 +46,11 @@ struct UiSnapshot {
 
     uint16_t mem_base = 0;        // memory viewer: 256 bytes from mem_base
     uint8_t mem[256] = {};
+
+    uint16_t instr_pc = 0;        // address of the instruction now executing
+    uint64_t instructions = 0;
+    std::vector<DisasmLine> disasm;   // listing from instr_pc onward
+    uint64_t break_hits = 0;      // goes up each time the breakpoint stops the CPU
 };
 
 // Shared by both front-ends ------------------------------------------------------
@@ -48,10 +58,13 @@ struct UiSnapshot {
 void RunStepRequests(Machine& m, uint64_t clocks, int cpu_cycles, int instructions);
 // Copy the machine's state into a snapshot (everything except the measured
 // speeds speed_hz / cpu_hz, which the GUI computes from cycle counts over time).
-void FillSnapshot(const Machine& m, uint16_t mem_addr, UiSnapshot& s);
+void FillSnapshot(const Machine& m, uint16_t mem_addr, UiSnapshot& s, const Symbols* syms);
+
+// Load labels (build/sw/rom.lbl) and hardware names (sw/include/mirage64.inc).
+void LoadSymbols(Symbols& syms, const std::string& rom_lbl, const std::string& inc_file);
 
 void DrawBoardPanel(UiControls& c, const UiSnapshot& s);
-void DrawCpuPanel(const UiSnapshot& s);
+void DrawCpuPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms);
 void DrawMemoryPanel(UiControls& c, const UiSnapshot& s);
 
 // `texture` holds the monitor picture (w x h). Shown scaled to fit, 4:3.

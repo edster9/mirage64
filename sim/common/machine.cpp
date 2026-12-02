@@ -67,6 +67,29 @@ bool Machine::SaveScreenshot(const std::string& path) const {
     return true;
 }
 
+Machine::TrapResult Machine::RunUntilTrap(uint64_t max_cpu_cycles) {
+    TrapResult r;
+    const uint64_t c0 = cpu_cycles_, i0 = instructions_;
+    uint64_t seen = instructions_;
+    uint16_t last_pc = 0xFFFF;
+    int repeats = 0;
+    while (cpu_cycles_ - c0 < max_cpu_cycles) {
+        Tick();
+        if (instructions_ == seen) continue;          // no new instruction this clock
+        seen = instructions_;
+        if (instr_pc_ == last_pc) {
+            if (++repeats >= 3) { r.trapped = true; break; }
+        } else {
+            last_pc = instr_pc_;
+            repeats = 0;
+        }
+    }
+    r.pc = instr_pc_;
+    r.cpu_cycles = cpu_cycles_ - c0;
+    r.instructions = instructions_ - i0;
+    return r;
+}
+
 // `--bench [--switches N]`: simulate 3 seconds of hardware time, no window, and report speed.
 int RunBenchmark(int argc, char** argv, int switches) {
     Machine m(argc, argv);

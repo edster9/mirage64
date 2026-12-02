@@ -22,7 +22,9 @@
 `default_nettype none
 
 module system_top #(
-    parameter ROM_FILE = "build/sw/rom.hex"   // 8 KB ROM image (made by `make rom`)
+    parameter ROM_FILE = "build/sw/rom.hex",  // 8 KB ROM image (made by `make rom`)
+    parameter RAM_FILE = "",                  // optional RAM contents at power-on (test builds)
+    parameter [1:0] RESET_SPEED = 2'd0        // CPU speed after reset (0 = 3.15 MHz; tests use 3)
 ) (
     input  wire       clk,        // master clock: 25.175 MHz (the VGA pixel clock)
     input  wire       reset,      // active-high: while 1, the board is held in reset
@@ -116,7 +118,7 @@ module system_top #(
     //      writes to $E000-$FFFF (the RAM "under" the ROM).
     wire [7:0] ram_dout;
 
-    ram #(.ADDR_BITS(16)) ram (
+    ram #(.ADDR_BITS(16), .INIT_FILE(RAM_FILE)) ram (
         .clk  (clk),
         .en   (cpu_ce),
         .addr (cpu_addr),
@@ -138,7 +140,7 @@ module system_top #(
     // ---- System registers at $D600
     wire [7:0] sysctl_dout;
 
-    sysctl sysctl (
+    sysctl #(.RESET_SPEED(RESET_SPEED)) sysctl (
         .clk      (clk),
         .reset    (reset),
         .en       (cpu_ce),

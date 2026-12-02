@@ -56,8 +56,9 @@ struct Shared {
 // --------------------------------------------------------------------------
 // The simulation thread: the "hardware" lives here.
 // --------------------------------------------------------------------------
-static void SimThread(Shared& sh, int argc, char** argv) {
+static void SimThread(Shared& sh, const Symbols& syms, int argc, char** argv) {
     Machine m(argc, argv);
+    uint64_t break_hits = 0;
     m.Reset();
 
     // Throttling: remember a starting point (wall time + cycle count) and
@@ -84,7 +85,14 @@ static void SimThread(Shared& sh, int argc, char** argv) {
         if (do_reset) m.Reset();
 
         // 2. Run the clock.
-        if (c.running) {
+        if (c.running && c.bp_enabled) {
+            if (m.RunUntilBreak(kBatch, c.bp_addr)) {
+                // Breakpoint! Pause right here, in this thread, before running on.
+                ++break_hits;
+                std::lock_guard<std::mutex> lock(sh.mtx);
+                sh.controls.running = false;
+            }
+        } else if (c.running) {
             m.Run(kBatch);
         } else if (c.step_cycles || c.step_cpu || c.step_instr) {
             RunStepRequests(m, c.step_cycles, c.step_cpu, c.step_instr);
@@ -112,7 +120,8 @@ static void SimThread(Shared& sh, int argc, char** argv) {
 
         // 4. Publish what the GUI needs.
         std::lock_guard<std::mutex> lock(sh.mtx);
-        FillSnapshot(m, c.mem_addr, sh.snapshot);
+        FillSnapshot(m, c.mem_addr, sh.snapshot, &syms);
+        sh.snapshot.break_hits = break_hits;
         if (m.Monitor().FrameSerial() != published_serial) {
             published_serial = m.Monitor().FrameSerial();
             sh.frame = m.Monitor().Frame();
@@ -183,8 +192,13 @@ int main(int argc, char** argv) {
     SetDefaultLayout(float(win_w), float(win_h));
 
     // ---- Start the hardware on its own thread -----------------------------
+    // Names for the debugger (labels from the linker + hardware registers).
+    Symbols syms;
+    LoadSymbols(syms, "build/sw/rom.lbl", "sw/include/mirage64.inc");
+
     Shared sh;
-    std::thread sim(SimThread, std::ref(sh), argc, argv);
+    std::thread sim(SimThread, std::ref(sh), std::cref(syms), argc, argv);
+    uint64_t seen_break_hits = 0;
 
     UiControls controls;
     UiSnapshot snap;
@@ -207,6 +221,12 @@ int main(int argc, char** argv) {
         bool new_frame = false;
         {
             std::lock_guard<std::mutex> lock(sh.mtx);
+            snap = sh.snapshot;
+            // The sim thread paused itself at a breakpoint: reflect that in our controls.
+            if (snap.break_hits != seen_break_hits) {
+                seen_break_hits = snap.break_hits;
+                controls.running = false;
+            }
             // Keep "one-shot" requests the sim hasn't picked up yet.
             controls.step_cycles += sh.controls.step_cycles;
             controls.step_cpu += sh.controls.step_cpu;
@@ -217,7 +237,6 @@ int main(int argc, char** argv) {
             controls.step_cpu = 0;
             controls.step_instr = 0;
             controls.reset_pressed = false;
-            snap = sh.snapshot;
             if (sh.frame_serial != shown_serial) {
                 shown_serial = sh.frame_serial;
                 frame.swap(sh.frame);
@@ -256,7 +275,7 @@ int main(int argc, char** argv) {
         ImGui::NewFrame();
         DrawMonitorPanel(ImTextureID(intptr_t(screen)), tex_w, tex_h, snap.monitor);
         DrawBoardPanel(controls, snap);
-        DrawCpuPanel(snap);
+        DrawCpuPanel(controls, snap, &syms);
         DrawMemoryPanel(controls, snap);
         ImGui::Render();
 

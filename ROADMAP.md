@@ -117,7 +117,7 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - Spike: build the same thing with Emscripten and confirm it runs in a browser tab.
 - ✅ Color bars in a native window *and* in a browser tab.
 
-### Phase 2 — CPU on a bus 🚧 (part 1 done 2026-12-01: CPU + RAM + ROM + sysctl + debugger panels; part 2: Dormann test, disassembler, breakpoints)
+### Phase 2 — CPU on a bus ✔️ (done 2026-12-02: Dormann functional test PASS; debugger with disassembly + breakpoints)
 - Arlet 6502 + 64K RAM + ROM loaded with `$readmemh`, address decoder, reset logic.
 - cc65 build pipeline: `.s` → ROM image → loaded into the Verilog ROM at startup.
 - Run Klaus Dormann's functional test.

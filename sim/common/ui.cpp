@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 static const char* kPatternNames[8] = {
     "Color bars", "Gradient (16 steps)", "Checkerboard", "Border + cross",
@@ -20,8 +21,8 @@ void SetDefaultLayout(float w, float h) {
     const float top_h = std::min(560.0f, h * 0.62f);
     g_mon_pos = ImVec2(10, 10);                g_mon_size = ImVec2(w - 720, top_h);
     g_board_pos = ImVec2(w - 700, 10);         g_board_size = ImVec2(340, top_h);
-    g_cpu_pos = ImVec2(w - 350, 10);           g_cpu_size = ImVec2(340, top_h);
-    g_mem_pos = ImVec2(10, top_h + 20);        g_mem_size = ImVec2(w - 20, h - top_h - 30);
+    g_cpu_pos = ImVec2(w - 350, 10);           g_cpu_size = ImVec2(340, h - 20);   // full height
+    g_mem_pos = ImVec2(10, top_h + 20);        g_mem_size = ImVec2(w - 370, h - top_h - 30);
 }
 
 static void PlaceWindow(ImVec2 pos, ImVec2 size) {
@@ -100,7 +101,7 @@ void DrawBoardPanel(UiControls& c, const UiSnapshot& s) {
 }
 
 // ---- CPU -----------------------------------------------------------------------
-void DrawCpuPanel(const UiSnapshot& s) {
+void DrawCpuPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms) {
     PlaceWindow(g_cpu_pos, g_cpu_size);
     ImGui::Begin("6502 CPU");
     const CpuState& r = s.cpu;
@@ -138,6 +139,45 @@ void DrawCpuPanel(const UiSnapshot& s) {
     ImGui::Text("SPEED = %d  ->  %.2f MHz (real hardware)", s.cpu_speed, kCpuHz[s.cpu_speed & 3] / 1e6);
     ImGui::Text("Simulated:     %.2f MHz", s.cpu_hz / 1e6);
     ImGui::Text("CPU cycles:    %llu", (unsigned long long)s.cpu_cycles);
+    ImGui::Text("Instructions:  %llu", (unsigned long long)s.instructions);
+
+    // ---- Disassembly: what the CPU is doing now, and what comes next ----------
+    ImGui::SeparatorText("Code");
+    for (size_t i = 0; i < s.disasm.size(); ++i) {
+        const DisasmLine& d = s.disasm[i];
+        if (syms && !syms->Name(d.addr).empty() && syms->Name(d.addr)[0] != '@')
+            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1), "%s:", syms->Name(d.addr).c_str());
+        char bytes[12];
+        if (d.length == 1) std::snprintf(bytes, sizeof bytes, "%02X", d.bytes[0]);
+        else if (d.length == 2) std::snprintf(bytes, sizeof bytes, "%02X %02X", d.bytes[0], d.bytes[1]);
+        else std::snprintf(bytes, sizeof bytes, "%02X %02X %02X", d.bytes[0], d.bytes[1], d.bytes[2]);
+        const bool current = (i == 0);
+        const bool is_bp = c.bp_enabled && d.addr == c.bp_addr;
+        const ImVec4 col = current ? ImVec4(0.3f, 1, 0.4f, 1) : ImVec4(0.85f, 0.85f, 0.85f, 1);
+        ImGui::TextColored(col, "%s %04X  %-8s  %s", is_bp ? "*" : (current ? ">" : " "), d.addr, bytes,
+                           d.text.c_str());
+    }
+
+    // ---- Breakpoint ------------------------------------------------------------
+    ImGui::SeparatorText("Breakpoint");
+    ImGui::Checkbox("Stop at", &c.bp_enabled);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(70);
+    ImGui::InputScalar("##bp", ImGuiDataType_U16, &c.bp_addr, nullptr, nullptr, "%04X",
+                       ImGuiInputTextFlags_CharsHexadecimal);
+    if (syms && !syms->All().empty()) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1);
+        const std::string& cur = syms->Name(c.bp_addr);
+        if (ImGui::BeginCombo("##bplabel", cur.empty() ? "label..." : cur.c_str())) {
+            for (const auto& [addr, name] : syms->All()) {
+                if (addr < 0xE000) continue;                    // code labels live in ROM
+                if (ImGui::Selectable(name.c_str(), addr == c.bp_addr)) c.bp_addr = addr;
+            }
+            ImGui::EndCombo();
+        }
+    }
+    ImGui::TextDisabled("Hits: %llu   (> = executing now, * = breakpoint)", (unsigned long long)s.break_hits);
     ImGui::End();
 }
 
@@ -148,7 +188,12 @@ void RunStepRequests(Machine& m, uint64_t clocks, int cpu_cycles, int instructio
     for (int i = 0; i < instructions; ++i) m.StepInstruction();
 }
 
-void FillSnapshot(const Machine& m, uint16_t mem_addr, UiSnapshot& s) {
+void LoadSymbols(Symbols& syms, const std::string& rom_lbl, const std::string& inc_file) {
+    if (!syms.LoadViceLabels(rom_lbl)) std::fprintf(stderr, "note: no labels file %s\n", rom_lbl.c_str());
+    if (!syms.LoadIncludeEquates(inc_file)) std::fprintf(stderr, "note: no include file %s\n", inc_file.c_str());
+}
+
+void FillSnapshot(const Machine& m, uint16_t mem_addr, UiSnapshot& s, const Symbols* syms) {
     s.cycles = m.Cycles();
     s.led = m.Led();
     s.leds = m.Leds();
@@ -158,6 +203,17 @@ void FillSnapshot(const Machine& m, uint16_t mem_addr, UiSnapshot& s) {
     s.cpu_speed = m.CpuSpeed();
     s.mem_base = mem_addr & 0xFFF0;
     for (int i = 0; i < 256; ++i) s.mem[i] = m.Peek(uint16_t(s.mem_base + i));
+
+    // Disassemble from the instruction now executing.
+    s.instr_pc = m.InstrPc();
+    s.instructions = m.Instructions();
+    s.disasm.clear();
+    const PeekFn peek = [&m](uint16_t a) { return m.Peek(a); };
+    uint16_t a = s.instr_pc;
+    for (int i = 0; i < 14; ++i) {
+        s.disasm.push_back(Disassemble(a, peek, syms));
+        a = uint16_t(a + s.disasm.back().length);
+    }
 }
 
 // ---- Memory --------------------------------------------------------------------

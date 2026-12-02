@@ -6,7 +6,7 @@
 // the way `STA $0200` stores into RAM. The address decoder decides who answers.
 //
 //   $D600  LEDS      R/W  8 LEDs on the board, 1 = on
-//   $D601  SPEED     R/W  CPU speed: 0 = 3.15 MHz (power-on), 1 = 6.29 MHz,
+//   $D601  SPEED     R/W  CPU speed: 0 = 3.15 MHz (normal power-on), 1 = 6.29 MHz,
 //                         2 = 12.6 MHz, 3 = 25.2 MHz (bits 7..2 read as 0)
 //   $D602  SWITCHES  R    the 3 board switches in bits 2..0
 //   $D603  ID        R    $64 — "this is a Mirage 64"
@@ -15,7 +15,9 @@
 
 `default_nettype none
 
-module sysctl (
+module sysctl #(
+    parameter [1:0] RESET_SPEED = 2'd0     // SPEED after reset
+) (
     input  wire       clk,
     input  wire       reset,
     input  wire       en,         // clock enable: the CPU's cpu_ce
@@ -32,7 +34,7 @@ module sysctl (
     always @(posedge clk) begin
         if (reset) begin
             leds  <= 8'h00;
-            speed <= 2'd0;
+            speed <= RESET_SPEED;
         end else if (we) begin
             case (addr)
                 2'd0: leds  <= din;
