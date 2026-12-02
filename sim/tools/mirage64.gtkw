@@ -1,6 +1,6 @@
 [*]
 [*] Mirage 64 — GTKWave signal layout
-[*] Usage:  gtkwave build/wave/capture.vcd sim/tools/mirage64.gtkw
+[*] Usage:  gtkwave build/wave/capture.fst sim/tools/mirage64.gtkw
 [*] All 297 signals are in the file; this just picks a useful starting set.
 [*] Add more from the tree on the left (TOP > system_top > cpu / ram / timing ...).
 [*]
