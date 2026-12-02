@@ -12,10 +12,12 @@
 // Phase 0: heartbeat LED.
 // Phase 1: VGA output — beam counter + test patterns, 12-bit color.
 // Phase 2: 6502 CPU + 64 KB RAM + 8 KB ROM + system registers + 8 LEDs.
+// Phase 3: serial port (UART) — the console for the monitor ROM.
 //
-// Memory map (Phase 2):
+// Memory map (Phase 3):
 //   $0000-$CFFF  RAM
-//   $D000-$DFFF  I/O page   ($D600-$D6FF: sysctl — LEDs, speed, switches, ID)
+//   $D000-$DFFF  I/O page   ($D100-$D1FF: UART — data, status
+//                            $D600-$D6FF: sysctl — LEDs, speed, switches, ID)
 //   $E000-$FFFF  ROM (reads). Writes here land in the RAM underneath, C64-style.
 // ============================================================================
 
@@ -38,7 +40,11 @@ module system_top #(
     output reg        vga_vsync,
     output reg  [3:0] vga_r,
     output reg  [3:0] vga_g,
-    output reg  [3:0] vga_b
+    output reg  [3:0] vga_b,
+
+    // Serial port (to a USB-serial adapter / the lab bench's virtual one)
+    input  wire       uart_rx,    // data coming IN to the Mirage 64
+    output wire       uart_tx     // data going OUT of the Mirage 64
 );
 
     // ========================================================================
@@ -109,10 +115,14 @@ module system_top #(
     // ========================================================================
     wire sel_rom    = (cpu_addr[15:13] == 3'b111);     // $E000-$FFFF
     wire sel_io     = (cpu_addr[15:12] == 4'hD);       // $D000-$DFFF
+    wire sel_uart   = (cpu_addr[15:8]  == 8'hD1);      // $D100-$D1FF
     wire sel_sysctl = (cpu_addr[15:8]  == 8'hD6);      // $D600-$D6FF
 
     // A write happens at the END of a CPU cycle: only on an enabled clock.
     wire bus_write  = cpu_we & cpu_ce;
+    // Same for reads — needed only by chips where READING CHANGES SOMETHING
+    // (the UART's data register removes the byte you read).
+    wire bus_read   = ~cpu_we & cpu_ce;
 
     // ---- RAM: 64 KB. Every write outside the I/O page lands here, including
     //      writes to $E000-$FFFF (the RAM "under" the ROM).
@@ -153,18 +163,35 @@ module system_top #(
         .switches (sw)
     );
 
+    // ---- Serial port at $D100
+    wire [7:0] uart_dout;
+
+    uart uart (
+        .clk   (clk),
+        .reset (reset),
+        .en    (cpu_ce),
+        .addr  (cpu_addr[0]),
+        .re    (bus_read & sel_uart),
+        .we    (bus_write & sel_uart),
+        .din   (cpu_dout),
+        .dout  (uart_dout),
+        .rx    (uart_rx),
+        .tx    (uart_tx)
+    );
+
     // ---- Read data selector -------------------------------------------------
     // Memories answer ONE CPU CYCLE after they see the address. So the selector
     // must also remember who was addressed one CPU cycle ago — otherwise, right
     // after the address changes, we'd route the answer from the wrong chip.
     // Like the memories, it only updates when the CPU advances (cpu_ce).
-    localparam [1:0] SRC_RAM = 2'd0, SRC_ROM = 2'd1, SRC_SYS = 2'd2, SRC_NONE = 2'd3;
-    reg [1:0] rd_src;
+    localparam [2:0] SRC_RAM = 3'd0, SRC_ROM = 3'd1, SRC_SYS = 3'd2, SRC_UART = 3'd3, SRC_NONE = 3'd7;
+    reg [2:0] rd_src;
 
     always @(posedge clk) begin
         if (!cpu_ce)         rd_src <= rd_src;
         else if (sel_rom)    rd_src <= SRC_ROM;
         else if (sel_sysctl) rd_src <= SRC_SYS;
+        else if (sel_uart)   rd_src <= SRC_UART;
         else if (sel_io)     rd_src <= SRC_NONE;     // unused I/O addresses
         else                 rd_src <= SRC_RAM;
     end
@@ -174,6 +201,7 @@ module system_top #(
             SRC_RAM:  cpu_din = ram_dout;
             SRC_ROM:  cpu_din = rom_dout;
             SRC_SYS:  cpu_din = sysctl_dout;
+            SRC_UART: cpu_din = uart_dout;
             default:  cpu_din = 8'hFF;               // nothing there: "open bus"
         endcase
     end

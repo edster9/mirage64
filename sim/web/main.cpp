@@ -37,6 +37,7 @@ struct App {
     Symbols syms;
     UiControls controls;
     UiSnapshot snap;
+    Terminal term;
     uint64_t shown_serial = ~0ull;
     uint64_t shown_live_at = ~0ull;
     Clock::time_point last_frame = Clock::now();
@@ -88,6 +89,7 @@ static void Frame(void* arg) {
         a.speed_t0 = Clock::now();
     }
     FillSnapshot(m, a.controls, a.snap, &a.syms);
+    a.term.Feed(m.Serial().TakeReceived());
 
     // ---- Monitor picture: complete frames, or the frame in progress when paused ----
     const bool live = !a.controls.running && a.controls.show_live_frame;
@@ -110,7 +112,7 @@ static void Frame(void* arg) {
     ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
-    DrawMonitorPanel(ImTextureID(intptr_t(a.screen)), a.tex_w, a.tex_h, a.snap, live);
+    DrawScreenPanel(ImTextureID(intptr_t(a.screen)), a.tex_w, a.tex_h, a.snap, live, a.term, a.controls);
     DrawBoardPanel(a.controls, a.snap);
     DrawCpuPanel(a.controls, a.snap, &a.syms);
     DrawToolsPanel(a.controls, a.snap, &a.syms);

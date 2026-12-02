@@ -56,6 +56,9 @@ void LoadSymbols(Symbols& syms, const std::string& rom_lbl, const std::string& i
 StopEvent ApplyRequests(Machine& m, UiControls& c) {
     for (const auto& [addr, value] : c.pokes) m.Poke(addr, value);
     c.pokes.clear();
+    m.Serial().char_gap_clocks = uint64_t(double(c.serial_gap_ms) * kClockHz / 1000.0);
+    if (!c.serial_in.empty()) m.Serial().Send(c.serial_in);   // sent bit by bit as the clock runs
+    c.serial_in.clear();
 
     StopEvent ev;
     bool stepped = false;
@@ -95,6 +98,11 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
     s.instructions = m.Instructions();
     s.instr_pc = m.InstrPc();
     s.last_bus = m.LastBus();
+    s.uart = ReadUart(m);
+    s.serial_sent = m.Serial().bytes_sent;
+    s.serial_received = m.Serial().bytes_received;
+    s.serial_errors = m.Serial().framing_errors;
+    s.serial_queued = m.Serial().Queued();
 
     s.mem_base = c.mem_addr & 0xFFF0;
     for (int i = 0; i < 256; ++i) s.mem[i] = m.Peek(uint16_t(s.mem_base + i));
@@ -381,7 +389,8 @@ static void DrawLogicAnalyzerTab(UiControls& c, const UiSnapshot& s) {
         {"clk", CLOCK, 0},            {"reset", DIGITAL, LA_RESET}, {"cpu_ce", DIGITAL, LA_CE},
         {"cpu_we", DIGITAL, LA_WE},   {"addr", BUS16, 0},           {"din", BUS8, 0},
         {"dout", BUS8, 1},            {"cpu state", STATE, 0},      {"hsync", DIGITAL, LA_HSYNC},
-        {"vsync", DIGITAL, LA_VSYNC}, {"rgb", COLOR, 0},
+        {"vsync", DIGITAL, LA_VSYNC}, {"rgb", COLOR, 0},         {"uart_tx", DIGITAL, LA_UART_TX},
+        {"uart_rx", DIGITAL, LA_UART_RX},
     };
     constexpr size_t kRows = sizeof rows / sizeof rows[0];
     const float label_w = 80, row_h = 18;
@@ -460,10 +469,11 @@ static void DrawLogicAnalyzerTab(UiControls& c, const UiSnapshot& s) {
                         IM_COL32(255, 220, 80, 200));
             const LaSample& sm = s.la[i];
             ImGui::SetTooltip("clock %llu\naddr $%04X  din $%02X  dout $%02X  state %u\n"
-                              "cpu_ce %d  cpu_we %d  hsync %d  vsync %d  rgb %03X",
+                              "cpu_ce %d  cpu_we %d  hsync %d  vsync %d  rgb %03X  uart_tx %d  uart_rx %d",
                               (unsigned long long)(first_clock + i), sm.addr, sm.din, sm.dout, sm.state,
                               !!(sm.flags & LA_CE), !!(sm.flags & LA_WE), !!(sm.flags & LA_HSYNC),
-                              !!(sm.flags & LA_VSYNC), sm.rgb);
+                              !!(sm.flags & LA_VSYNC), sm.rgb, !!(sm.flags & LA_UART_TX),
+                              !!(sm.flags & LA_UART_RX));
         }
     }
 }
@@ -570,11 +580,47 @@ void DrawToolsPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms) {
 }
 
 // ===========================================================================
-// Monitor
+// Screens: serial terminal | VGA monitor
 // ===========================================================================
-void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bool paused_live) {
-    PlaceWindow(g_mon_pos, g_mon_size);
-    ImGui::Begin("VGA monitor");
+static void DrawTerminalTab(const UiSnapshot& s, Terminal& term, UiControls& c) {
+    // Status line: the link settings, the adapter's counters, the UART's insides.
+    ImGui::TextDisabled("%.0f baud 8N1   sent %llu   received %llu", kSerialBaud,
+                        (unsigned long long)s.serial_sent, (unsigned long long)s.serial_received);
+    if (s.serial_errors) {
+        ImGui::SameLine();
+        ImGui::TextColored(kRed, "framing errors %llu", (unsigned long long)s.serial_errors);
+    }
+    if (s.serial_queued) {
+        ImGui::SameLine();
+        ImGui::TextColored(kGold, "sending %zu...", s.serial_queued);
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("  UART: status $%02X  rx fifo %d  tx fifo %d", s.uart.status, s.uart.rx_waiting,
+                        s.uart.tx_waiting);
+    if (s.uart.status & 0x10) {
+        ImGui::SameLine();
+        ImGui::TextColored(kRed, "OVERRUN");
+    }
+
+    const float bar_h = ImGui::GetFrameHeightWithSpacing();
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const std::string typed = term.Draw(ImVec2(avail.x, avail.y - bar_h));
+    c.serial_in += typed;
+
+    if (ImGui::Button("Paste")) c.serial_in += PasteToSerial(ImGui::GetClipboardText());
+    ImGui::SameLine();
+    if (ImGui::Button("Clear")) term.Clear();
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(170);
+    ImGui::SliderFloat("##gap", &c.serial_gap_ms, 0.0f, 20.0f, "char delay %.1f ms");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Pause between characters sent to the Mirage 64.\n"
+                          "Raise it if long pastes overrun a slow program.");
+    ImGui::SameLine();
+    ImGui::TextDisabled("Ctrl+V pastes, Esc cancels a line");
+}
+
+static void DrawVgaTab(ImTextureID texture, int w, int h, const UiSnapshot& s, bool paused_live) {
     const MonitorStatus& st = s.monitor;
 
     // Fit a 4:3 picture into the available space, centered.
@@ -617,6 +663,34 @@ void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bo
                             visible ? "" : " (in blanking)");
     } else {
         ImGui::TextDisabled("%s", st.Describe().c_str());
+    }
+}
+
+static int g_select_screen = -1;
+void SelectScreenTab(int tab) { g_select_screen = tab; }
+
+void DrawScreenPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bool paused_live, Terminal& term,
+                     UiControls& c) {
+    PlaceWindow(g_mon_pos, g_mon_size);
+    ImGui::Begin("Screens");
+    auto flags = [](int tab) { return g_select_screen == tab ? ImGuiTabItemFlags_SetSelected : 0; };
+    if (ImGui::BeginTabBar("screens")) {
+        // "###term" keeps the tab's identity while its label changes.
+        const char* term_label = term.HasUnseenOutput() ? "Serial terminal *###term" : "Serial terminal###term";
+        static bool term_was_shown = false;
+        const bool term_shown = ImGui::BeginTabItem(term_label, nullptr, flags(0));
+        if (term_shown) {
+            if (!term_was_shown) term.Focus();       // switched to this tab: ready to type
+            DrawTerminalTab(s, term, c);
+            ImGui::EndTabItem();
+        }
+        term_was_shown = term_shown;
+        if (ImGui::BeginTabItem("VGA monitor", nullptr, flags(1))) {
+            DrawVgaTab(texture, w, h, s, paused_live);
+            ImGui::EndTabItem();
+        }
+        g_select_screen = -1;
+        ImGui::EndTabBar();
     }
     ImGui::End();
 }

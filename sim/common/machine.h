@@ -23,6 +23,7 @@
 #include "Vsystem_top.h"
 #include "Vsystem_top___024root.h"   // internal signals made public by rtl/mirage64.vlt
 #include "logic_analyzer.h"
+#include "serial_port.h"
 #include "vga_monitor.h"
 #include "verilated.h"
 
@@ -41,6 +42,9 @@ constexpr uint64_t kClocksPerFrame = 800 * 525;
 
 // CPU clock for each SPEED register setting (master clock / 8, 4, 2, 1).
 constexpr double kCpuHz[4] = {kClockHz / 8, kClockHz / 4, kClockHz / 2, kClockHz};
+
+// The serial console's speed (must match CLKS_PER_BIT in rtl/io/uart.v, within ~2%).
+constexpr double kSerialBaud = 115200.0;
 
 // A snapshot of the 6502's registers, read through the debug probes.
 struct CpuState {
@@ -121,6 +125,8 @@ public:
         ++cycles_;
         Dump();
         if (cpu_moves) CpuStepped(bus_addr, bus_we, bus_dout);
+        // The virtual USB-serial adapter watches uart_tx and drives uart_rx.
+        top_->uart_rx = serial_.Clock(top_->uart_tx);
         if (la_.enabled) RecordLogicAnalyzer();
         monitor_.Sample(top_->vga_hsync, top_->vga_vsync,
                         top_->vga_r, top_->vga_g, top_->vga_b);
@@ -162,6 +168,9 @@ public:
     uint8_t Leds() const { return top_->leds; }
     uint64_t Cycles() const { return cycles_; }
     const VgaMonitor& Monitor() const { return monitor_; }
+    // The USB-serial adapter plugged into the UART pins (type to it, read from it).
+    SerialPort& Serial() { return serial_; }
+    const SerialPort& Serial() const { return serial_; }
 
     // ---- Debug view (simulation only) ----------------------------------------
     CpuState Cpu() const;
@@ -215,6 +224,7 @@ private:
     Vsystem_top* top_;
     Vsystem_top___024root* root_;
     VgaMonitor monitor_{kClockHz};
+    SerialPort serial_{kClockHz, kSerialBaud};
     LogicAnalyzer la_;
 
     uint64_t cycles_ = 0;
@@ -243,3 +253,11 @@ private:
 int RunBenchmark(int argc, char** argv, int switches);
 int RunScreenshot(int argc, char** argv, const std::string& path, int frames, int switches);
 int RunTrace(int argc, char** argv, int n, int switches);
+// What the debugger can see inside the UART (for the panels; no side effects).
+struct UartView {
+    uint8_t status = 0;          // STATUS register as the CPU would read it now
+    int rx_waiting = 0;          // bytes in the receive FIFO
+    int tx_waiting = 0;          // bytes in the transmit FIFO
+    uint8_t rx_front = 0;        // the byte a read of DATA would return
+};
+UartView ReadUart(const Machine& m);

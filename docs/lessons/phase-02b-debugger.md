@@ -1,5 +1,8 @@
 # Lesson 2b — A Debugger That Can See Everything
 
+> **Note (since Phase 3):** the exercises here use the Phase 2 ROM (the LED counter with `delay`). The ROM is now the
+> serial monitor. To replay them exactly, open the Phase 2 version alongside: `git worktree add ../mirage64-phase2 0da50ac`.
+
 **Goal of this phase:** turn the lab bench into a real debugging workstation, before the harder phases (serial, BASIC,
 video) need it.
 

@@ -17,6 +17,7 @@ Machine::Machine(int argc, char** argv) {
     top_->clk = 0;
     top_->reset = 0;
     top_->sw = 0;
+    top_->uart_rx = 1;               // an idle serial line is high
 }
 
 Machine::~Machine() {
@@ -77,7 +78,8 @@ void Machine::RecordLogicAnalyzer() {
     s.state = root_->system_top__DOT__cpu__DOT__state;
     s.flags = uint8_t((root_->system_top__DOT__cpu_ce ? LA_CE : 0) | (root_->system_top__DOT__cpu_we ? LA_WE : 0) |
                       (top_->vga_hsync ? LA_HSYNC : 0) | (top_->vga_vsync ? LA_VSYNC : 0) |
-                      (top_->reset ? LA_RESET : 0) | (top_->led ? LA_LED : 0));
+                      (top_->reset ? LA_RESET : 0) | (top_->led ? LA_LED : 0) |
+                      (top_->uart_tx ? LA_UART_TX : 0) | (top_->uart_rx ? LA_UART_RX : 0));
     s.rgb = uint16_t(top_->vga_r << 8 | top_->vga_g << 4 | top_->vga_b);
     la_.Record(s);
 }
@@ -235,6 +237,12 @@ CpuState Machine::Cpu() const {
 uint8_t Machine::Peek(uint16_t addr) const {
     if (addr >= 0xE000) return root_->system_top__DOT__rom__DOT__mem[addr - 0xE000];
     if ((addr & 0xF000) == 0xD000) {                 // I/O page: show what the CPU would read
+        if ((addr & 0xFF00) == 0xD100) {             // UART (2 registers, mirrored)
+            // Look inside instead of reading through the bus: a bus read of
+            // DATA would remove the byte from the FIFO.
+            const UartView u = ReadUart(*this);
+            return (addr & 1) ? u.status : u.rx_front;
+        }
         if ((addr & 0xFF00) == 0xD600) {             // sysctl (4 registers, mirrored)
             switch (addr & 3) {
                 case 0: return top_->leds;
@@ -251,6 +259,21 @@ uint8_t Machine::Peek(uint16_t addr) const {
 void Machine::Poke(uint16_t addr, uint8_t value) {
     if (addr >= 0xE000) root_->system_top__DOT__rom__DOT__mem[addr - 0xE000] = value;
     else root_->system_top__DOT__ram__DOT__mem[addr] = value;
+}
+
+UartView ReadUart(const Machine& m) {
+    const Vsystem_top___024root* r = m.Root();
+    UartView u;
+    u.status = r->system_top__DOT__uart__DOT__status;
+    const unsigned rw = r->system_top__DOT__uart__DOT__rx_fifo__DOT__wptr,
+                   rr = r->system_top__DOT__uart__DOT__rx_fifo__DOT__rptr,
+                   tw = r->system_top__DOT__uart__DOT__tx_fifo__DOT__wptr,
+                   tr = r->system_top__DOT__uart__DOT__tx_fifo__DOT__rptr;
+    u.rx_waiting = int((rw - rr) & 0x1FF);
+    u.tx_waiting = int((tw - tr) & 0x1FF);
+    u.rx_front = u.rx_waiting ? r->system_top__DOT__uart__DOT__rx_fifo__DOT__mem[rr & 0xFF]
+                              : r->system_top__DOT__uart__DOT__rx_fifo__DOT__dout;
+    return u;
 }
 
 std::vector<InstrRecord> Machine::History(size_t n) const {

@@ -60,3 +60,24 @@ What *does* matter on a laptop:
 
 **Expectation for Phase 2:** the CPU adds real logic per clock, so expect the speed to drop, perhaps into the 15–20 MHz range
 natively. We'll measure it, and LTO and the `-O3` fix carry over.
+
+## 5. Every flip-flop costs time (measured at Phase 3)
+
+Verilator evaluates **every** `always @(posedge clk)` block on **every** clock, whether or not anything changes. An idle UART
+still costs a little per clock: its bit counters, state machines, FIFO pointers and the input synchronizer.
+
+Phase 3 measurement (best of 5 runs pinned to one core, `--bench`):
+
+| Build | Master clock |
+|---|---|
+| Phase 2b hardware | 13.4–15.6 MHz |
+| + UART | 12.8–13.4 MHz |
+| + UART, serial adapter in `Tick()` disabled | 12.8–13.4 MHz (the C++ adapter costs ~nothing) |
+| + UART, UART_TX async reset tied off | 13.1 MHz (async reset isn't the cause) |
+
+Run-to-run noise on WSL is ±15%, so call it **5–10% for the UART**. The trend matters more than the number: each new block of
+hardware (text video, keyboard, sound) will cost a few percent more.
+
+**Why that's acceptable:** at 50% speed, the 3.15 MHz CPU still delivers ~1.6 MHz of real 6502 time, which is faster than a
+C64 (1 MHz). For heavy work, the SPEED register can turn the CPU up (SPEED=1 → ~3 MHz real-time equivalent). The throttle
+holds everything to real time when the host is fast enough.

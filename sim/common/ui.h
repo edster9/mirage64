@@ -18,6 +18,7 @@
 #include "imgui.h"
 #include "logic_analyzer.h"
 #include "machine.h"
+#include "terminal.h"
 #include "vga_monitor.h"
 
 // What the user wants (written by the panels).
@@ -49,6 +50,10 @@ struct UiControls {
 
     // Video
     bool show_live_frame = true;  // when paused: show the half-drawn frame + beam
+
+    // Serial terminal
+    std::string serial_in;        // one-shot: typed/pasted bytes to send to the Mirage 64
+    float serial_gap_ms = 0;      // pause between sent characters (slows down pastes)
 };
 
 // What the machine is doing (read by the panels).
@@ -79,6 +84,10 @@ struct UiSnapshot {
     uint64_t la_newest_clock = 0; // clock number of the newest sample in the buffer
     size_t la_stored = 0;         // samples available to scroll through
 
+    UartView uart;                // the UART's registers and FIFOs
+    uint64_t serial_sent = 0, serial_received = 0, serial_errors = 0;
+    size_t serial_queued = 0;     // typed bytes the adapter hasn't sent yet
+
     StopEvent last_stop;          // why the machine last stopped by itself
     uint64_t stop_serial = 0;     // +1 per stop (breakpoint, watchpoint, step done)
 };
@@ -101,9 +110,14 @@ void DrawCpuPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms);
 void DrawToolsPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms);   // tabs
 // Select a Tools tab from code (0 Memory, 1 History, 2 Logic analyzer, 3 Breakpoints).
 void SelectToolsTab(int tab);
-// `texture` holds the monitor picture (w x h). Shown scaled to fit, 4:3.
-// When paused with "show frame in progress", a crosshair marks the beam.
-void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bool paused_live);
+// The "screens" the Mirage 64 is plugged into, as tabs:
+//   Serial terminal — talks to the UART; what you type goes into c.serial_in
+//   VGA monitor     — `texture` holds the picture (w x h), shown scaled to fit, 4:3.
+//                     When paused with "show frame in progress", a crosshair marks the beam.
+void DrawScreenPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bool paused_live, Terminal& term,
+                     UiControls& c);
+// Select a screen tab from code (0 Serial terminal, 1 VGA monitor).
+void SelectScreenTab(int tab);
 
 // Recommended window size, and panel arrangement for it.
 constexpr int kWindowW = 1400, kWindowH = 900;

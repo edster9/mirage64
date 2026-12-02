@@ -9,6 +9,9 @@
 // stays fully strict.
 lint_off -file "*rtl/cpu/cpu.v"
 lint_off -file "*rtl/cpu/ALU.v"
+// Same for Russell Merrick's UART_TX / UART_RX (nandland.com), also unmodified.
+lint_off -file "*rtl/uart/UART_TX.v"
+lint_off -file "*rtl/uart/UART_RX.v"
 
 // ---- 2. Debug probes ("logic analyzer clips") -------------------------------
 // Make these internal signals readable from C++ for the debugger panels.
@@ -35,3 +38,10 @@ public_flat_rd -module "system_top" -var "cpu_addr"
 public_flat_rd -module "system_top" -var "cpu_din"
 public_flat_rd -module "system_top" -var "cpu_dout"
 public_flat_rd -module "system_top" -var "cpu_we"
+// The serial port's insides, so the debugger can show the UART registers
+// WITHOUT reading them through the bus (a bus read of DATA would remove a byte).
+public_flat_rd -module "uart" -var "status"
+public_flat_rd -module "fifo" -var "mem"
+public_flat_rd -module "fifo" -var "rptr"
+public_flat_rd -module "fifo" -var "wptr"
+public_flat_rd -module "fifo" -var "dout"

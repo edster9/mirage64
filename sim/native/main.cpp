@@ -13,12 +13,15 @@
 //              snapshot  →  GUI     (registers, memory, history, logic analyzer...)
 //              frame     →  GUI     (monitor picture: last complete frame, or the
 //                                    frame in progress while paused)
+//              serial    ↔  both    (typed bytes → sim; received bytes → terminal)
 //
 // Why? Drawing the GUI takes time. On one thread, every millisecond spent
 // drawing is a millisecond the hardware isn't simulated. With two threads,
 // the simulation gets a CPU core to itself.
 //
 // Headless modes (no window):
+//   mirage64 --term [--fast]                 serial console in THIS terminal window
+//                                            (like `screen /dev/ttyUSB0 115200` on real hardware)
 //   mirage64 --bench [--switches N]          speed test
 //   mirage64 --trace N [--switches S]        CPU bus trace (logic analyzer)
 //   mirage64 --screenshot out.ppm [--frames N] [--switches N]
@@ -26,6 +29,7 @@
 // Developer option (runs the real GUI, saves the whole window as a picture):
 //   SDL_VIDEODRIVER=offscreen mirage64 --ui-shot out.ppm [--ui-frames N]
 //        [--ui-tab 0..3] [--ui-break ADDR] [--ui-span N]
+//        [--ui-screen 0..1] [--ui-type TEXT] [--ui-type-frame N]   (TEXT: "\n" = Enter)
 // ============================================================================
 
 #include <SDL.h>
@@ -44,6 +48,8 @@
 #include "machine.h"
 #include "ui.h"
 
+int RunTerminal(int argc, char** argv, bool fast);   // term_mode.cpp
+
 using Clock = std::chrono::steady_clock;
 using Seconds = std::chrono::duration<double>;
 
@@ -55,6 +61,7 @@ struct Shared {
     std::vector<uint32_t> frame;      // sim writes, GUI reads
     int frame_w = 640, frame_h = 480;
     uint64_t frame_serial = 0;
+    std::string serial_out;           // sim writes (received from the Mirage 64), GUI takes
     std::atomic<bool> quit{false};
 };
 
@@ -83,7 +90,9 @@ static void SimThread(Shared& sh, const Symbols& syms, int argc, char** argv) {
         UiControls c;
         {
             std::lock_guard<std::mutex> lock(sh.mtx);
+            sh.serial_out += m.Serial().TakeReceived();   // the Mirage 64 said something
             c = sh.controls;
+            sh.controls.serial_in.clear();
             sh.controls.reset_pressed = false;
             sh.controls.step_clocks = 0;
             sh.controls.step_cpu = sh.controls.step_instr = sh.controls.step_over = sh.controls.step_out = 0;
@@ -164,16 +173,19 @@ static int HandleHeadless(int argc, char** argv, bool* handled) {
     *handled = true;
     std::string shot;
     int frames = 6, switches = 0;
-    bool bench = false;
+    bool bench = false, term = false, fast = false;
     int trace = 0;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--bench") bench = true;
+        else if (a == "--term") term = true;
+        else if (a == "--fast") fast = true;
         else if (a == "--trace" && i + 1 < argc) trace = std::stoi(argv[++i]);
         else if (a == "--screenshot" && i + 1 < argc) shot = argv[++i];
         else if (a == "--frames" && i + 1 < argc) frames = std::stoi(argv[++i]);
         else if ((a == "--switches" || a == "--pattern") && i + 1 < argc) switches = std::stoi(argv[++i]);
     }
+    if (term) return RunTerminal(argc, argv, fast);
     if (bench) return RunBenchmark(argc, argv, switches);
     if (trace) return RunTrace(argc, argv, trace, switches);
     if (!shot.empty()) return RunScreenshot(argc, argv, shot, frames, switches);
@@ -201,8 +213,9 @@ int main(int argc, char** argv) {
     if (handled) return rc;
 
     std::string ui_shot;
-    int ui_frames = 60, ui_tab = -1, ui_span = 0;
+    int ui_frames = 60, ui_tab = -1, ui_span = 0, ui_screen = -1, ui_type_frame = 0;
     long ui_break = -1;
+    std::string ui_type;
     for (int i = 1; i + 1 < argc; ++i) {
         std::string a = argv[i];
         if (a == "--ui-shot") ui_shot = argv[++i];
@@ -210,7 +223,12 @@ int main(int argc, char** argv) {
         else if (a == "--ui-tab") ui_tab = std::stoi(argv[++i]);
         else if (a == "--ui-break") ui_break = std::stol(argv[++i], nullptr, 16);
         else if (a == "--ui-span") ui_span = std::stoi(argv[++i]);
+        else if (a == "--ui-screen") ui_screen = std::stoi(argv[++i]);
+        else if (a == "--ui-type") ui_type = argv[++i];
+        else if (a == "--ui-type-frame") ui_type_frame = std::stoi(argv[++i]);
     }
+    // "\n" typed on a shell command line arrives as backslash + n: make it Enter.
+    for (size_t p; (p = ui_type.find("\\n")) != std::string::npos;) ui_type.replace(p, 2, "\n");
 
     // ---- Window + renderer (WSLg shows it as a normal Windows window) ------
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
@@ -254,6 +272,8 @@ int main(int argc, char** argv) {
     if (ui_break >= 0) controls.stops.breakpoints.push_back(uint16_t(ui_break));
     if (ui_span > 0) controls.la_span = ui_span;
     if (ui_tab >= 0) SelectToolsTab(ui_tab);
+    if (ui_screen >= 0) SelectScreenTab(ui_screen);
+    Terminal term;
     int frame_count = 0;
     UiSnapshot snap;
     uint64_t shown_serial = 0, seen_stop_serial = 0;
@@ -270,9 +290,13 @@ int main(int argc, char** argv) {
             if (ev.type == SDL_QUIT) quit = true;
         }
 
+        // Developer option: "type" the --ui-type text at GUI frame N.
+        if (!ui_type.empty() && frame_count == ui_type_frame) controls.serial_in += PasteToSerial(ui_type.c_str());
+
         // Exchange controls/snapshot with the sim thread.
         int fw = 0, fh = 0;
         bool new_frame = false;
+        std::string received;
         {
             std::lock_guard<std::mutex> lock(sh.mtx);
             snap = sh.snapshot;
@@ -289,11 +313,15 @@ int main(int argc, char** argv) {
             const bool rst = s.reset_pressed || controls.reset_pressed;
             auto pokes = s.pokes;
             pokes.insert(pokes.end(), controls.pokes.begin(), controls.pokes.end());
+            std::string serial_in = s.serial_in + controls.serial_in;
             s = controls;
             s.step_clocks = clocks;
             s.step_cpu = cpu; s.step_instr = ins; s.step_over = over; s.step_out = out;
             s.reset_pressed = rst;
             s.pokes = std::move(pokes);
+            s.serial_in = std::move(serial_in);
+            controls.serial_in.clear();
+            received.swap(sh.serial_out);
             controls.step_clocks = 0;
             controls.step_cpu = controls.step_instr = controls.step_over = controls.step_out = 0;
             controls.reset_pressed = false;
@@ -307,6 +335,8 @@ int main(int argc, char** argv) {
                 new_frame = true;
             }
         }
+
+        term.Feed(received);
 
         // Speed meters (twice a second).
         double since = Seconds(Clock::now() - speed_t0).count();
@@ -335,8 +365,8 @@ int main(int argc, char** argv) {
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
-        DrawMonitorPanel(ImTextureID(intptr_t(screen)), tex_w, tex_h, snap,
-                         !controls.running && controls.show_live_frame);
+        DrawScreenPanel(ImTextureID(intptr_t(screen)), tex_w, tex_h, snap,
+                        !controls.running && controls.show_live_frame, term, controls);
         DrawBoardPanel(controls, snap);
         DrawCpuPanel(controls, snap, &syms);
         DrawToolsPanel(controls, snap, &syms);
@@ -345,7 +375,8 @@ int main(int argc, char** argv) {
         SDL_SetRenderDrawColor(renderer, 18, 18, 24, 255);
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer);
-        if (!ui_shot.empty() && ++frame_count >= ui_frames) {
+        ++frame_count;
+        if (!ui_shot.empty() && frame_count >= ui_frames) {
             SaveWindowShot(renderer, win_w, win_h, ui_shot);
             quit = true;
         }

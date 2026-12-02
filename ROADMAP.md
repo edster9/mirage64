@@ -135,10 +135,13 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   - Hardware debugging through the same panels: an FPGA debug module (halt via RDY, memory read/write, address-compare
     breakpoints, maybe a small on-chip logic analyzer) talking over serial, filling the same `UiSnapshot`.
 
-### Phase 3 — Serial console + monitor ROM
+### Phase 3 — Serial console + monitor ROM ✔️ (done 2026-12-02: `make test-serial` PASS)
 - Reuse your UART_TX/UART_RX. The harness acts as a serial terminal (in its own panel or on stdin/stdout).
 - Write a small machine-code monitor: examine and deposit memory, run code (similar to Wozmon).
 - ✅ Type into the terminal, the 6502 answers.
+- *Done:* UART at `$D100` (DATA/STATUS, 256-byte FIFOs both ways, 115200 8N1), virtual USB-serial adapter on the pins,
+  terminal tab + `--term` console mode, monitor ROM with Wozmon syntax, kernel jump table at `$FFE0`
+  (CHRIN/CHROUT/CHKIN/CRLF/PRBYTE/PUTS/MONITOR). 38 BSRAM after synthesis. The UART cost ~5–10% simulation speed.
 
 ### Phase 4 — BASIC boots (first big milestone 🎉)
 - Port MS BASIC to our memory map; send CHRIN/CHROUT to the UART.
@@ -206,6 +209,7 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   | **Video (primary)** | Sipeed **PMOD_DVI** (HDMI socket, driven by TMDS) | **PMOD 1** | `vga_r/g/b`, `vga_hsync`, `vga_vsync` → TMDS encoder in the wrapper |
   | Video (option) | Digilent **PmodVGA** (RGB444 resistor DAC + VGA socket) | PMOD 1 + 2 (two ports) | the same pins, wired straight through |
   | Keyboard | Digilent **PmodPS2** (PS/2 socket) | **PMOD 2** | `ps2_clk`, `ps2_data` (Phase 6) |
+  | Serial console | the board's USB-C port, if its debugger chip bridges a UART to FPGA pins (*to verify*); else a 3.3 V USB-serial adapter on the header | — / 2×20 header | `uart_rx`, `uart_tx` (Phase 3) |
   | (free) | e.g. USB, TF card | PMOD 3 | later |
   | SD card, audio, … | breakouts | 2×20 header | later |
   | Reset, switches, LEDs | dock buttons / onboard LEDs | — | `reset`, `sw`, `leds` (mapped as available) |

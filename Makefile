@@ -43,6 +43,7 @@ EXE       := mirage64
 # -g + -Ln: debug info and a label file (rom.lbl) so the debugger can show names.
 SW_BUILD  := $(BUILD)/sw
 ROM_SRC   := $(wildcard sw/rom/*.s)
+ROM_OBJ   := $(patsubst sw/rom/%.s,$(SW_BUILD)/%.o,$(ROM_SRC))
 ROM_HEX   := $(abspath $(SW_BUILD)/rom.hex)
 
 # Dear ImGui (git submodule in third_party/imgui) — the GUI widgets,
@@ -55,7 +56,7 @@ IMGUI_SRC := $(IMGUI)/imgui.cpp $(IMGUI)/imgui_draw.cpp \
 
 COMMON    := $(abspath sim/common)
 COMMON_SRC := $(abspath $(wildcard sim/common/*.cpp))
-NATIVE_SRC := $(abspath sim/native/main.cpp) $(COMMON_SRC)
+NATIVE_SRC := $(abspath sim/native/main.cpp sim/native/term_mode.cpp) $(COMMON_SRC)
 
 SDL_CFLAGS := $(shell sdl2-config --cflags)
 SDL_LIBS   := $(shell sdl2-config --libs)
@@ -85,20 +86,24 @@ VERILATOR_FLAGS := --cc --exe --build -j 0 $(VERILATOR_OPTS) '-GROM_FILE="$(ROM_
                    -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(NATIVE_OPT) $(SDL_LIBS) -pthread"
 
-.PHONY: all rom sim run bench screenshots web web-bench serve test-cpu wave schematic lint synth clean check-env check-emcc
+.PHONY: all rom sim run bench screenshots web web-bench serve test test-cpu test-serial wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
 # ------------------------------------------------------------------ 6502 ----
 rom: $(SW_BUILD)/rom.hex
 
-$(SW_BUILD)/rom.hex: $(ROM_SRC) sw/rom/rom.cfg $(wildcard sw/include/*.inc)
+# Each .s file is assembled on its own (with a listing: build/sw/NAME.lst),
+# then ld65 links them all, resolving the .import/.export names between them.
+$(SW_BUILD)/%.o: sw/rom/%.s $(wildcard sw/include/*.inc)
 	@command -v ca65 >/dev/null || { echo "ca65 not found — run: source ~/projects/electronics/env.sh"; exit 1; }
 	@mkdir -p $(SW_BUILD)
-	ca65 -g -I sw/include -l $(SW_BUILD)/main.lst -o $(SW_BUILD)/main.o sw/rom/main.s
-	ld65 -C sw/rom/rom.cfg -m $(SW_BUILD)/rom.map -Ln $(SW_BUILD)/rom.lbl -o $(SW_BUILD)/rom.bin $(SW_BUILD)/main.o
+	ca65 -g -I sw/include -l $(SW_BUILD)/$*.lst -o $@ $<
+
+$(SW_BUILD)/rom.hex: $(ROM_OBJ) sw/rom/rom.cfg
+	ld65 -C sw/rom/rom.cfg -m $(SW_BUILD)/rom.map -Ln $(SW_BUILD)/rom.lbl -o $(SW_BUILD)/rom.bin $(ROM_OBJ)
 	xxd -p -c1 $(SW_BUILD)/rom.bin > $@
-	@echo "ROM: $(SW_BUILD)/rom.bin ($$(wc -c < $(SW_BUILD)/rom.bin) bytes), listing in $(SW_BUILD)/main.lst"
+	@echo "ROM: $(SW_BUILD)/rom.bin ($$(wc -c < $(SW_BUILD)/rom.bin) bytes), map in $(SW_BUILD)/rom.map"
 
 # ---------------------------------------------------------------- native ----
 sim: check-env rom
@@ -185,6 +190,20 @@ test-cpu: check-env $(TEST)/dormann_ram.hex $(TEST)/dormann_rom.hex
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
 	  $(VLT) $(RTL) $(abspath sim/test/cpu_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
 	./$(TEST)/obj/cpu_test --expect $(DORMANN_PASS)
+
+# Serial port + monitor ROM: a scripted session, FIFO/overrun behaviour, and how
+# far off the PC's baud rate may be. The normal hardware and ROM, tested through the pins.
+test-serial: check-env rom
+	@mkdir -p $(TEST)/serial_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" '-GROM_FILE="$(ROM_HEX)"' \
+	  --Mdir $(TEST)/serial_obj -o serial_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/serial_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
+	./$(TEST)/serial_obj/serial_test
+
+# Everything that can say PASS/FAIL.
+test: test-cpu test-serial
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing

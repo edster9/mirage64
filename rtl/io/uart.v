@@ -1,0 +1,204 @@
+// ============================================================================
+// Mirage 64 — uart.v: the serial port at $D100-$D1FF
+// ============================================================================
+// A UART ("universal asynchronous receiver/transmitter") turns bytes into a
+// stream of bits on ONE wire, and back. It's how the Mirage 64 talks to a
+// terminal on your PC: on the real board through a USB-serial adapter, in
+// simulation through a virtual one in the lab bench (sim/common/serial_port.h).
+//
+// One byte on the wire (115200 baud = 8.68 us per bit, 8N1 format):
+//
+//   idle ‾‾‾‾‾‾‾‾╮     ╭─────╮     ╭─────────── ... ─────╮     ╭‾‾‾‾‾‾‾‾ idle
+//                │start│ b0  │ b1  │  b2 ...             │ b7  │stop
+//                ╰─────╯     ╰─────╯                     ╰─────╯
+//                  0    LSB first                              1
+//
+// There's no clock wire: both ends agree on the speed in advance and the
+// receiver re-synchronizes on every start bit ("asynchronous"). The two clocks
+// only need to match within ~2%: ours gives 25,175,000 / 219 = 114,954 baud,
+// 0.2% slow — fine.
+//
+// The bit-level work is done by Russell Merrick's UART_TX / UART_RX (rtl/uart/,
+// unmodified). This wrapper adds what a computer needs around them:
+//
+//   - CPU registers, so the 6502 can read and write bytes
+//   - two 256-byte FIFOs, so bytes can arrive while the CPU is busy, and the
+//     CPU can queue text faster than the wire sends it
+//   - an input synchronizer (see below)
+//   - a clean idle-high TX line, even in reset
+//
+// Registers (only address bit 0 is decoded; the rest of the page mirrors them):
+//
+//   $D100  DATA    read:  the oldest received byte (and REMOVES it from the FIFO)
+//                  write: queue a byte for sending
+//   $D101  STATUS  read:  bit 7  RX_READY  a received byte is waiting
+//                         bit 6  TX_READY  there's room to queue a byte
+//                         bit 5  TX_IDLE   everything has been sent; line idle
+//                         bit 4  OVERRUN   bytes were lost (FIFO was full)
+//                         bits 3..0 read as 0
+//                  write: any value clears OVERRUN
+//
+// Why bits 7 and 6? The 6502's BIT instruction copies bit 7 of a memory byte
+// into the N flag and bit 6 into the V flag, without touching A. So the
+// classic driver loops are:
+//
+//   wait_rx:  BIT STATUS / BPL wait_rx      ; N=0 -> nothing yet
+//   wait_tx:  BIT STATUS / BVC wait_tx      ; V=0 -> FIFO full
+//
+// Note the uart runs on the MASTER clock, not the CPU clock enable: the bit
+// timing must stay exact whatever the CPU speed (SPEED register) is.
+// ============================================================================
+
+`default_nettype none
+
+module uart #(
+    parameter integer CLKS_PER_BIT = 219,   // 25.175 MHz / 115200 baud = 218.5
+    parameter integer FIFO_BITS    = 8      // 256-byte FIFOs
+) (
+    input  wire       clk,
+    input  wire       reset,
+    input  wire       en,        // CPU clock enable (for the register read path)
+    input  wire       addr,      // 0 = DATA, 1 = STATUS
+    input  wire       re,        // the CPU reads this chip in this (enabled) cycle
+    input  wire       we,        // the CPU writes this chip in this (enabled) cycle
+    input  wire [7:0] din,
+    output wire [7:0] dout,      // valid one CPU cycle after the address, like RAM
+
+    input  wire       rx,        // pin: serial data IN  (from the PC)
+    output wire       tx         // pin: serial data OUT (to the PC)
+);
+
+    // ========================================================================
+    // Receive: pin -> synchronizer -> UART_RX -> RX FIFO -> CPU
+    // ========================================================================
+    // The rx pin changes whenever the PC decides — not in step with our clock.
+    // A flip-flop sampling a signal that changes right at the clock edge can
+    // go "metastable" (neither 0 nor 1 for a moment). Two flip-flops in a row
+    // give that moment time to settle before anything else looks at it.
+    // Every input from the outside world gets this treatment on real hardware.
+    // (In simulation nothing goes metastable, but we build it like the real thing.)
+    // Reset to 1 = an idle line, so coming out of reset doesn't look like a start bit.
+    reg [1:0] rx_sync;
+
+    always @(posedge clk) begin
+        if (reset) rx_sync <= 2'b11;
+        else       rx_sync <= {rx_sync[0], rx};
+    end
+
+    wire       rx_valid;          // one-clock pulse: a byte has arrived
+    wire [7:0] rx_byte;
+
+    UART_RX #(.CLKS_PER_BIT(CLKS_PER_BIT)) receiver (
+        .i_Clock     (clk),
+        .i_RX_Serial (rx_sync[1]),
+        .o_RX_DV     (rx_valid),
+        .o_RX_Byte   (rx_byte)
+    );
+
+    wire       rx_empty, rx_full;
+    wire [7:0] rx_dout;
+    wire       read_data = re & (addr == 1'b0);   // reading DATA takes a byte out
+
+    fifo #(.ADDR_BITS(FIFO_BITS)) rx_fifo (
+        .clk   (clk),
+        .reset (reset),
+        .wr    (rx_valid),
+        .din   (rx_byte),
+        .rd    (read_data),
+        .dout  (rx_dout),
+        .empty (rx_empty),
+        .full  (rx_full)
+    );
+
+    // OVERRUN: a byte arrived but the FIFO had no room, so it was dropped.
+    // Sticky until the CPU writes STATUS, so the CPU can't miss it.
+    reg overrun;
+
+    always @(posedge clk) begin
+        if (reset)                     overrun <= 1'b0;
+        else if (rx_valid & rx_full)   overrun <= 1'b1;
+        else if (we & (addr == 1'b1))  overrun <= 1'b0;
+    end
+
+    // ========================================================================
+    // Transmit: CPU -> TX FIFO -> UART_TX -> pin
+    // ========================================================================
+    wire       tx_empty, tx_full;
+    wire [7:0] tx_dout;
+    wire       tx_done;           // one-clock pulse: stop bit finished
+    wire       tx_serial;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire       tx_active;         // UART_TX's own "busy" output; our tx_state already knows
+    /* verilator lint_on UNUSEDSIGNAL */
+
+    // A tiny state machine feeds the transmitter from the FIFO:
+    //   IDLE  -> FIFO has a byte? ask the FIFO for it (its output is registered)
+    //   FETCH -> the byte is on tx_dout now: hand it to UART_TX (one-clock "go")
+    //   BUSY  -> wait for UART_TX's "done" pulse, then back to IDLE
+    localparam [1:0] TX_IDLE = 2'd0, TX_FETCH = 2'd1, TX_BUSY = 2'd2;
+    reg [1:0] tx_state;
+
+    always @(posedge clk) begin
+        if (reset) tx_state <= TX_IDLE;
+        else case (tx_state)
+            TX_IDLE:  if (!tx_empty) tx_state <= TX_FETCH;
+            TX_FETCH: tx_state <= TX_BUSY;
+            TX_BUSY:  if (tx_done) tx_state <= TX_IDLE;
+            default:  tx_state <= TX_IDLE;
+        endcase
+    end
+
+    fifo #(.ADDR_BITS(FIFO_BITS)) tx_fifo (
+        .clk   (clk),
+        .reset (reset),
+        .wr    (we & (addr == 1'b0)),
+        .din   (din),
+        .rd    ((tx_state == TX_IDLE) & ~tx_empty),
+        .dout  (tx_dout),
+        .empty (tx_empty),
+        .full  (tx_full)
+    );
+
+    UART_TX #(.CLKS_PER_BIT(CLKS_PER_BIT)) transmitter (
+        .i_Rst_L     (~reset),
+        .i_Clock     (clk),
+        .i_TX_DV     (tx_state == TX_FETCH),
+        .i_TX_Byte   (tx_dout),
+        .o_TX_Active (tx_active),
+        .o_TX_Serial (tx_serial),
+        .o_TX_Done   (tx_done)
+    );
+
+    // The pin: idle high whenever we're not mid-byte (UART_TX doesn't drive its
+    // output during reset, and its power-up value isn't defined). Registered, so
+    // the pin is driven straight from a flip-flop — no glitches.
+    reg tx_q;
+
+    always @(posedge clk) tx_q <= (reset || tx_state != TX_BUSY) ? 1'b1 : tx_serial;
+
+    assign tx = tx_q;
+
+    // ========================================================================
+    // CPU read path (registered, gated by the CPU clock enable like all memory)
+    // ========================================================================
+    wire       tx_idle = tx_empty & (tx_state == TX_IDLE);
+    wire [7:0] status  = {~rx_empty, ~tx_full, tx_idle, overrun, 4'b0000};
+
+    reg       sel_data_q;      // was the last CPU read aimed at DATA?
+    reg [7:0] status_q;
+
+    always @(posedge clk) begin
+        if (en) begin
+            sel_data_q <= (addr == 1'b0);
+            status_q   <= status;
+        end
+    end
+
+    // DATA: the FIFO's registered output (it updated on the same edge, because
+    // the read strobe popped it). Reading DATA with nothing waiting returns the
+    // previous byte again.
+    assign dout = sel_data_q ? rx_dout : status_q;
+
+endmodule
+
+`default_nettype wire

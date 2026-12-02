@@ -32,6 +32,8 @@ enum LaFlag : uint8_t {
     LA_VSYNC = 1 << 3,   // vga_vsync pin
     LA_RESET = 1 << 4,   // reset input
     LA_LED = 1 << 5,     // heartbeat LED
+    LA_UART_TX = 1 << 6, // uart_tx pin (Mirage 64 -> PC)
+    LA_UART_RX = 1 << 7, // uart_rx pin (PC -> Mirage 64)
 };
 
 class LogicAnalyzer {

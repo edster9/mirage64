@@ -29,7 +29,8 @@ TOP.system_top.sel_rom
 TOP.system_top.sel_io
 TOP.system_top.sel_sysctl
 TOP.system_top.bus_write
-TOP.system_top.rd_src[1:0]
+TOP.system_top.sel_uart
+TOP.system_top.rd_src[2:0]
 @200
 -6502 inside
 @22
@@ -51,6 +52,17 @@ TOP.system_top.cpu.C
 @22
 TOP.system_top.leds[7:0]
 TOP.system_top.cpu_speed[1:0]
+@200
+-Serial port (UART)
+@28
+TOP.system_top.uart_rx
+TOP.system_top.uart_tx
+TOP.system_top.uart.rx_valid
+@22
+TOP.system_top.uart.rx_byte[7:0]
+TOP.system_top.uart.status[7:0]
+@28
+TOP.system_top.uart.tx_state[1:0]
 @200
 -Video
 @24

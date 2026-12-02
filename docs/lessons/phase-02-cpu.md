@@ -1,5 +1,8 @@
 # Lesson 2 — The 6502 Joins the Board
 
+> **Note (since Phase 3):** the exercises here use the Phase 2 ROM (the LED counter with `delay`). The ROM is now the
+> serial monitor. To replay them exactly, open the Phase 2 version alongside: `git worktree add ../mirage64-phase2 0da50ac`.
+
 **Goal of this part:** put a real 6502 CPU on the motherboard with RAM, ROM and a few hardware registers, build its
 first program with cc65, and watch it run in a debugger.
 
