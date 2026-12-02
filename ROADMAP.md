@@ -134,7 +134,6 @@ Each phase ends in something you can **see working**. Don't move on until it doe
     DigitalJS-style viewer).
   - Hardware debugging through the same panels: an FPGA debug module (halt via RDY, memory read/write, address-compare
     breakpoints, maybe a small on-chip logic analyzer) talking over serial, filling the same `UiSnapshot`.
-  - FST waveforms (needs `liblz4-dev`) for long captures.
 
 ### Phase 3 — Serial console + monitor ROM
 - Reuse your UART_TX/UART_RX. The harness acts as a serial terminal (in its own panel or on stdin/stdout).

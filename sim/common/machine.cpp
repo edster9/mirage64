@@ -295,18 +295,18 @@ bool Machine::SaveScreenshot(const std::string& path) const {
 }
 
 #if VM_TRACE
-void Machine::StartWaveform(const std::string& vcd_path) {
+void Machine::StartWaveform(const std::string& path) {
     StopWaveform();
-    vcd_ = new VerilatedVcdC;
-    top_->trace(vcd_, 99);        // 99 = record signals up to 99 levels deep (all of them)
-    vcd_->open(vcd_path.c_str());
+    wave_ = new WaveWriter;
+    top_->trace(wave_, 99);       // 99 = record signals up to 99 levels deep (all of them)
+    wave_->open(path.c_str());
 }
 
 void Machine::StopWaveform() {
-    if (!vcd_) return;
-    vcd_->close();
-    delete vcd_;
-    vcd_ = nullptr;
+    if (!wave_) return;
+    wave_->close();
+    delete wave_;
+    wave_ = nullptr;
 }
 #endif
 

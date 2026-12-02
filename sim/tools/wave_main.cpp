@@ -2,9 +2,10 @@
 // Mirage 64 — full waveform recorder (sim/tools/wave_main.cpp)
 // ============================================================================
 // Records EVERY signal in the hardware (every wire and register of every
-// module) for a stretch of clocks, into a VCD file for GTKWave or Surfer.
+// module) for a stretch of clocks, into an FST file for GTKWave or Surfer.
+// (FST = GTKWave's compressed format, 10-50x smaller than plain-text VCD.)
 //
-// This program is built separately with Verilator's --trace-vcd, because
+// This program is built separately with Verilator's --trace-fst, because
 // trace support slows the model by ~13% even when not recording — the normal
 // lab bench doesn't pay that price.
 //
@@ -12,7 +13,7 @@
 // number of clocks = exactly the same state. So "record clocks 1,000,000 to
 // 1,020,000" always captures exactly the same events.
 //
-//   mirage64-wave [--out FILE.vcd] [--switches S]
+//   mirage64-wave [--out FILE.fst] [--switches S]
 //                 [--skip CLOCKS | --at-pc HEX]   where to start recording
 //                 [--clocks N]                    how long to record (default 20000)
 //                 [--from-reset]                  include the reset itself
@@ -24,7 +25,7 @@
 #include "machine.h"
 
 int main(int argc, char** argv) {
-    std::string out = "build/wave/capture.vcd";
+    std::string out = "build/wave/capture.fst";
     uint64_t skip = 0, clocks = 20000;
     long at_pc = -1;
     int switches = 0;

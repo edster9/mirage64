@@ -38,7 +38,7 @@ history is recorded there. The CPU test confirms nothing broke: same 30,646,180 
 | **I/O view** | Tools → Memory → "I/O $D600" | the registers' *current* values (blue), as the CPU would read them |
 | **Frame in progress** | VGA monitor, when paused | the half-drawn frame and a crosshair at the beam |
 | **Logic analyzer** | Tools → Logic analyzer | key signals on every clock, for the last ~2.5 frames |
-| **Full waveforms** | `make wave` → GTKWave | *every* signal in the design |
+| **Full waveforms** | `make wave` → GTKWave (FST) | *every* signal in the design |
 | **Schematics** | `make schematic MODULE=…` | a module drawn as a circuit |
 | **Bus trace** | `mirage64 --trace N` | text log, one line per CPU bus cycle |
 
@@ -71,7 +71,7 @@ Hover the mouse over it for exact values at any clock.
 ## 5. Full waveforms: `make wave` + GTKWave
 
 Verilator can record every signal, but tracing support slows the model by **~13% even when not recording** (measured:
-55.9 → 63.3 ns per clock). So recording lives in a separate program, `mirage64-wave`, built with `--trace-vcd`. The lab
+55.9 → 63.3 ns per clock). So recording lives in a separate program, `mirage64-wave`, built with `--trace-fst`. The lab
 bench stays fast.
 
 It works because **the simulation is deterministic**: same switches + same number of clocks = exactly the same state. If
@@ -80,14 +80,15 @@ the GUI shows something interesting, the recorder can replay to exactly that poi
 ```sh
 make wave                                          # reset + first 20,000 clocks
 make wave WAVE_ARGS="--at-pc E01A --clocks 4000"   # 4000 clocks from the first INC LEDS
-gtkwave build/wave/capture.vcd sim/tools/mirage64.gtkw
+gtkwave build/wave/capture.fst sim/tools/mirage64.gtkw
 ```
 
 The file holds **297 signals**: every wire and register of every module. `sim/tools/mirage64.gtkw` opens GTKWave with a
 useful set already grouped (clock, CPU bus, address decoder, 6502 internals, system registers, video).
 
-*Format note:* VCD is plain text. Verilator's compressed FST format needs the LZ4 developer files: `sudo apt install
-liblz4-dev`, then we could switch to `--trace-fst` for 10–50× smaller files.
+**Format:** the recorder writes **FST**, GTKWave's compressed format (Verilator's FST writer needs the LZ4 library:
+`sudo apt install liblz4-dev`). The same 20,000 clocks take **2.8 MB as plain-text VCD but 111 KB as FST, ~25× smaller**,
+so long captures (whole frames) stay manageable. `fst2vcd` converts back to text if you ever want to read one.
 
 ## 6. Schematics: `make schematic MODULE=sysctl`
 
@@ -140,6 +141,7 @@ The last 64 of 256 recorded instructions. Here: the end of the copy loop. X coun
    contents. Restarting the simulator reloads the original ROM file.
 5. **Pause mid-frame:** pause on the animated pattern (SW2 on) and use *Step line*: watch the crosshair move down, and
    the new frame replace the old one line by line.
-6. **Waveforms:** `make wave WAVE_ARGS="--at-pc E01A --clocks 4000"`, open GTKWave, and follow one `INC LEDS` through the
+6. **Waveforms:** `make wave WAVE_ARGS="--at-pc E01A --clocks 4000"`, then
+   `gtkwave build/wave/capture.fst sim/tools/mirage64.gtkw`, and follow one `INC LEDS` through the
    address decoder (`sel_sysctl`, `bus_write`) into the `leds` register.
 7. **Schematics:** `make schematic MODULE=vga_timing` and find the two counters and the sync comparators.

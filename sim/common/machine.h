@@ -26,8 +26,12 @@
 #include "vga_monitor.h"
 #include "verilated.h"
 
-#if VM_TRACE
-#include "verilated_vcd_c.h"
+#if VM_TRACE_FST
+#include "verilated_fst_c.h"      // compressed waveforms (needs liblz4-dev)
+using WaveWriter = VerilatedFstC;
+#elif VM_TRACE
+#include "verilated_vcd_c.h"      // plain-text waveforms
+using WaveWriter = VerilatedVcdC;
 #endif
 
 // The real hardware's system clock (VGA 640x480@60 pixel clock).
@@ -189,8 +193,8 @@ public:
     bool SaveScreenshot(const std::string& path) const;
 
 #if VM_TRACE
-    // Waveform recording (only in builds made with --trace-vcd, e.g. mirage64-wave).
-    void StartWaveform(const std::string& vcd_path);
+    // Waveform recording (only in builds made with --trace-fst/--trace-vcd, e.g. mirage64-wave).
+    void StartWaveform(const std::string& path);
     void StopWaveform();
 #endif
 
@@ -203,7 +207,7 @@ private:
     inline void Dump() {
 #if VM_TRACE
         // Time in picoseconds: one master clock = 39,722 ps (25.175 MHz).
-        if (vcd_) vcd_->dump(uint64_t(cycles_) * 39722 + (top_->clk ? 0 : 19861));
+        if (wave_) wave_->dump(uint64_t(cycles_) * 39722 + (top_->clk ? 0 : 19861));
 #endif
     }
 
@@ -231,7 +235,7 @@ private:
     size_t history_head_ = 0;
 
 #if VM_TRACE
-    VerilatedVcdC* vcd_ = nullptr;
+    WaveWriter* wave_ = nullptr;
 #endif
 };
 
