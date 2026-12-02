@@ -4,7 +4,8 @@
 # First, load the shared toolchains into your shell (once per terminal):
 #     source ~/projects/electronics/env.sh
 #
-#   make              build the native simulator   (same as: make sim)
+#   make rom          assemble the 6502 ROM (sw/rom/*.s -> build/sw/rom.hex)
+#   make              build the native simulator   (same as: make sim; builds the ROM too)
 #   make run          build + launch it (window appears via WSLg)
 #   make bench        native speed test (no window)
 #   make screenshots  save a PNG of every test pattern to build/shots/
@@ -27,10 +28,18 @@
 
 TOP       := system_top
 RTL       := $(abspath rtl/system_top.v $(wildcard rtl/*/*.v))
+VLT       := $(abspath rtl/mirage64.vlt)    # Verilator config: lint waivers + debug probes
 BUILD     := build
 NATIVE    := $(BUILD)/native
 WEB       := $(BUILD)/web
 EXE       := mirage64
+
+# ---- 6502 software ----------------------------------------------------------
+# ca65 (assembler) -> ld65 (linker, placed by rom.cfg) -> 8 KB binary -> hex text
+# ($readmemh wants one hex byte per line: `xxd -p -c1` does exactly that).
+SW_BUILD  := $(BUILD)/sw
+ROM_SRC   := $(wildcard sw/rom/*.s)
+ROM_HEX   := $(abspath $(SW_BUILD)/rom.hex)
 
 # Dear ImGui (git submodule in third_party/imgui) — the GUI widgets,
 # with its SDL2 (input/window) + SDL_Renderer (drawing) backends.
@@ -66,27 +75,38 @@ NATIVE_OPT := -O3 -march=native -flto=auto
 # Gotcha: Verilator's generated Makefile appends its own optimization level
 # (-Os, "optimize for size") AFTER our flags on our own .cpp files, and with
 # g++ the LAST -O wins. Override its OPT_* variables so everything gets -O3.
-VERILATOR_FLAGS := --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+VERILATOR_FLAGS := --cc --exe --build -j 0 $(VERILATOR_OPTS) '-GROM_FILE="$(ROM_HEX)"' \
                    -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(NATIVE_OPT) $(SDL_LIBS) -pthread"
 
-.PHONY: all sim run bench screenshots web web-bench serve lint synth clean check-env check-emcc
+.PHONY: all rom sim run bench screenshots web web-bench serve lint synth clean check-env check-emcc
 
 all: sim
 
+# ------------------------------------------------------------------ 6502 ----
+rom: $(SW_BUILD)/rom.hex
+
+$(SW_BUILD)/rom.hex: $(ROM_SRC) sw/rom/rom.cfg $(wildcard sw/include/*.inc)
+	@command -v ca65 >/dev/null || { echo "ca65 not found — run: source ~/projects/electronics/env.sh"; exit 1; }
+	@mkdir -p $(SW_BUILD)
+	ca65 -I sw/include -l $(SW_BUILD)/main.lst -o $(SW_BUILD)/main.o sw/rom/main.s
+	ld65 -C sw/rom/rom.cfg -m $(SW_BUILD)/rom.map -o $(SW_BUILD)/rom.bin $(SW_BUILD)/main.o
+	xxd -p -c1 $(SW_BUILD)/rom.bin > $@
+	@echo "ROM: $(SW_BUILD)/rom.bin ($$(wc -c < $(SW_BUILD)/rom.bin) bytes), listing in $(SW_BUILD)/main.lst"
+
 # ---------------------------------------------------------------- native ----
-sim: check-env
+sim: check-env rom
 	@mkdir -p $(NATIVE)
-	verilator $(VERILATOR_FLAGS) $(RTL) $(NATIVE_SRC) $(IMGUI_SRC)
+	verilator $(VERILATOR_FLAGS) $(VLT) $(RTL) $(NATIVE_SRC) $(IMGUI_SRC)
 	@echo "Built: $(NATIVE)/$(EXE)"
 
 run: sim
 	./$(NATIVE)/$(EXE)
 
 bench: sim
-	./$(NATIVE)/$(EXE) --bench
+	@for s in 0 1 2 3; do echo "--- switches=$$s"; ./$(NATIVE)/$(EXE) --bench --switches $$s; done
 
 # One PNG per test pattern: run 6 frames headless (a monitor needs ~4 to lock on), save PPM, convert to PNG.
 screenshots: sim
@@ -100,23 +120,28 @@ screenshots: sim
 # ------------------------------------------------------------------- web ----
 # Step 1: Verilator only translates (no --build); step 2: em++ compiles the
 # generated C++ + Verilator's runtime + our sim code + ImGui into WebAssembly.
+# A browser has no disk, so the ROM file is packed into the page's virtual
+# file system (--embed-file) and the hardware loads it from "/rom.hex".
 VL_INC      = $(VERILATOR_ROOT)/include
 VL_DEFINES  := -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=0 \
                -DVM_TRACE_FST=0 -DVM_TRACE_VCD=0 -DVM_TRACE_SAIF=0 -DVM_VPI=0
-EM_FLAGS    = -O3 -flto -std=c++17 $(VL_DEFINES) -I$(WEB)/vobj -I$(VL_INC) -I$(VL_INC)/vltstd \
-              -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends -sUSE_SDL=2 -sALLOW_MEMORY_GROWTH=1
+# (-include cstdint: Verilator's svdpi.h uses uint8_t without including <cstdint>;
+#  Linux headers happen to pull it in indirectly, Emscripten's don't.)
+EM_FLAGS    = -O3 -flto -std=c++17 -include cstdint $(VL_DEFINES) -I$(WEB)/vobj -I$(VL_INC) -I$(VL_INC)/vltstd \
+              -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends -sUSE_SDL=2 -sALLOW_MEMORY_GROWTH=1 \
+              --embed-file $(SW_BUILD)/rom.hex@/rom.hex
 
-$(WEB)/vobj/Vsystem_top.h: $(RTL)
+$(WEB)/vobj/Vsystem_top.h: $(RTL) $(VLT)
 	@mkdir -p $(WEB)/vobj
-	verilator --cc $(VERILATOR_OPTS) --Mdir $(WEB)/vobj $(RTL)
+	verilator --cc $(VERILATOR_OPTS) '-GROM_FILE="/rom.hex"' --Mdir $(WEB)/vobj $(VLT) $(RTL)
 
-web: check-env check-emcc $(WEB)/vobj/Vsystem_top.h
+web: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h
 	em++ $(EM_FLAGS) $(WEB)/vobj/*.cpp $(VL_INC)/verilated.cpp $(VL_INC)/verilated_threads.cpp sim/web/wasm_stubs.cpp \
 	     $(COMMON_SRC) sim/web/main.cpp $(IMGUI_SRC) \
 	     --shell-file sim/web/shell.html -o $(WEB)/index.html
 	@echo "Built: $(WEB)/index.html   (run: make serve)"
 
-web-bench: check-env check-emcc $(WEB)/vobj/Vsystem_top.h
+web-bench: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h
 	em++ $(EM_FLAGS) $(WEB)/vobj/*.cpp $(VL_INC)/verilated.cpp $(VL_INC)/verilated_threads.cpp sim/web/wasm_stubs.cpp \
 	     $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp sim/web/bench_main.cpp \
 	     -o $(WEB)/bench.js
@@ -128,13 +153,17 @@ serve:
 
 # ---------------------------------------------------------------- checks ----
 lint: check-env
-	verilator --lint-only -Wall --top-module $(TOP) $(RTL)
+	verilator --lint-only -Wall --top-module $(TOP) $(VLT) $(RTL)
 	@echo "Lint clean."
 
-synth: check-env
+# Name clash: Arlet's 6502 core has a module called `ALU`, and Gowin's FPGA cell
+# library has a built-in primitive with the same name. We rename Arlet's module
+# right after reading it, and point the `cpu` module's instance at the new name
+# (instead of editing third-party code).
+synth: check-env rom
 	@mkdir -p $(BUILD)/synth
 	yosys -q -l $(BUILD)/synth/yosys.log \
-	      -p "read_verilog $(RTL); synth_gowin -top $(TOP); tee -o $(BUILD)/synth/stat.txt stat"
+	      -p "read_verilog $(RTL); rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -top $(TOP); tee -o $(BUILD)/synth/stat.txt stat"
 	@cat $(BUILD)/synth/stat.txt
 
 clean:

@@ -4,4 +4,4 @@
 // with the native build.
 #include "machine.h"
 
-int main(int argc, char** argv) { return RunBenchmark(argc, argv); }
+int main(int argc, char** argv) { return RunBenchmark(argc, argv, 0); }

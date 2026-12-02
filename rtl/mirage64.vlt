@@ -1,0 +1,35 @@
+`verilator_config
+// ============================================================================
+// Mirage 64 — Verilator configuration (simulation only; synthesis never reads this)
+// ============================================================================
+
+// ---- 1. Third-party code: Arlet Ottens' 6502 core --------------------------
+// Proven, unmodified upstream code written in an older Verilog style (casex,
+// implicit widths). We don't edit it; we excuse it from -Wall. Our own code
+// stays fully strict.
+lint_off -file "*rtl/cpu/cpu.v"
+lint_off -file "*rtl/cpu/ALU.v"
+
+// ---- 2. Debug probes ("logic analyzer clips") -------------------------------
+// Make these internal signals readable from C++ for the debugger panels.
+// READ-ONLY (public_flat_rd): the lab bench may look, never touch. This is the
+// one sanctioned exception to the pin boundary, and it only exists in simulation.
+public_flat_rd -module "cpu" -var "PC"
+public_flat_rd -module "cpu" -var "AXYS"
+public_flat_rd -module "cpu" -var "C"
+public_flat_rd -module "cpu" -var "Z"
+public_flat_rd -module "cpu" -var "I"
+public_flat_rd -module "cpu" -var "D"
+public_flat_rd -module "cpu" -var "V"
+public_flat_rd -module "cpu" -var "N"
+public_flat_rd -module "cpu" -var "state"
+public_flat_rd -module "cpu" -var "AB"
+public_flat_rd -module "system_top" -var "cpu_ce"
+public_flat_rd -module "system_top" -var "cpu_speed"
+public_flat_rd -module "ram" -var "mem"
+public_flat_rd -module "rom" -var "mem"
+// The CPU bus as seen on the motherboard (for the --trace bus logger)
+public_flat_rd -module "system_top" -var "cpu_addr"
+public_flat_rd -module "system_top" -var "cpu_din"
+public_flat_rd -module "system_top" -var "cpu_dout"
+public_flat_rd -module "system_top" -var "cpu_we"

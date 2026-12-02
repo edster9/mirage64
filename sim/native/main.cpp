@@ -18,8 +18,9 @@
 // the simulation gets a CPU core to itself.
 //
 // Headless modes (no window):
-//   mirage64 --bench                         speed test
-//   mirage64 --screenshot out.ppm [--frames N] [--pattern P]
+//   mirage64 --bench [--switches N]          speed test
+//   mirage64 --trace N [--switches S]        CPU bus trace (logic analyzer)
+//   mirage64 --screenshot out.ppm [--frames N] [--switches N]
 // ============================================================================
 
 #include <SDL.h>
@@ -70,24 +71,23 @@ static void SimThread(Shared& sh, int argc, char** argv) {
     while (!sh.quit) {
         // 1. Pick up the user's latest wishes.
         UiControls c;
-        uint64_t steps = 0;
-        bool do_reset = false;
         {
             std::lock_guard<std::mutex> lock(sh.mtx);
-            c = sh.controls;
-            steps = sh.controls.step_cycles;
-            do_reset = sh.controls.reset_pressed;
-            sh.controls.step_cycles = 0;
+            c = sh.controls;                       // includes this round's one-shot requests
+            sh.controls.step_cycles = 0;           // ... which we now consume
+            sh.controls.step_cpu = 0;
+            sh.controls.step_instr = 0;
             sh.controls.reset_pressed = false;
         }
+        const bool do_reset = c.reset_pressed;
         m.SetSwitches(uint8_t(c.switches));
         if (do_reset) m.Reset();
 
         // 2. Run the clock.
         if (c.running) {
             m.Run(kBatch);
-        } else if (steps) {
-            m.Run(steps);
+        } else if (c.step_cycles || c.step_cpu || c.step_instr) {
+            RunStepRequests(m, c.step_cycles, c.step_cpu, c.step_instr);
         } else {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
@@ -112,9 +112,7 @@ static void SimThread(Shared& sh, int argc, char** argv) {
 
         // 4. Publish what the GUI needs.
         std::lock_guard<std::mutex> lock(sh.mtx);
-        sh.snapshot.cycles = m.Cycles();
-        sh.snapshot.led = m.Led();
-        sh.snapshot.monitor = m.Monitor().Status();
+        FillSnapshot(m, c.mem_addr, sh.snapshot);
         if (m.Monitor().FrameSerial() != published_serial) {
             published_serial = m.Monitor().FrameSerial();
             sh.frame = m.Monitor().Frame();
@@ -131,17 +129,20 @@ static void SimThread(Shared& sh, int argc, char** argv) {
 static int HandleHeadless(int argc, char** argv, bool* handled) {
     *handled = true;
     std::string shot;
-    int frames = 6, pattern = 0;
+    int frames = 6, switches = 0;
     bool bench = false;
+    int trace = 0;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--bench") bench = true;
+        else if (a == "--trace" && i + 1 < argc) trace = std::stoi(argv[++i]);
         else if (a == "--screenshot" && i + 1 < argc) shot = argv[++i];
         else if (a == "--frames" && i + 1 < argc) frames = std::stoi(argv[++i]);
-        else if (a == "--pattern" && i + 1 < argc) pattern = std::stoi(argv[++i]);
+        else if ((a == "--switches" || a == "--pattern") && i + 1 < argc) switches = std::stoi(argv[++i]);
     }
-    if (bench) return RunBenchmark(argc, argv);
-    if (!shot.empty()) return RunScreenshot(argc, argv, shot, frames, pattern);
+    if (bench) return RunBenchmark(argc, argv, switches);
+    if (trace) return RunTrace(argc, argv, trace, switches);
+    if (!shot.empty()) return RunScreenshot(argc, argv, shot, frames, switches);
     *handled = false;
     return 0;
 }
@@ -157,7 +158,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");   // crisp, blocky pixels when scaled
-    const int win_w = 1280, win_h = 760;
+    const int win_w = kWindowW, win_h = kWindowH;
     SDL_Window* window = SDL_CreateWindow("Mirage 64 — lab bench", SDL_WINDOWPOS_CENTERED,
                                           SDL_WINDOWPOS_CENTERED, win_w, win_h,
                                           SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
@@ -188,9 +189,9 @@ int main(int argc, char** argv) {
     UiControls controls;
     UiSnapshot snap;
     uint64_t shown_serial = 0;
-    uint64_t speed_cycles0 = 0;
+    uint64_t speed_cycles0 = 0, cpu_cycles0 = 0;
     auto speed_t0 = Clock::now();
-    double speed_hz = 0;
+    double speed_hz = 0, cpu_hz = 0;
     std::vector<uint32_t> frame;
 
     bool quit = false;
@@ -208,9 +209,13 @@ int main(int argc, char** argv) {
             std::lock_guard<std::mutex> lock(sh.mtx);
             // Keep "one-shot" requests the sim hasn't picked up yet.
             controls.step_cycles += sh.controls.step_cycles;
+            controls.step_cpu += sh.controls.step_cpu;
+            controls.step_instr += sh.controls.step_instr;
             controls.reset_pressed |= sh.controls.reset_pressed;
             sh.controls = controls;
             controls.step_cycles = 0;
+            controls.step_cpu = 0;
+            controls.step_instr = 0;
             controls.reset_pressed = false;
             snap = sh.snapshot;
             if (sh.frame_serial != shown_serial) {
@@ -226,10 +231,13 @@ int main(int argc, char** argv) {
         double since = Seconds(Clock::now() - speed_t0).count();
         if (since >= 0.5) {
             speed_hz = (snap.cycles - speed_cycles0) / since;
+            cpu_hz = (snap.cpu_cycles - cpu_cycles0) / since;
             speed_cycles0 = snap.cycles;
+            cpu_cycles0 = snap.cpu_cycles;
             speed_t0 = Clock::now();
         }
         snap.speed_hz = speed_hz;
+        snap.cpu_hz = cpu_hz;
 
         // New picture from the monitor? Upload it to the texture.
         if (new_frame && !frame.empty()) {
@@ -248,6 +256,8 @@ int main(int argc, char** argv) {
         ImGui::NewFrame();
         DrawMonitorPanel(ImTextureID(intptr_t(screen)), tex_w, tex_h, snap.monitor);
         DrawBoardPanel(controls, snap);
+        DrawCpuPanel(snap);
+        DrawMemoryPanel(controls, snap);
         ImGui::Render();
 
         SDL_SetRenderDrawColor(renderer, 18, 18, 24, 255);

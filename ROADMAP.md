@@ -58,8 +58,9 @@ the same place.
 
 - **CPU:** Arlet Ottens 6502 core (already used in `../6502_fpga_20261201/projects/6502_computer/src`). It expects synchronous
   memory, which matches FPGA block RAM. We can swap in Arlet's 65C02 core later.
-- **Clock:** one system clock of 25.175 MHz (the VGA pixel clock; 25.2 MHz from a PLL on the FPGA). The CPU runs on a
-  clock-enable, starting around 2–4 MHz. That rate is a parameter.
+- **Clock:** one master clock of 25.175 MHz (the VGA pixel clock; 25.2 MHz from a PLL on the FPGA). **Decided (Phase 2):**
+  the CPU runs on a clock-enable set by the software SPEED register `$D601`: 0 = 3.15 MHz (power-on), 1 = 6.29, 2 = 12.6,
+  3 = 25.2 MHz. Power-of-two dividers keep a whole number of CPU cycles per character cell and per scanline.
 - **Video:** split into two layers:
   1. **Video generator** (*what* is drawn): how video memory, characters and colors become a stream of pixels. Column count
      (40 like the C64, or 80), the color-attribute scheme (C64-style color RAM, Apple II-style, or our own), and bitmap modes
@@ -85,6 +86,7 @@ the same place.
   contiguous RAM for the Zork interpreter.
 - **FPGA budget:** 64K RAM + 16K ROM + 4K VRAM + a 4K font is about 88 KB (~700 Kbit) of block RAM. It should fit on the
   Nano 20K and Primer 25K. The Nano 9K would need its PSRAM. We'll confirm with yosys as we go.
+  *Measured in Phase 2:* 64K RAM + 8K ROM = 36 of the Nano 20K's 46 block RAMs, so 10 remain for video and fonts.
 
 ## Software sources (all freely licensed)
 
@@ -115,7 +117,7 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - Spike: build the same thing with Emscripten and confirm it runs in a browser tab.
 - ✅ Color bars in a native window *and* in a browser tab.
 
-### Phase 2 — CPU on a bus
+### Phase 2 — CPU on a bus 🚧 (part 1 done 2026-12-01: CPU + RAM + ROM + sysctl + debugger panels; part 2: Dormann test, disassembler, breakpoints)
 - Arlet 6502 + 64K RAM + ROM loaded with `$readmemh`, address decoder, reset logic.
 - cc65 build pipeline: `.s` → ROM image → loaded into the Verilog ROM at startup.
 - Run Klaus Dormann's functional test.

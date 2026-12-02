@@ -39,7 +39,7 @@ struct App {
     uint64_t shown_serial = ~0ull;
     Clock::time_point last_frame = Clock::now();
     Clock::time_point speed_t0 = Clock::now();
-    uint64_t speed_cycles0 = 0;
+    uint64_t speed_cycles0 = 0, cpu_cycles0 = 0;
 };
 
 static void Frame(void* arg) {
@@ -66,21 +66,23 @@ static void Frame(void* arg) {
             m.Run(4096);
             done += 4096;
         }
-    } else if (a.controls.step_cycles) {
-        m.Run(a.controls.step_cycles);
+    } else {
+        RunStepRequests(m, a.controls.step_cycles, a.controls.step_cpu, a.controls.step_instr);
     }
     a.controls.step_cycles = 0;
+    a.controls.step_cpu = 0;
+    a.controls.step_instr = 0;
 
     // ---- Speed meter --------------------------------------------------------
     double since = Seconds(Clock::now() - a.speed_t0).count();
     if (since >= 0.5) {
         a.snap.speed_hz = (m.Cycles() - a.speed_cycles0) / since;
+        a.snap.cpu_hz = (m.CpuCycles() - a.cpu_cycles0) / since;
         a.speed_cycles0 = m.Cycles();
+        a.cpu_cycles0 = m.CpuCycles();
         a.speed_t0 = Clock::now();
     }
-    a.snap.cycles = m.Cycles();
-    a.snap.led = m.Led();
-    a.snap.monitor = m.Monitor().Status();
+    FillSnapshot(m, a.controls.mem_addr, a.snap);
 
     // ---- New monitor picture? Upload it -------------------------------------
     if (m.Monitor().FrameSerial() != a.shown_serial) {
@@ -101,6 +103,8 @@ static void Frame(void* arg) {
     ImGui::NewFrame();
     DrawMonitorPanel(ImTextureID(intptr_t(a.screen)), a.tex_w, a.tex_h, a.snap.monitor);
     DrawBoardPanel(a.controls, a.snap);
+    DrawCpuPanel(a.snap);
+    DrawMemoryPanel(a.controls, a.snap);
     ImGui::Render();
     SDL_SetRenderDrawColor(a.renderer, 18, 18, 24, 255);
     SDL_RenderClear(a.renderer);
@@ -113,7 +117,7 @@ int main(int argc, char** argv) {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
 
     static App app;
-    const int win_w = 1280, win_h = 760;
+    const int win_w = kWindowW, win_h = kWindowH;
     app.window = SDL_CreateWindow("Mirage 64", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                   win_w, win_h, 0);
     app.renderer = SDL_CreateRenderer(app.window, -1, SDL_RENDERER_ACCELERATED);
