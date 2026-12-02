@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- Mirage 64 — minimal web page around the WebAssembly lab bench.
+     Emscripten replaces {{{ SCRIPT }}} with the code that loads mirage64.wasm. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Mirage 64</title>
+  <style>
+    html, body { margin: 0; background: #121218; color: #aab; font-family: sans-serif; }
+    canvas { display: block; margin: 0 auto; outline: none; }
+    #status { text-align: center; padding: 8px; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div id="status">Loading Mirage 64…</div>
+  <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+  <script>
+    var Module = {
+      canvas: document.getElementById('canvas'),
+      setStatus: function (text) { document.getElementById('status').textContent = text || ''; },
+      print: function (text) { console.log(text); },
+      printErr: function (text) { console.warn(text); },
+    };
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>

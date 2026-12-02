@@ -102,12 +102,12 @@ the same place.
 
 Each phase ends in something you can **see working**. Don't move on until it does.
 
-### Phase 0 — Workbench setup
+### Phase 0 — Workbench setup ✔️ (done 2026-12-01)
 - `git init`, folder layout (below), top-level Makefile.
 - Install OSS CAD Suite, cc65 and emsdk; fetch Dear ImGui.
 - ✅ Done when `make sim` builds an empty `system_top.v` and opens an SDL window.
 
-### Phase 1 — Virtual monitor (redo the color bars)
+### Phase 1 — Virtual monitor (redo the color bars) ✔️ (done 2026-12-01: native 20.7 MHz / 82%, WASM 14.4 MHz / 57%)
 - Port your VGA sync and test-pattern Verilog into `rtl/video/`.
 - Harness: sample hs/vs/RGB every pixel clock, rebuild frames, show them in the window.
 - Move the simulation onto its own thread so drawing the GUI doesn't take time away from it.
