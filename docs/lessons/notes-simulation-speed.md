@@ -1,0 +1,62 @@
+# Notes — Where does simulation time go? (measured 2026-12-01, after Phase 1)
+
+**Question:** On a fast PC, what stops the simulator from reaching the real 25.175 MHz? Is it WSL?
+
+**Machine:** Intel Core Ultra 9 185H (laptop: P-cores up to ~5.1 GHz, plus slower E-cores and low-power cores), WSL2.
+
+## 1. Breaking down one clock cycle (~42 ns)
+
+| Part | Time per clock | Share |
+|---|---|---|
+| `eval()` on the falling edge: pure Verilator bookkeeping | ~17 ns | ~40% |
+| `eval()` on the rising edge: bookkeeping (~17 ns) + **our actual logic (~5 ns)** | ~22 ns | ~53% |
+| Virtual VGA monitor (`Sample()`) | ~3 ns | ~7% |
+
+An `eval()` where *nothing changed* still costs ~17 ns (~90 CPU cycles). Each call follows the Verilog scheduling rules:
+check every input for changes, run input-driven logic, detect clock edges, run `posedge` blocks, repeat until stable. For a
+design this small, **that fixed bookkeeping is ~85% of the time and the circuit itself only ~12%**. As the design grows
+(CPU, memory, sound), the circuit's share grows while the bookkeeping stays the same.
+
+## 2. What was tried
+
+| Experiment | Result | Kept? |
+|---|---|---|
+| `-O2` → `-O3` | ~+1% | ✅ |
+| `-march=native` (use all of this CPU's instructions) | ~+2% | ✅ |
+| `-flto` (link-time optimization across files) | **~+14%** (inlines Verilator's runtime into the model) | ✅ |
+| Fix: Verilator's Makefile appended `-Os` *after* our `-O3` on our own files (last `-O` wins!) | **21.5 → 22.9 MHz** | ✅ |
+| Profile-guided optimization (PGO) | no gain over LTO | ❌ |
+| Clang 24 instead of GCC 13 | same speed (± noise) | ❌ |
+| Verilator `--threads 2` | **2× slower** (82 ns/clock): syncing threads costs more than this tiny design | ❌ |
+| Stable Verilator v5.054 vs bundled 5.055-devel | identical | — |
+| `-flto` for WebAssembly | 14.3 → 14.5 MHz (noise) | ✅ (harmless) |
+
+**Result:** native **21.5 → ~23 MHz (≈91% of real hardware)**. WebAssembly ≈ 14.5 MHz (≈58%).
+
+## 3. Is WSL the bottleneck? No.
+
+WSL2 runs Linux in a lightweight virtual machine using the CPU's hardware virtualization. Ordinary computation runs
+*directly* on the processor at full speed. Virtualization only costs time when the program asks the OS for something
+(files, memory mapping, timers). The simulation's hot loop makes no OS calls at all, so WSL costs ~0% here.
+
+What *does* matter on a laptop:
+
+- **Which core.** Windows decides whether WSL's thread runs on a P-core (fast) or an E-core (slower). Results were steady at
+  ~23 MHz, which suggests a P-core.
+- **Turbo and heat.** While a big compile ran in the background on 20 cores, the simulator dropped to **7–11 MHz**: the chip
+  lowers its clock when all cores are busy, and our thread may get moved to a slower core. Close heavy programs while
+  measuring.
+- **Power mode.** Plugged in with Windows set to "Best performance" gives the highest turbo clocks. On battery, expect less.
+
+## 4. What's left (and why we stop here)
+
+- The remaining ~34 ns is the API's fixed cost: two `eval()` calls per clock. The only way around it is to poke
+  Verilator's *internal* trigger variables and skip the falling-edge `eval()`. That's fragile (it breaks with Verilator
+  updates), and it would make the simulation wrong if we ever use `negedge` logic. **Rejected.**
+- Other simulators (e.g., the experimental Arcilator from the CIRCT project) claim speed-ups on some designs, but Verilator
+  is the established fastest open-source option. Not worth switching now.
+- **Does 91% matter?** At 91% the machine runs everything ~9% slow: video at ~54.6 fps instead of 59.94. BASIC and Zork
+  won't notice. Sound is the one that cares, and the audio path will stretch/resample to real time (Phase 9).
+
+**Expectation for Phase 2:** the CPU adds real logic per clock, so expect the speed to drop, perhaps into the 15–20 MHz range
+natively. We'll measure it, and LTO and the `-O3` fix carry over.

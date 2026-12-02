@@ -54,10 +54,23 @@ SDL_LIBS   := $(shell sdl2-config --libs)
 #   --x-assign/--x-initial fast : don't spend effort modelling unknown 'X' values
 #   -Wall              : all warnings on — keep the hardware clean
 VERILATOR_OPTS  := -O3 --x-assign fast --x-initial fast -Wall --top-module $(TOP)
+
+# C++ compiler speed flags for the native build (measured: +~10% simulation speed):
+#   -march=native : use every instruction THIS computer's CPU supports
+#                   (the binary may not run on an older PC — fine for a local build)
+#   -flto         : link-time optimization — optimize across files, so Verilator's
+#                   runtime (verilated.cpp) and our model can be inlined together.
+#                   Must be given to both the compiler and the linker.
+NATIVE_OPT := -O3 -march=native -flto=auto
+
+# Gotcha: Verilator's generated Makefile appends its own optimization level
+# (-Os, "optimize for size") AFTER our flags on our own .cpp files, and with
+# g++ the LAST -O wins. Override its OPT_* variables so everything gets -O3.
 VERILATOR_FLAGS := --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+                   -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
                    --Mdir $(NATIVE) -o $(EXE) \
-                   -CFLAGS "-O3 -std=c++17 -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
-                   -LDFLAGS "$(SDL_LIBS) -pthread"
+                   -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
+                   -LDFLAGS "$(NATIVE_OPT) $(SDL_LIBS) -pthread"
 
 .PHONY: all sim run bench screenshots web web-bench serve lint synth clean check-env check-emcc
 
@@ -90,7 +103,7 @@ screenshots: sim
 VL_INC      = $(VERILATOR_ROOT)/include
 VL_DEFINES  := -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=0 \
                -DVM_TRACE_FST=0 -DVM_TRACE_VCD=0 -DVM_TRACE_SAIF=0 -DVM_VPI=0
-EM_FLAGS    = -O3 -std=c++17 $(VL_DEFINES) -I$(WEB)/vobj -I$(VL_INC) -I$(VL_INC)/vltstd \
+EM_FLAGS    = -O3 -flto -std=c++17 $(VL_DEFINES) -I$(WEB)/vobj -I$(VL_INC) -I$(VL_INC)/vltstd \
               -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends -sUSE_SDL=2 -sALLOW_MEMORY_GROWTH=1
 
 $(WEB)/vobj/Vsystem_top.h: $(RTL)
