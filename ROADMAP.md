@@ -1,0 +1,221 @@
+# Mirage 64 — Roadmap
+
+*Mirage 64*: a 64K machine that, for now, exists only as a mirage on the screen, until we put it on an FPGA one day.
+
+**This is a teaching project.** Every phase is explained step by step: the hardware concept, the Verilog, the simulator side
+and the 6502 software. Each phase gets a lesson write-up in `docs/lessons/`. Big design choices are discussed together when we
+reach them.
+
+A home-designed 6502 computer with 64K of memory. All of its hardware is written as **synthesizable Verilog** and runs in a
+**software simulation** (Verilator) with a virtual VGA monitor, keyboard, SD card and speaker. It runs natively and in the
+browser through WebAssembly, and the same Verilog can later go onto a Tang Nano 20K or Tang Primer 25K.
+
+**End goal:** boot into BASIC on the virtual screen, write our own applications, then run Zork I, II and III on our own Z-machine
+interpreter port.
+
+---
+
+## Core principle: the pin boundary
+
+```
+ ┌───────────────────────── Verilog (synthesizable) ─────────────────────────┐
+ │  system_top.v  — "the motherboard"                                        │
+ │   6502 CPU · RAM/ROM · address decode · video · keyboard · sound · SPI ·  │
+ │   UART · timers                                                           │
+ └──────── pins: clk, reset, vga_r/g/b/hs/vs, ps2_clk/data, spi_*, uart, ────┘
+           audio_pwm/pcm, leds
+                                  │
+ ┌──────────────── C++ harness ("the lab bench"), not hardware ─────────────┐
+ │  virtual VGA monitor (decodes hs/vs/rgb) · virtual PS/2 keyboard ·        │
+ │  virtual SD card (backed by an image file) · virtual speaker ·            │
+ │  debugger panels                                                          │
+ │  → native: SDL2 + Dear ImGui      → web: Emscripten/WASM + canvas         │
+ └───────────────────────────────────────────────────────────────────────────┘
+```
+
+Rule: the harness talks to the computer **only through top-level pins**, as real lab equipment would. It never pokes into RAM to
+draw the screen, and it never writes into the CPU. (Debug *read* taps for the debugger panel are fine, but they are marked
+sim-only.) That keeps every part of the computer real and portable to an FPGA. To move to a board, we add a thin wrapper
+(PLL, pin constraints) and nothing else changes.
+
+## Proposed toolchain
+
+| Purpose | Tool |
+|---|---|
+| Simulation | **Verilator** (Verilog → C++) |
+| Native front-end | **SDL2** (already installed) + **Dear ImGui** |
+| Browser front-end | **Emscripten** (emsdk) — same C++ harness compiled to WASM |
+| Waveforms | GTKWave or **Surfer** (also runs in the browser) |
+| 6502 software | **cc65** suite (ca65 assembler, ld65 linker, cc65 C compiler) |
+| Synthesis checks / FPGA later | **OSS CAD Suite** (yosys, nextpnr-himbaechel/Gowin, openFPGALoader; also includes Verilator, Icarus and GTKWave) |
+| Build | GNU make |
+
+The big toolchains are **shared** and live outside this project in `~/projects/electronics/` (`oss-cad-suite/`, `cc65/`,
+`emsdk/`). Load them into a shell with `source ~/projects/electronics/env.sh`. To update one, download the latest release into
+the same place.
+
+## Draft hardware spec (decided for real in Phase 2)
+
+- **CPU:** Arlet Ottens 6502 core (already used in `../6502_fpga_20261201/projects/6502_computer/src`). It expects synchronous
+  memory, which matches FPGA block RAM. We can swap in Arlet's 65C02 core later.
+- **Clock:** one system clock of 25.175 MHz (the VGA pixel clock; 25.2 MHz from a PLL on the FPGA). The CPU runs on a
+  clock-enable, starting around 2–4 MHz. That rate is a parameter.
+- **Video:** split into two layers:
+  1. **Video generator** (*what* is drawn): how video memory, characters and colors become a stream of pixels. Column count
+     (40 like the C64, or 80), the color-attribute scheme (C64-style color RAM, Apple II-style, or our own), and bitmap modes
+     are **a big discussion for Phase 5**.
+  2. **Output encoder** (*how the signal leaves the chip*): **VGA timing first** (640×480@60; retro resolutions such as 320×200
+     are pixel-doubled inside it). It is the easiest signal to decode in software, it matches modern monitors, and the same
+     timing drives HDMI/DVI on the Tang Nano 20K. A **composite (NTSC) encoder** is an optional later module whose signal the
+     simulator decodes into a picture, colour artefacts and all. A CRT look (scanlines, glow) can be added in the viewer at any
+     time.
+- **Memory map (draft):**
+
+| Range | Size | Contents |
+|---|---|---|
+| `$0000–$00FF` | 256 B | Zero page |
+| `$0100–$01FF` | 256 B | Stack |
+| `$0200–$9FFF` | ~39.5K | RAM (BASIC program space) |
+| `$A000–$BFFF` | 8K | BASIC ROM, *switchable to RAM underneath* |
+| `$C000–$CFFF` | 4K | Video RAM window (layout decided in Phase 5) |
+| `$D000–$DFFF` | 4K | I/O: `$D0xx` video regs · `$D1xx` UART · `$D2xx` keyboard · `$D3xx` timers/IRQ · `$D4xx` sound · `$D5xx` SPI/SD · `$D6xx` banking/system |
+| `$E000–$FFFF` | 8K | Kernel ROM (I/O routines, screen editor, vectors), *switchable to RAM* |
+
+  There is 64K of physical RAM, and the ROMs overlay it, as on the C64. Turning off the BASIC and kernel ROMs frees roughly 48K of
+  contiguous RAM for the Zork interpreter.
+- **FPGA budget:** 64K RAM + 16K ROM + 4K VRAM + a 4K font is about 88 KB (~700 Kbit) of block RAM. It should fit on the
+  Nano 20K and Primer 25K. The Nano 9K would need its PSRAM. We'll confirm with yosys as we go.
+
+## Software sources (all freely licensed)
+
+- **BASIC:** Microsoft's official 6502 BASIC 1.1 (MIT, Sept 2025, `github.com/microsoft/BASIC-M6502`). For porting, the
+  `mist64/msbasic` reconstruction is easier to configure: it builds with ca65 and has per-machine configs. Fallback: EhBASIC.
+- **CPU validation:** Klaus Dormann's 6502 functional test suite.
+- **Z-machine:** **Ozmoo** (GPL-2.0, 6502 assembly, already ported to C64, Plus/4, MEGA65, X16 and BBC/Acorn). Alternatives:
+  Ziggurat (65C02), Zeugma, or writing our own.
+- **Zork I/II/III:** source released under MIT by Microsoft in Nov 2025 (historicalsource repos; written in ZIL, so we build
+  `.z3` story files with ZILF if no prebuilt ones are included).
+
+---
+
+## Phases
+
+Each phase ends in something you can **see working**. Don't move on until it does.
+
+### Phase 0 — Workbench setup
+- `git init`, folder layout (below), top-level Makefile.
+- Install OSS CAD Suite, cc65 and emsdk; fetch Dear ImGui.
+- ✅ Done when `make sim` builds an empty `system_top.v` and opens an SDL window.
+
+### Phase 1 — Virtual monitor (redo the color bars)
+- Port your VGA sync and test-pattern Verilog into `rtl/video/`.
+- Harness: sample hs/vs/RGB every pixel clock, rebuild frames, show them in the window.
+- Move the simulation onto its own thread so drawing the GUI doesn't take time away from it.
+- **Measure simulation speed (frames per second).** This is the project's main technical risk; see Risks.
+- Spike: build the same thing with Emscripten and confirm it runs in a browser tab.
+- ✅ Color bars in a native window *and* in a browser tab.
+
+### Phase 2 — CPU on a bus
+- Arlet 6502 + 64K RAM + ROM loaded with `$readmemh`, address decoder, reset logic.
+- cc65 build pipeline: `.s` → ROM image → loaded into the Verilog ROM at startup.
+- Run Klaus Dormann's functional test.
+- Debugger panel: registers, PC, memory viewer, single-step, breakpoints, VCD/FST trace capture.
+- `make synth-check`: yosys synthesizes for Gowin, so we keep hardware-buildable from day one.
+- ✅ Dormann test reaches its success trap; the debugger shows the CPU executing.
+
+### Phase 3 — Serial console + monitor ROM
+- Reuse your UART_TX/UART_RX. The harness acts as a serial terminal (in its own panel or on stdin/stdout).
+- Write a small machine-code monitor: examine and deposit memory, run code (similar to Wozmon).
+- ✅ Type into the terminal, the 6502 answers.
+
+### Phase 4 — BASIC boots (first big milestone 🎉)
+- Port MS BASIC to our memory map; send CHRIN/CHROUT to the UART.
+- ✅ `10 PRINT "HELLO" : 20 GOTO 10` then `RUN`, over serial.
+
+### Phase 5 — Text video
+- **Design discussion first:** 40 vs 80 columns, the color scheme (C64 color RAM vs Apple II vs our own), and video memory
+  layout and size.
+- Dual-port text VRAM, font ROM, colors, hardware cursor.
+- Kernel screen driver: print, scroll, cursor movement, clear screen.
+- Send BASIC output to the screen.
+- ✅ BASIC banner and `READY.` on the virtual VGA monitor.
+
+### Phase 6 — Keyboard
+- PS/2 receiver in Verilog. The harness turns host key presses into real PS/2 serial frames on `ps2_clk` and `ps2_data`.
+- Kernel: scan code → ASCII, key buffer, a screen editor like the C64's (move the cursor anywhere and press Enter on a line).
+- Optional: an on-screen virtual keyboard in the web version.
+- ✅ Type programs directly on the computer; serial is now optional.
+
+### Phase 7 — Full web version
+- Build the full harness to WASM: canvas display, keyboard capture, ROM and disk images bundled or uploaded.
+- Host it as a static page (e.g., GitHub Pages).
+- ✅ The computer boots to BASIC in a browser tab, anywhere.
+
+### Phase 8 — Storage
+- SPI master in Verilog. The harness emulates an **SD card at the SPI protocol level**, backed by an image file (in the browser,
+  backed by browser storage or an uploaded file).
+- Kernel: block read/write, then a simple filesystem (start custom or raw; maybe FAT16 later).
+- BASIC `LOAD` / `SAVE` / `DIR`.
+- ✅ Save a BASIC program, reset, load it back.
+- (The Tang Nano 20K has a microSD slot, so this carries straight over to hardware.)
+
+### Phase 9 — Sound chip
+- It must be a **real sound chip in Verilog** (it produces samples on output pins), so the FPGA version makes real sound.
+- **Design discussion first.** The leading option is a **SID-compatible chip at `$D400`**, the same address as the C64:
+  - 3 voices, triangle/saw/pulse/noise waveforms, ADSR envelopes, and a filter.
+  - Bonus: `.sid` music files contain their own 6502 player code that writes to `$D400`, so a compatible chip on a 6502
+    machine could play classic C64 tunes from the High Voltage SID Collection (HVSC). Some memory-map care is needed.
+  - Choice: write our own SID-like chip (best for learning) or study and adapt an existing open one (e.g., Dag Lem's
+    reDIP-SID project; check its license).
+  - Alternatives: an AY-3-8910/YM2149-style programmable sound generator, used in many arcade boards, the ZX Spectrum and MSX.
+- Simulator → SDL audio / WebAudio. On FPGA → PWM or I2S.
+- ✅ Plays a tune, ideally a real C64/arcade-era track.
+
+### Phase 10 — Timers, interrupts, graphics
+- Timer with IRQ (a clock that ticks 60 times a second), vsync interrupt.
+- Bitmap graphics mode, color palette, maybe a few hardware sprites.
+- ✅ A small game or demo in BASIC or assembly.
+
+### Phase 11 — Zork
+- Port Ozmoo (or write our own Z-machine): screen output (80 columns, status line), keyboard input, story-file paging from the SD
+  card, ROMs switched off for maximum RAM.
+- Build or obtain `zork1.z3`, `zork2.z3`, `zork3.z3` and put them on the SD image.
+- ✅ "West of House. You are standing in an open field west of a white house…" on the virtual screen.
+
+### Phase 12 — Back to real hardware
+- Board wrappers for Tang Nano 20K and Primer 25K: PLL, pin constraints. The Nano 20K has an HDMI port, so we'd add a TMDS
+  (DVI) encoder, or use your breadboarded VGA.
+- ✅ The same computer runs Zork on a real monitor.
+
+---
+
+## Folder layout (planned)
+
+```
+virtual_computer/
+  rtl/              synthesizable Verilog: the computer itself
+    cpu/            Arlet 6502 (cpu.v, ALU.v)
+    mem/ video/ io/ sound/
+    system_top.v    the motherboard (top-level pins only)
+  sim/              C++ lab bench (never synthesized)
+    common/         VGA decoder, PS/2 keyboard, SD card, audio, debugger
+    native/         SDL2 + ImGui main
+    web/            Emscripten main + HTML shell
+  sw/               6502 software (cc65)
+    kernel/ monitor/ basic/ tests/ apps/ zmachine/
+  boards/           FPGA wrappers + constraints (Phase 12)
+  docs/             memory map, register reference, design notes
+  third_party/      msbasic, Dormann tests, fonts, ImGui
+  Makefile
+```
+
+## Risks & open questions
+
+1. **Simulation speed.** True VGA timing needs ~25 million clock ticks per simulated second. Verilator on a small design
+   *may* reach real time natively. The Raybox VGA design reached 10–45%, and WASM will be slower. Fallbacks, in order:
+   accept slower-than-real-time (BASIC and Zork are fine with that), only render visible pixels, use a sim-only reduced-clock
+   video mode, or a sim-only shortcut for the video path (least preferred). We measure in Phase 1 before building on top.
+2. **Arlet core details.** RDY and clock-enable behavior, and the synchronous-memory timing, need care when slowing the CPU
+   relative to the system clock.
+3. **Zork memory.** v3 story files are ~80–100 KB, but they are paged in from storage, as on a C64 with a floppy drive. Only
+   the dynamic memory must stay in RAM. Ozmoo handles up to ~35 KB of dynamic memory on the C64, and Zork's is well under that.
