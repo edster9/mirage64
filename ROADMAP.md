@@ -185,9 +185,28 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - ✅ "West of House. You are standing in an open field west of a white house…" on the virtual screen.
 
 ### Phase 12 — Back to real hardware
-- Board wrappers for Tang Nano 20K and Primer 25K: PLL, pin constraints. The Nano 20K has an HDMI port, so we'd add a TMDS
-  (DVI) encoder, or use your breadboarded VGA.
-- ✅ The same computer runs Zork on a real monitor.
+- **Target board (decided 2026-12-02): Tang Primer 25K** (GW5A-25: 23,040 LUT4, 56 block RAMs, 3 PMOD ports, 2×20 header,
+  2 buttons, 50 MHz oscillator).
+- Plug-in connectors, no breadboard:
+
+  | Function | Module | Connector on the dock | `system_top` pins (already in place) |
+  |---|---|---|---|
+  | VGA output | Digilent **PmodVGA** (RGB444 resistor DAC + VGA socket) | **PMOD 1 + 2** (it uses two ports) | `vga_r/g/b[3:0]`, `vga_hsync`, `vga_vsync` |
+  | Keyboard | Digilent **PmodPS2** (PS/2 socket) | **PMOD 3** | `ps2_clk`, `ps2_data` (Phase 6) |
+  | SD card (Phase 8) | microSD breakout (SPI) | 2×20 header | `sd_sck/mosi/miso/cs` |
+  | Audio (Phase 9) | PWM + RC filter, or an I2S DAC board (e.g. PCM5102) | 2×20 header | `audio_*` |
+  | Reset, switches, LEDs | dock buttons / onboard LEDs | — | `reset`, `sw`, `leds` (mapped as available) |
+
+- `boards/primer25k/`: a thin wrapper (PLL 50 → 25.2 MHz, reset button, pin mapping) + `.cst` pin constraints.
+  `system_top.v` doesn't change.
+- **Optional alternative:** Sipeed **PMOD_DVI** (HDMI) in one PMOD instead of PmodVGA's two. Same `system_top`, with a TMDS
+  (DVI) encoder in the wrapper. Frees a PMOD (e.g. for Sipeed's TF-card PMOD).
+- Check before buying/plugging: PmodVGA pin order (Digilent revisions differ); PS/2 keyboard supply voltage (PmodPS2 runs
+  from the board's 3.3 V or an external supply; some older keyboards need 5 V).
+- ✅ The same computer runs Zork on a real monitor with a real keyboard.
+
+**Before then (no hardware needed):** add a `make pnr` target that runs nextpnr for the Primer 25K. Place-and-route
+plus timing analysis tells us early whether the design meets 25 MHz and fits, long before anything is plugged in.
 
 ---
 
