@@ -187,22 +187,30 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 ### Phase 12 — Back to real hardware
 - **Target board (decided 2026-12-02): Tang Primer 25K** (GW5A-25: 23,040 LUT4, 56 block RAMs, 3 PMOD ports, 2×20 header,
   2 buttons, 50 MHz oscillator).
+- **First hardware version priority:** a real monitor + a real keyboard. Sound, USB, storage can follow. (We may well finish
+  everything in software first and move to hardware afterwards.)
 - Plug-in connectors, no breadboard:
 
-  | Function | Module | Connector on the dock | `system_top` pins (already in place) |
+  | Function | Module | Connector on the dock | `system_top` pins |
   |---|---|---|---|
-  | VGA output | Digilent **PmodVGA** (RGB444 resistor DAC + VGA socket) | **PMOD 1 + 2** (it uses two ports) | `vga_r/g/b[3:0]`, `vga_hsync`, `vga_vsync` |
-  | Keyboard | Digilent **PmodPS2** (PS/2 socket) | **PMOD 3** | `ps2_clk`, `ps2_data` (Phase 6) |
-  | SD card (Phase 8) | microSD breakout (SPI) | 2×20 header | `sd_sck/mosi/miso/cs` |
-  | Audio (Phase 9) | PWM + RC filter, or an I2S DAC board (e.g. PCM5102) | 2×20 header | `audio_*` |
+  | **Video (primary)** | Sipeed **PMOD_DVI** (HDMI socket, driven by TMDS) | **PMOD 1** | `vga_r/g/b`, `vga_hsync`, `vga_vsync` → TMDS encoder in the wrapper |
+  | Video (option) | Digilent **PmodVGA** (RGB444 resistor DAC + VGA socket) | PMOD 1 + 2 (two ports) | the same pins, wired straight through |
+  | Keyboard | Digilent **PmodPS2** (PS/2 socket) | **PMOD 2** | `ps2_clk`, `ps2_data` (Phase 6) |
+  | (free) | e.g. USB, TF card | PMOD 3 | later |
+  | SD card, audio, … | breakouts | 2×20 header | later |
   | Reset, switches, LEDs | dock buttons / onboard LEDs | — | `reset`, `sw`, `leds` (mapped as available) |
 
-- `boards/primer25k/`: a thin wrapper (PLL 50 → 25.2 MHz, reset button, pin mapping) + `.cst` pin constraints.
-  `system_top.v` doesn't change.
-- **Optional alternative:** Sipeed **PMOD_DVI** (HDMI) in one PMOD instead of PmodVGA's two. Same `system_top`, with a TMDS
-  (DVI) encoder in the wrapper. Frees a PMOD (e.g. for Sipeed's TF-card PMOD).
-- Check before buying/plugging: PmodVGA pin order (Digilent revisions differ); PS/2 keyboard supply voltage (PmodPS2 runs
-  from the board's 3.3 V or an external supply; some older keyboards need 5 V).
+- **Keep the design open for both video options:** `system_top` always produces board-neutral VGA-style signals (pixel
+  clock + RGB444 + syncs). The board wrapper decides what happens to them:
+  - `boards/primer25k/top_hdmi.v`: PLL (50 → 25.2 MHz pixel clock + 126 MHz serializer clock), TMDS/DVI encoder, LVDS
+    outputs to PMOD_DVI.
+  - `boards/primer25k/top_vga.v`: PLL, pins straight to PmodVGA.
+  - Each has its own `.cst` pin file. `system_top.v` never changes.
+  - To verify when we get there: open-source toolchain (nextpnr-himbaechel/gowin_pack) support for the GW5A's
+    serializer (OSER10) and LVDS output buffers needed by DVI.
+- Check before buying/plugging: PS/2 keyboard supply voltage (PmodPS2 runs from the board's 3.3 V or an external supply;
+  some older keyboards need 5 V); PmodVGA pin order if used (Digilent revisions differ).
+- Other FPGA boards maybe later. Each would just be another wrapper in `boards/`.
 - ✅ The same computer runs Zork on a real monitor with a real keyboard.
 
 **Before then (no hardware needed):** add a `make pnr` target that runs nextpnr for the Primer 25K. Place-and-route
