@@ -15,6 +15,8 @@
 #   make web-bench    WebAssembly speed test under Node.js (no browser)
 #
 #   make test-cpu     run Klaus Dormann's 6502 functional test on the hardware (PASS/FAIL)
+#   make wave         record EVERY signal to build/wave/capture.vcd (open with gtkwave)
+#   make schematic MODULE=sysctl   draw a module's circuit (build/schematics/*.svg)
 #   make lint         strict Verilog check with Verilator (-Wall)
 #   make synth        would this build on an FPGA? Yosys synthesis for Gowin + stats
 #   make clean        delete everything generated (the build/ folder)
@@ -83,7 +85,7 @@ VERILATOR_FLAGS := --cc --exe --build -j 0 $(VERILATOR_OPTS) '-GROM_FILE="$(ROM_
                    -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(NATIVE_OPT) $(SDL_LIBS) -pthread"
 
-.PHONY: all rom sim run bench screenshots web web-bench serve test-cpu lint synth clean check-env check-emcc
+.PHONY: all rom sim run bench screenshots web web-bench serve test-cpu wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -183,6 +185,35 @@ test-cpu: check-env $(TEST)/dormann_ram.hex $(TEST)/dormann_rom.hex
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
 	  $(VLT) $(RTL) $(abspath sim/test/cpu_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
 	./$(TEST)/obj/cpu_test --expect $(DORMANN_PASS)
+
+# -------------------------------------------------------- debug tools ----
+# Full-design waveform recorder: a separate build WITH Verilator tracing
+# (--trace-vcd), so the normal lab bench doesn't pay the ~13% tracing cost.
+#   make wave                                   reset + first 20000 clocks
+#   make wave WAVE_ARGS="--at-pc E01A --clocks 4000"
+WAVE      := $(BUILD)/wave
+WAVE_ARGS ?= --from-reset --clocks 20000
+
+$(WAVE)/obj/mirage64-wave: $(RTL) $(VLT) $(COMMON)/machine.cpp $(COMMON)/machine.h sim/tools/wave_main.cpp $(SW_BUILD)/rom.hex
+	@mkdir -p $(WAVE)/obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) --trace-vcd --timescale 1ns/1ps \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" '-GROM_FILE="$(ROM_HEX)"' \
+	  --Mdir $(WAVE)/obj -o mirage64-wave \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/tools/wave_main.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
+
+wave: check-env rom $(WAVE)/obj/mirage64-wave
+	./$(WAVE)/obj/mirage64-wave --out $(WAVE)/capture.vcd $(WAVE_ARGS)
+
+# Schematic of one module, drawn by Yosys + Graphviz:  make schematic MODULE=sysctl
+# (Small modules read best: sysctl, vga_timing, ram, rom, test_pattern.)
+MODULE ?= sysctl
+schematic: check-env
+	@mkdir -p $(BUILD)/schematics
+	yosys -q -p "read_verilog $(RTL); rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; \
+	             hierarchy -top $(MODULE); proc; opt -full; clean; \
+	             show -format svg -width -stretch -prefix $(BUILD)/schematics/$(MODULE) $(MODULE)"
+	@echo "Schematic: $(BUILD)/schematics/$(MODULE).svg  (open it in a browser)"
 
 # ---------------------------------------------------------------- checks ----
 lint: check-env

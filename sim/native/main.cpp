@@ -9,9 +9,10 @@
 //   ticks the clock in batches          60x/s: draw panels + monitor picture
 //        │                                     │
 //        └──── Shared (mutex-protected) ───────┘
-//              controls  →  sim     (run/pause, reset, switches, steps)
-//              snapshot  →  GUI     (cycles, LED, monitor status)
-//              frame     →  GUI     (the latest complete monitor picture)
+//              controls  →  sim     (run/pause, switches, stops, step requests, pokes)
+//              snapshot  →  GUI     (registers, memory, history, logic analyzer...)
+//              frame     →  GUI     (monitor picture: last complete frame, or the
+//                                    frame in progress while paused)
 //
 // Why? Drawing the GUI takes time. On one thread, every millisecond spent
 // drawing is a millisecond the hardware isn't simulated. With two threads,
@@ -21,6 +22,10 @@
 //   mirage64 --bench [--switches N]          speed test
 //   mirage64 --trace N [--switches S]        CPU bus trace (logic analyzer)
 //   mirage64 --screenshot out.ppm [--frames N] [--switches N]
+//
+// Developer option (runs the real GUI, saves the whole window as a picture):
+//   SDL_VIDEODRIVER=offscreen mirage64 --ui-shot out.ppm [--ui-frames N]
+//        [--ui-tab 0..3] [--ui-break ADDR] [--ui-span N]
 // ============================================================================
 
 #include <SDL.h>
@@ -45,7 +50,7 @@ using Seconds = std::chrono::duration<double>;
 // Everything the two threads share. Only touched while holding `mtx`.
 struct Shared {
     std::mutex mtx;
-    UiControls controls;              // GUI writes, sim reads
+    UiControls controls;              // GUI writes, sim reads (sim may set running=false on a stop)
     UiSnapshot snapshot;              // sim writes, GUI reads
     std::vector<uint32_t> frame;      // sim writes, GUI reads
     int frame_w = 640, frame_h = 480;
@@ -58,58 +63,61 @@ struct Shared {
 // --------------------------------------------------------------------------
 static void SimThread(Shared& sh, const Symbols& syms, int argc, char** argv) {
     Machine m(argc, argv);
-    uint64_t break_hits = 0;
     m.Reset();
 
     // Throttling: remember a starting point (wall time + cycle count) and
     // never let simulated time get ahead of real time since that point.
     auto anchor_time = Clock::now();
     uint64_t anchor_cycles = m.Cycles();
-    uint64_t published_serial = ~0ull;
+    uint64_t published_frame = ~0ull;      // monitor frame serial last sent
+    uint64_t published_live_at = ~0ull;    // clock count of the last "frame in progress" sent
+    auto last_publish = Clock::now();
+    StopEvent last_stop;
+    uint64_t stop_serial = 0;
+    UiSnapshot snap;                       // filled here, then handed over under the lock
 
-    constexpr uint64_t kBatch = 8192;   // ~0.33 ms of hardware time per batch
+    constexpr uint64_t kBatch = 8192;      // ~0.33 ms of hardware time per batch
 
     while (!sh.quit) {
-        // 1. Pick up the user's latest wishes.
+        // 1. Pick up the user's latest wishes (and consume the one-shot requests).
         UiControls c;
         {
             std::lock_guard<std::mutex> lock(sh.mtx);
-            c = sh.controls;                       // includes this round's one-shot requests
-            sh.controls.step_cycles = 0;           // ... which we now consume
-            sh.controls.step_cpu = 0;
-            sh.controls.step_instr = 0;
+            c = sh.controls;
             sh.controls.reset_pressed = false;
+            sh.controls.step_clocks = 0;
+            sh.controls.step_cpu = sh.controls.step_instr = sh.controls.step_over = sh.controls.step_out = 0;
+            sh.controls.pokes.clear();
         }
-        const bool do_reset = c.reset_pressed;
         m.SetSwitches(uint8_t(c.switches));
-        if (do_reset) m.Reset();
+        m.Analyzer().enabled = c.la_enabled;
+        if (c.reset_pressed) m.Reset();
 
-        // 2. Run the clock.
-        if (c.running && c.bp_enabled) {
-            if (m.RunUntilBreak(kBatch, c.bp_addr)) {
-                // Breakpoint! Pause right here, in this thread, before running on.
-                ++break_hits;
-                std::lock_guard<std::mutex> lock(sh.mtx);
-                sh.controls.running = false;
-            }
-        } else if (c.running) {
-            m.Run(kBatch);
-        } else if (c.step_cycles || c.step_cpu || c.step_instr) {
-            RunStepRequests(m, c.step_cycles, c.step_cpu, c.step_instr);
-        } else {
+        // 2. Run the clock (or carry out step requests while paused).
+        const bool had_pokes = !c.pokes.empty();
+        StopEvent ev = ApplyRequests(m, c);
+        const bool acted = ev.kind != StopEvent::None || had_pokes;
+        if (c.running) {
+            const StopEvent run_ev = RunMachine(m, c, kBatch);
+            if (run_ev.kind != StopEvent::None) ev = run_ev;
+        } else if (!acted) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        const bool stopped = ev.kind != StopEvent::None;
+        if (stopped) {
+            last_stop = ev;
+            ++stop_serial;
         }
 
         // 3. Throttle: if we're ahead of real time, wait.
         auto now = Clock::now();
-        if (c.running && c.throttle) {
+        if (c.running && c.throttle && !stopped) {
             double sim_s = (m.Cycles() - anchor_cycles) / kClockHz;
             double wall_s = Seconds(now - anchor_time).count();
             if (sim_s > wall_s) {
                 std::this_thread::sleep_for(Seconds(sim_s - wall_s));
             } else if (wall_s - sim_s > 0.1) {
-                // We've fallen behind real time (the simulator is slower than
-                // the hardware). Don't sprint to "catch up"; just restart the clock.
+                // Fallen behind real time: don't sprint to "catch up"; restart the clock.
                 anchor_time = now;
                 anchor_cycles = m.Cycles();
             }
@@ -118,12 +126,29 @@ static void SimThread(Shared& sh, const Symbols& syms, int argc, char** argv) {
             anchor_cycles = m.Cycles();
         }
 
-        // 4. Publish what the GUI needs.
+        // 4. Publish — at most ~60x/s, but immediately after a stop or a step.
+        const bool paused = !c.running || stopped;
+        if (!stopped && !acted && Seconds(Clock::now() - last_publish).count() < 0.015) continue;
+        last_publish = Clock::now();
+        FillSnapshot(m, c, snap, &syms);      // the heavy part, outside the lock
+        snap.last_stop = last_stop;
+        snap.stop_serial = stop_serial;
+
         std::lock_guard<std::mutex> lock(sh.mtx);
-        FillSnapshot(m, c.mem_addr, sh.snapshot, &syms);
-        sh.snapshot.break_hits = break_hits;
-        if (m.Monitor().FrameSerial() != published_serial) {
-            published_serial = m.Monitor().FrameSerial();
+        if (stopped) sh.controls.running = false;   // a breakpoint/watchpoint/step pauses the machine
+        std::swap(sh.snapshot, snap);
+        // Monitor picture: completed frames while running; the frame in progress while paused.
+        if (paused && c.show_live_frame) {
+            if (published_live_at != m.Cycles()) {
+                published_live_at = m.Cycles();
+                sh.frame = m.Monitor().LiveFrame();
+                sh.frame_w = m.Monitor().Width();
+                sh.frame_h = m.Monitor().Height();
+                ++sh.frame_serial;
+            }
+        } else if (m.Monitor().FrameSerial() != published_frame) {
+            published_frame = m.Monitor().FrameSerial();
+            published_live_at = ~0ull;
             sh.frame = m.Monitor().Frame();
             sh.frame_w = m.Monitor().Width();
             sh.frame_h = m.Monitor().Height();
@@ -156,10 +181,36 @@ static int HandleHeadless(int argc, char** argv, bool* handled) {
     return 0;
 }
 
+// Save the renderer's current picture (the whole window) as a PPM file.
+static void SaveWindowShot(SDL_Renderer* r, int w, int h, const std::string& path) {
+    std::vector<uint32_t> px(size_t(w) * h);
+    SDL_RenderReadPixels(r, nullptr, SDL_PIXELFORMAT_ARGB8888, px.data(), w * 4);
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return;
+    std::fprintf(f, "P6\n%d %d\n255\n", w, h);
+    for (uint32_t p : px) {
+        const unsigned char rgb[3] = {uint8_t(p >> 16), uint8_t(p >> 8), uint8_t(p)};
+        std::fwrite(rgb, 1, 3, f);
+    }
+    std::fclose(f);
+}
+
 int main(int argc, char** argv) {
     bool handled = false;
     int rc = HandleHeadless(argc, argv, &handled);
     if (handled) return rc;
+
+    std::string ui_shot;
+    int ui_frames = 60, ui_tab = -1, ui_span = 0;
+    long ui_break = -1;
+    for (int i = 1; i + 1 < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--ui-shot") ui_shot = argv[++i];
+        else if (a == "--ui-frames") ui_frames = std::stoi(argv[++i]);
+        else if (a == "--ui-tab") ui_tab = std::stoi(argv[++i]);
+        else if (a == "--ui-break") ui_break = std::stol(argv[++i], nullptr, 16);
+        else if (a == "--ui-span") ui_span = std::stoi(argv[++i]);
+    }
 
     // ---- Window + renderer (WSLg shows it as a normal Windows window) ------
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
@@ -191,18 +242,21 @@ int main(int argc, char** argv) {
     ImGui_ImplSDLRenderer2_Init(renderer);
     SetDefaultLayout(float(win_w), float(win_h));
 
-    // ---- Start the hardware on its own thread -----------------------------
     // Names for the debugger (labels from the linker + hardware registers).
     Symbols syms;
     LoadSymbols(syms, "build/sw/rom.lbl", "sw/include/mirage64.inc");
 
+    // ---- Start the hardware on its own thread -----------------------------
     Shared sh;
     std::thread sim(SimThread, std::ref(sh), std::cref(syms), argc, argv);
-    uint64_t seen_break_hits = 0;
 
     UiControls controls;
+    if (ui_break >= 0) controls.stops.breakpoints.push_back(uint16_t(ui_break));
+    if (ui_span > 0) controls.la_span = ui_span;
+    if (ui_tab >= 0) SelectToolsTab(ui_tab);
+    int frame_count = 0;
     UiSnapshot snap;
-    uint64_t shown_serial = 0;
+    uint64_t shown_serial = 0, seen_stop_serial = 0;
     uint64_t speed_cycles0 = 0, cpu_cycles0 = 0;
     auto speed_t0 = Clock::now();
     double speed_hz = 0, cpu_hz = 0;
@@ -222,31 +276,39 @@ int main(int argc, char** argv) {
         {
             std::lock_guard<std::mutex> lock(sh.mtx);
             snap = sh.snapshot;
-            // The sim thread paused itself at a breakpoint: reflect that in our controls.
-            if (snap.break_hits != seen_break_hits) {
-                seen_break_hits = snap.break_hits;
+            // The sim thread paused itself (breakpoint, watchpoint, step): follow it.
+            if (snap.stop_serial != seen_stop_serial) {
+                seen_stop_serial = snap.stop_serial;
                 controls.running = false;
             }
-            // Keep "one-shot" requests the sim hasn't picked up yet.
-            controls.step_cycles += sh.controls.step_cycles;
-            controls.step_cpu += sh.controls.step_cpu;
-            controls.step_instr += sh.controls.step_instr;
-            controls.reset_pressed |= sh.controls.reset_pressed;
-            sh.controls = controls;
-            controls.step_cycles = 0;
-            controls.step_cpu = 0;
-            controls.step_instr = 0;
+            // Hand over our settings; ADD our one-shot requests to any not yet consumed.
+            UiControls& s = sh.controls;
+            const uint64_t clocks = s.step_clocks + controls.step_clocks;
+            const int cpu = s.step_cpu + controls.step_cpu, ins = s.step_instr + controls.step_instr,
+                      over = s.step_over + controls.step_over, out = s.step_out + controls.step_out;
+            const bool rst = s.reset_pressed || controls.reset_pressed;
+            auto pokes = s.pokes;
+            pokes.insert(pokes.end(), controls.pokes.begin(), controls.pokes.end());
+            s = controls;
+            s.step_clocks = clocks;
+            s.step_cpu = cpu; s.step_instr = ins; s.step_over = over; s.step_out = out;
+            s.reset_pressed = rst;
+            s.pokes = std::move(pokes);
+            controls.step_clocks = 0;
+            controls.step_cpu = controls.step_instr = controls.step_over = controls.step_out = 0;
             controls.reset_pressed = false;
+            controls.pokes.clear();
+
             if (sh.frame_serial != shown_serial) {
                 shown_serial = sh.frame_serial;
-                frame.swap(sh.frame);
+                frame = sh.frame;
                 fw = sh.frame_w;
                 fh = sh.frame_h;
                 new_frame = true;
             }
         }
 
-        // Speed meter (twice a second).
+        // Speed meters (twice a second).
         double since = Seconds(Clock::now() - speed_t0).count();
         if (since >= 0.5) {
             speed_hz = (snap.cycles - speed_cycles0) / since;
@@ -273,16 +335,22 @@ int main(int argc, char** argv) {
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
-        DrawMonitorPanel(ImTextureID(intptr_t(screen)), tex_w, tex_h, snap.monitor);
+        DrawMonitorPanel(ImTextureID(intptr_t(screen)), tex_w, tex_h, snap,
+                         !controls.running && controls.show_live_frame);
         DrawBoardPanel(controls, snap);
         DrawCpuPanel(controls, snap, &syms);
-        DrawMemoryPanel(controls, snap);
+        DrawToolsPanel(controls, snap, &syms);
         ImGui::Render();
 
         SDL_SetRenderDrawColor(renderer, 18, 18, 24, 255);
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer);
+        if (!ui_shot.empty() && ++frame_count >= ui_frames) {
+            SaveWindowShot(renderer, win_w, win_h, ui_shot);
+            quit = true;
+        }
         SDL_RenderPresent(renderer);   // waits for the display refresh (vsync)
+        if (!ui_shot.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(16));
     }
 
     sh.quit = true;

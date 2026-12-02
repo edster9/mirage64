@@ -125,6 +125,17 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - `make synth-check`: yosys synthesizes for Gowin, so we keep hardware-buildable from day one.
 - ✅ Dormann test reaches its success trap; the debugger shows the CPU executing.
 
+### Phase 2b — Debugger ✔️ (done 2026-12-02)
+- Breakpoints, watchpoints, step cycle/instruction/over/out, execution history, memory editor, I/O view, frame in
+  progress with beam position, in-app logic analyzer, `make wave` (every signal → GTKWave), `make schematic`.
+- ✅ Lesson: `docs/lessons/phase-02b-debugger.md`.
+- **Later ideas** (from the user's wish list):
+  - An interactive schematic view inside the app, showing live signal values (e.g. a Yosys netlist → netlistsvg or a
+    DigitalJS-style viewer).
+  - Hardware debugging through the same panels: an FPGA debug module (halt via RDY, memory read/write, address-compare
+    breakpoints, maybe a small on-chip logic analyzer) talking over serial, filling the same `UiSnapshot`.
+  - FST waveforms (needs `liblz4-dev`) for long captures.
+
 ### Phase 3 — Serial console + monitor ROM
 - Reuse your UART_TX/UART_RX. The harness acts as a serial terminal (in its own panel or on stdin/stdout).
 - Write a small machine-code monitor: examine and deposit memory, run code (similar to Wozmon).

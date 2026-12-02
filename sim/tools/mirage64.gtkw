@@ -1,0 +1,65 @@
+[*]
+[*] Mirage 64 — GTKWave signal layout
+[*] Usage:  gtkwave build/wave/capture.vcd sim/tools/mirage64.gtkw
+[*] All 297 signals are in the file; this just picks a useful starting set.
+[*] Add more from the tree on the left (TOP > system_top > cpu / ram / timing ...).
+[*]
+[timestart] 0
+[size] 1400 900
+@200
+-Clock & reset
+@28
+TOP.system_top.clk
+TOP.system_top.reset
+TOP.system_top.ce_count[2:0]
+TOP.system_top.cpu_ce
+@200
+-CPU bus
+@22
+TOP.system_top.cpu_addr[15:0]
+@28
+TOP.system_top.cpu_we
+@22
+TOP.system_top.cpu_dout[7:0]
+TOP.system_top.cpu_din[7:0]
+@200
+-Address decoder
+@28
+TOP.system_top.sel_rom
+TOP.system_top.sel_io
+TOP.system_top.sel_sysctl
+TOP.system_top.bus_write
+TOP.system_top.rd_src[1:0]
+@200
+-6502 inside
+@22
+TOP.system_top.cpu.PC[15:0]
+TOP.system_top.cpu.IR[7:0]
+@24
+TOP.system_top.cpu.state[5:0]
+@22
+TOP.system_top.cpu.AXYS[0][7:0]
+TOP.system_top.cpu.AXYS[2][7:0]
+TOP.system_top.cpu.AXYS[3][7:0]
+TOP.system_top.cpu.AXYS[1][7:0]
+@28
+TOP.system_top.cpu.N
+TOP.system_top.cpu.Z
+TOP.system_top.cpu.C
+@200
+-System registers
+@22
+TOP.system_top.leds[7:0]
+TOP.system_top.cpu_speed[1:0]
+@200
+-Video
+@24
+TOP.system_top.timing.x[9:0]
+TOP.system_top.timing.y[9:0]
+@28
+TOP.system_top.vga_hsync
+TOP.system_top.vga_vsync
+@22
+TOP.system_top.vga_r[3:0]
+TOP.system_top.vga_g[3:0]
+TOP.system_top.vga_b[3:0]

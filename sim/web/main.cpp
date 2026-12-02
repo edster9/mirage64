@@ -38,6 +38,7 @@ struct App {
     UiControls controls;
     UiSnapshot snap;
     uint64_t shown_serial = ~0ull;
+    uint64_t shown_live_at = ~0ull;
     Clock::time_point last_frame = Clock::now();
     Clock::time_point speed_t0 = Clock::now();
     uint64_t speed_cycles0 = 0, cpu_cycles0 = 0;
@@ -52,39 +53,30 @@ static void Frame(void* arg) {
 
     // ---- Apply the user's controls -----------------------------------------
     m.SetSwitches(uint8_t(a.controls.switches));
+    m.Analyzer().enabled = a.controls.la_enabled;
     if (a.controls.reset_pressed) m.Reset();
     a.controls.reset_pressed = false;
+    StopEvent stop = ApplyRequests(m, a.controls);   // steps + pokes (one-shots)
 
     // ---- Simulate a slice of time ------------------------------------------
     auto now = Clock::now();
     double dt = std::min(Seconds(now - a.last_frame).count(), 0.1);
     a.last_frame = now;
-    if (a.controls.running && a.controls.bp_enabled) {
-        const auto deadline = now + std::chrono::milliseconds(12);
-        const uint64_t target = a.controls.throttle ? uint64_t(kClockHz * dt) : UINT64_MAX;
-        uint64_t done = 0;
-        while (done < target && Clock::now() < deadline) {
-            if (m.RunUntilBreak(4096, a.controls.bp_addr)) {   // breakpoint: pause
-                a.controls.running = false;
-                ++a.snap.break_hits;
-                break;
-            }
-            done += 4096;
-        }
-    } else if (a.controls.running) {
+    if (a.controls.running) {
         const uint64_t target = a.controls.throttle ? uint64_t(kClockHz * dt) : UINT64_MAX;
         const auto deadline = now + std::chrono::milliseconds(12);
         uint64_t done = 0;
         while (done < target && Clock::now() < deadline) {
-            m.Run(4096);
+            const StopEvent ev = RunMachine(m, a.controls, 4096);
             done += 4096;
+            if (ev.kind != StopEvent::None) { stop = ev; break; }
         }
-    } else {
-        RunStepRequests(m, a.controls.step_cycles, a.controls.step_cpu, a.controls.step_instr);
     }
-    a.controls.step_cycles = 0;
-    a.controls.step_cpu = 0;
-    a.controls.step_instr = 0;
+    if (stop.kind != StopEvent::None) {          // breakpoint, watchpoint or step: pause
+        a.controls.running = false;
+        a.snap.last_stop = stop;
+        ++a.snap.stop_serial;
+    }
 
     // ---- Speed meter --------------------------------------------------------
     double since = Seconds(Clock::now() - a.speed_t0).count();
@@ -95,11 +87,14 @@ static void Frame(void* arg) {
         a.cpu_cycles0 = m.CpuCycles();
         a.speed_t0 = Clock::now();
     }
-    FillSnapshot(m, a.controls.mem_addr, a.snap, &a.syms);
+    FillSnapshot(m, a.controls, a.snap, &a.syms);
 
-    // ---- New monitor picture? Upload it -------------------------------------
-    if (m.Monitor().FrameSerial() != a.shown_serial) {
-        a.shown_serial = m.Monitor().FrameSerial();
+    // ---- Monitor picture: complete frames, or the frame in progress when paused ----
+    const bool live = !a.controls.running && a.controls.show_live_frame;
+    const bool changed = live ? (a.shown_live_at != m.Cycles()) : (m.Monitor().FrameSerial() != a.shown_serial);
+    if (changed) {
+        a.shown_serial = live ? ~0ull : m.Monitor().FrameSerial();
+        a.shown_live_at = live ? m.Cycles() : ~0ull;
         if (m.Monitor().Width() != a.tex_w || m.Monitor().Height() != a.tex_h) {
             SDL_DestroyTexture(a.screen);
             a.tex_w = m.Monitor().Width();
@@ -107,17 +102,18 @@ static void Frame(void* arg) {
             a.screen = SDL_CreateTexture(a.renderer, SDL_PIXELFORMAT_ARGB8888,
                                          SDL_TEXTUREACCESS_STREAMING, a.tex_w, a.tex_h);
         }
-        SDL_UpdateTexture(a.screen, nullptr, m.Monitor().Frame().data(), a.tex_w * 4);
+        const auto& pixels = live ? m.Monitor().LiveFrame() : m.Monitor().Frame();
+        SDL_UpdateTexture(a.screen, nullptr, pixels.data(), a.tex_w * 4);
     }
 
     // ---- Draw -----------------------------------------------------------------
     ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
-    DrawMonitorPanel(ImTextureID(intptr_t(a.screen)), a.tex_w, a.tex_h, a.snap.monitor);
+    DrawMonitorPanel(ImTextureID(intptr_t(a.screen)), a.tex_w, a.tex_h, a.snap, live);
     DrawBoardPanel(a.controls, a.snap);
     DrawCpuPanel(a.controls, a.snap, &a.syms);
-    DrawMemoryPanel(a.controls, a.snap);
+    DrawToolsPanel(a.controls, a.snap, &a.syms);
     ImGui::Render();
     SDL_SetRenderDrawColor(a.renderer, 18, 18, 24, 255);
     SDL_RenderClear(a.renderer);

@@ -9,6 +9,9 @@
 Machine::Machine(int argc, char** argv) {
     ctx_ = new VerilatedContext;
     ctx_->commandArgs(argc, argv);
+#if VM_TRACE
+    ctx_->traceEverOn(true);          // must be set before the model is built
+#endif
     top_ = new Vsystem_top{ctx_};
     root_ = top_->rootp;
     top_->clk = 0;
@@ -17,6 +20,9 @@ Machine::Machine(int argc, char** argv) {
 }
 
 Machine::~Machine() {
+#if VM_TRACE
+    StopWaveform();
+#endif
     top_->final();
     delete top_;
     delete ctx_;
@@ -26,45 +32,160 @@ void Machine::Reset() {
     top_->reset = 1;
     for (int i = 0; i < 4; ++i) Tick();
     top_->reset = 0;
+    in_decode_ = false;
 }
 
-// Read the CPU's registers through the debug probes.
-CpuState Machine::Cpu() const {
-    CpuState c;
-    c.pc = root_->system_top__DOT__cpu__DOT__PC;
-    // Arlet's core keeps A, S, X, Y in one little register file: index 0=A 1=S 2=X 3=Y
-    c.a = root_->system_top__DOT__cpu__DOT__AXYS[0];
-    c.s = root_->system_top__DOT__cpu__DOT__AXYS[1];
-    c.x = root_->system_top__DOT__cpu__DOT__AXYS[2];
-    c.y = root_->system_top__DOT__cpu__DOT__AXYS[3];
-    // The flags are separate 1-bit registers; pack them like the real P register.
-    // Bits 5 and 4 ("-" and "B") don't physically exist in a 6502; shown as 1 by convention.
-    c.p = uint8_t(root_->system_top__DOT__cpu__DOT__N << 7 | root_->system_top__DOT__cpu__DOT__V << 6 |
-                  0x30 | root_->system_top__DOT__cpu__DOT__D << 3 | root_->system_top__DOT__cpu__DOT__I << 2 |
-                  root_->system_top__DOT__cpu__DOT__Z << 1 | root_->system_top__DOT__cpu__DOT__C);
-    c.state = root_->system_top__DOT__cpu__DOT__state;
-    c.ab = root_->system_top__DOT__cpu__DOT__AB;
-    return c;
-}
+// ----------------------------------------------------------------------------
+// Called once per CPU cycle, right after the rising edge that completed it.
+// ----------------------------------------------------------------------------
+void Machine::CpuStepped(uint16_t addr, bool we, uint8_t dout) {
+    ++cpu_cycles_;
 
-uint8_t Machine::Peek(uint16_t addr) const {
-    if (addr >= 0xE000) return root_->system_top__DOT__rom__DOT__mem[addr - 0xE000];
-    return root_->system_top__DOT__ram__DOT__mem[addr];
-}
+    // 1. The bus cycle that just finished. For a read, the memory latched the
+    //    byte on this very edge, so it's on the CPU's data-in bus right now.
+    completed_bus_.addr = addr;
+    completed_bus_.write = we;
+    completed_bus_.data = we ? dout : root_->system_top__DOT__cpu_din;
+    ++bus_serial_;
 
-// PPM ("portable pixmap") is the simplest image format there is:
-// a text header "P6 <width> <height> 255" followed by raw R,G,B bytes.
-bool Machine::SaveScreenshot(const std::string& path) const {
-    FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) return false;
-    const int w = monitor_.Width(), h = monitor_.Height();
-    std::fprintf(f, "P6\n%d %d\n255\n", w, h);
-    for (uint32_t px : monitor_.Frame()) {
-        const unsigned char rgb[3] = {uint8_t(px >> 16), uint8_t(px >> 8), uint8_t(px)};
-        std::fwrite(rgb, 1, 3, f);
+    // 2. Instruction boundaries. Arlet's core fetches an opcode and enters
+    //    DECODE; during that DECODE cycle it ALSO writes the previous
+    //    instruction's result into A/X/Y/S. So the clean boundary — where the
+    //    previous instruction is completely finished and the new one is underway —
+    //    is the edge that LEAVES the DECODE cycle. That's where we count an
+    //    instruction, record history, and stop for breakpoints.
+    if (in_decode_) {
+        in_decode_ = false;
+        instr_pc_ = decode_pc_;
+        ++instructions_;
+        const CpuState c = Cpu();
+        InstrRecord& h = history_[history_head_];
+        h = InstrRecord{instr_pc_, c.a, c.x, c.y, c.s, c.p, cpu_cycles_};
+        history_head_ = (history_head_ + 1) % kHistory;
     }
-    std::fclose(f);
-    return true;
+    if (root_->system_top__DOT__cpu__DOT__state == kStateDecode) {
+        in_decode_ = true;
+        decode_pc_ = uint16_t(root_->system_top__DOT__cpu__DOT__PC - 1);  // PC is one past the opcode
+    }
+}
+
+void Machine::RecordLogicAnalyzer() {
+    LaSample s;
+    s.addr = root_->system_top__DOT__cpu_addr;
+    s.din = root_->system_top__DOT__cpu_din;
+    s.dout = root_->system_top__DOT__cpu_dout;
+    s.state = root_->system_top__DOT__cpu__DOT__state;
+    s.flags = uint8_t((root_->system_top__DOT__cpu_ce ? LA_CE : 0) | (root_->system_top__DOT__cpu_we ? LA_WE : 0) |
+                      (top_->vga_hsync ? LA_HSYNC : 0) | (top_->vga_vsync ? LA_VSYNC : 0) |
+                      (top_->reset ? LA_RESET : 0) | (top_->led ? LA_LED : 0));
+    s.rgb = uint16_t(top_->vga_r << 8 | top_->vga_g << 4 | top_->vga_b);
+    la_.Record(s);
+}
+
+// ----------------------------------------------------------------------------
+// Stepping and running with stop conditions
+// ----------------------------------------------------------------------------
+void Machine::StepCpuCycle() {
+    const uint64_t target = cpu_cycles_ + 1;
+    while (cpu_cycles_ < target) Tick();
+}
+
+void Machine::StepInstruction() {
+    const uint64_t i0 = instructions_;
+    for (int guard = 0; guard < 32 && instructions_ == i0; ++guard) StepCpuCycle();
+}
+
+bool Machine::CheckWatches(const StopConditions& sc, StopEvent& ev) const {
+    const BusCycle& b = completed_bus_;
+    for (const Watch& w : sc.watches) {
+        if (!w.enabled || b.addr < w.lo || b.addr > w.hi) continue;
+        if (b.write ? w.on_write : w.on_read) {
+            ev.kind = b.write ? StopEvent::WatchWrite : StopEvent::WatchRead;
+            ev.pc = instr_pc_;
+            ev.addr = b.addr;
+            ev.value = b.data;
+            return true;
+        }
+    }
+    return false;
+}
+
+StopEvent Machine::RunWithStops(uint64_t max_clocks, const StopConditions& sc) {
+    StopEvent ev;
+    for (uint64_t i = 0; i < max_clocks; ++i) {
+        const uint64_t i0 = instructions_, b0 = bus_serial_;
+        Tick();
+        if (instructions_ != i0) {
+            for (uint16_t bp : sc.breakpoints) {
+                if (bp == instr_pc_) {
+                    ev.kind = StopEvent::Breakpoint;
+                    ev.pc = instr_pc_;
+                    return ev;
+                }
+            }
+        }
+        if (bus_serial_ != b0 && !sc.watches.empty() && CheckWatches(sc, ev)) return ev;
+    }
+    return ev;   // kind None: ran the full amount
+}
+
+// Run instruction by instruction until `done()` says so, a breakpoint/watchpoint
+// hits, or we give up (an endless loop inside a subroutine, for instance).
+template <typename Done>
+static StopEvent RunUntilBoundary(Machine& m, const StopConditions& sc, Done done) {
+    constexpr uint64_t kMaxClocks = 200'000'000;   // ~8 s of hardware time
+    StopEvent ev;
+    uint64_t clocks = 0;
+    while (clocks < kMaxClocks) {
+        const uint64_t c0 = m.Cycles();
+        ev = m.RunWithStops(1, sc);
+        clocks += m.Cycles() - c0;
+        if (ev.kind != StopEvent::None) return ev;
+        if (done()) {
+            ev.kind = StopEvent::StepDone;
+            ev.pc = m.InstrPc();
+            return ev;
+        }
+    }
+    ev.kind = StopEvent::Timeout;
+    ev.pc = m.InstrPc();
+    return ev;
+}
+
+StopEvent Machine::StepOver(const StopConditions& sc) {
+    const uint16_t here = instr_pc_;
+    if (Peek(here) != 0x20) {                    // not a JSR: same as Step instruction
+        StepInstruction();
+        StopEvent ev;
+        ev.kind = StopEvent::StepDone;
+        ev.pc = instr_pc_;
+        return ev;
+    }
+    // JSR: run until the instruction after it (here + 3) starts, at the same
+    // stack depth (so a recursive call back into here+3 doesn't fool us).
+    const uint16_t after = uint16_t(here + 3);
+    const uint8_t sp = Cpu().s;
+    uint64_t seen = instructions_;
+    return RunUntilBoundary(*this, sc, [&] {
+        if (instructions_ == seen) return false;
+        seen = instructions_;
+        return instr_pc_ == after && Cpu().s == sp;
+    });
+}
+
+StopEvent Machine::StepOut(const StopConditions& sc) {
+    // Done when the previous instruction was RTS/RTI and the stack is now
+    // shallower than when we started: we've returned to the caller.
+    const uint8_t sp0 = Cpu().s;
+    uint16_t prev = instr_pc_;
+    uint64_t seen = instructions_;
+    return RunUntilBoundary(*this, sc, [&] {
+        if (instructions_ == seen) return false;
+        seen = instructions_;
+        const uint8_t op = Peek(prev);
+        prev = instr_pc_;
+        return (op == 0x60 || op == 0x40) && Cpu().s > sp0;
+    });
 }
 
 Machine::TrapResult Machine::RunUntilTrap(uint64_t max_cpu_cycles) {
@@ -90,6 +211,109 @@ Machine::TrapResult Machine::RunUntilTrap(uint64_t max_cpu_cycles) {
     return r;
 }
 
+// ----------------------------------------------------------------------------
+// Debug view
+// ----------------------------------------------------------------------------
+CpuState Machine::Cpu() const {
+    CpuState c;
+    c.pc = root_->system_top__DOT__cpu__DOT__PC;
+    // Arlet's core keeps A, S, X, Y in one little register file: index 0=A 1=S 2=X 3=Y
+    c.a = root_->system_top__DOT__cpu__DOT__AXYS[0];
+    c.s = root_->system_top__DOT__cpu__DOT__AXYS[1];
+    c.x = root_->system_top__DOT__cpu__DOT__AXYS[2];
+    c.y = root_->system_top__DOT__cpu__DOT__AXYS[3];
+    // The flags are separate 1-bit registers; pack them like the real P register.
+    // Bits 5 and 4 ("-" and "B") don't physically exist in a 6502; shown as 1 by convention.
+    c.p = uint8_t(root_->system_top__DOT__cpu__DOT__N << 7 | root_->system_top__DOT__cpu__DOT__V << 6 |
+                  0x30 | root_->system_top__DOT__cpu__DOT__D << 3 | root_->system_top__DOT__cpu__DOT__I << 2 |
+                  root_->system_top__DOT__cpu__DOT__Z << 1 | root_->system_top__DOT__cpu__DOT__C);
+    c.state = root_->system_top__DOT__cpu__DOT__state;
+    c.ab = root_->system_top__DOT__cpu__DOT__AB;
+    return c;
+}
+
+uint8_t Machine::Peek(uint16_t addr) const {
+    if (addr >= 0xE000) return root_->system_top__DOT__rom__DOT__mem[addr - 0xE000];
+    if ((addr & 0xF000) == 0xD000) {                 // I/O page: show what the CPU would read
+        if ((addr & 0xFF00) == 0xD600) {             // sysctl (4 registers, mirrored)
+            switch (addr & 3) {
+                case 0: return top_->leds;
+                case 1: return root_->system_top__DOT__cpu_speed;
+                case 2: return top_->sw;
+                default: return 0x64;
+            }
+        }
+        return 0xFF;                                 // nothing answers: open bus
+    }
+    return root_->system_top__DOT__ram__DOT__mem[addr];
+}
+
+void Machine::Poke(uint16_t addr, uint8_t value) {
+    if (addr >= 0xE000) root_->system_top__DOT__rom__DOT__mem[addr - 0xE000] = value;
+    else root_->system_top__DOT__ram__DOT__mem[addr] = value;
+}
+
+std::vector<InstrRecord> Machine::History(size_t n) const {
+    const size_t have = instructions_ < kHistory ? size_t(instructions_) : kHistory;
+    if (n > have) n = have;
+    std::vector<InstrRecord> out;
+    out.reserve(n);
+    for (size_t i = n; i > 0; --i) out.push_back(history_[(history_head_ + kHistory - i) % kHistory]);
+    return out;
+}
+
+std::string StopEvent::Describe() const {
+    char buf[128];
+    switch (kind) {
+        case None: return "";
+        case Breakpoint: std::snprintf(buf, sizeof buf, "Breakpoint at $%04X", pc); break;
+        case WatchRead:
+            std::snprintf(buf, sizeof buf, "Watchpoint: read $%02X from $%04X (instruction at $%04X)", value, addr, pc);
+            break;
+        case WatchWrite:
+            std::snprintf(buf, sizeof buf, "Watchpoint: wrote $%02X to $%04X (instruction at $%04X)", value, addr, pc);
+            break;
+        case StepDone: std::snprintf(buf, sizeof buf, "Stepped to $%04X", pc); break;
+        case Timeout: std::snprintf(buf, sizeof buf, "Gave up stepping at $%04X (no return?)", pc); break;
+    }
+    return buf;
+}
+
+// PPM ("portable pixmap") is the simplest image format there is:
+// a text header "P6 <width> <height> 255" followed by raw R,G,B bytes.
+bool Machine::SaveScreenshot(const std::string& path) const {
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const int w = monitor_.Width(), h = monitor_.Height();
+    std::fprintf(f, "P6\n%d %d\n255\n", w, h);
+    for (uint32_t px : monitor_.Frame()) {
+        const unsigned char rgb[3] = {uint8_t(px >> 16), uint8_t(px >> 8), uint8_t(px)};
+        std::fwrite(rgb, 1, 3, f);
+    }
+    std::fclose(f);
+    return true;
+}
+
+#if VM_TRACE
+void Machine::StartWaveform(const std::string& vcd_path) {
+    StopWaveform();
+    vcd_ = new VerilatedVcdC;
+    top_->trace(vcd_, 99);        // 99 = record signals up to 99 levels deep (all of them)
+    vcd_->open(vcd_path.c_str());
+}
+
+void Machine::StopWaveform() {
+    if (!vcd_) return;
+    vcd_->close();
+    delete vcd_;
+    vcd_ = nullptr;
+}
+#endif
+
+// ----------------------------------------------------------------------------
+// Headless tools
+// ----------------------------------------------------------------------------
+
 // `--bench [--switches N]`: simulate 3 seconds of hardware time, no window, and report speed.
 int RunBenchmark(int argc, char** argv, int switches) {
     Machine m(argc, argv);
@@ -104,42 +328,31 @@ int RunBenchmark(int argc, char** argv, int switches) {
                 (unsigned long long)n, secs, hz / 1e6, 100.0 * hz / kClockHz);
     std::printf("Monitor: %s   (%llu frames shown)\n", m.Monitor().Status().Describe().c_str(),
                 (unsigned long long)m.Monitor().Status().frames);
-    std::printf("CPU: %llu cycles at SPEED=%d (%.2f MHz)   LEDs=$%02X   PC=$%04X\n",
-                (unsigned long long)m.CpuCycles(), m.CpuSpeed(), kCpuHz[m.CpuSpeed()] / 1e6,
-                m.Leds(), m.Cpu().pc);
+    std::printf("CPU: %llu cycles at SPEED=%d (%.2f MHz)   LEDs=$%02X   PC=$%04X   logic analyzer %s\n",
+                (unsigned long long)m.CpuCycles(), m.CpuSpeed(), kCpuHz[m.CpuSpeed()] / 1e6, m.Leds(),
+                m.Cpu().pc, m.Analyzer().enabled ? "on" : "off");
     return 0;
 }
 
 // `--trace N [--switches S]`: a logic analyzer on the CPU bus. Prints the first
-// N CPU cycles after reset: the address the CPU put out, read or write, and the
-// data byte. (Synchronous memory: a read's data arrives during the NEXT CPU
-// cycle, so each line pairs an address with the byte that came back for it.)
+// N CPU bus cycles after reset: address, read or write, the data byte, and the
+// registers right after that cycle.
 int RunTrace(int argc, char** argv, int n, int switches) {
     Machine m(argc, argv);
     m.SetSwitches(uint8_t(switches));
-    auto* r = m.Root();
     std::printf("cycle  addr  R/W data   PC    A  X  Y  SP  state\n");
-    bool have_prev = false;
-    uint16_t prev_addr = 0;
-    bool prev_we = false;
-    uint8_t prev_dout = 0;
-    int printed = 0;
     m.Reset();
+    uint64_t serial = m.BusSerial();
+    int printed = 0;
     while (printed < n) {
         m.Tick();
-        if (!r->system_top__DOT__cpu_ce) continue;        // CPU doesn't advance this clock
-        // An enabled CPU cycle: report the PREVIOUS cycle, whose read data is now on DI.
-        if (have_prev) {
-            const CpuState c = m.Cpu();
-            const uint8_t data = prev_we ? prev_dout : r->system_top__DOT__cpu_din;
-            std::printf("%5d  %04X   %c  %02X    %04X  %02X %02X %02X  %02X   %2d\n", printed, prev_addr,
-                        prev_we ? 'W' : 'R', data, c.pc, c.a, c.x, c.y, c.s, c.state);
-            ++printed;
-        }
-        prev_addr = r->system_top__DOT__cpu_addr;
-        prev_we = r->system_top__DOT__cpu_we;
-        prev_dout = r->system_top__DOT__cpu_dout;
-        have_prev = true;
+        if (m.BusSerial() == serial) continue;     // the CPU didn't move this clock
+        serial = m.BusSerial();
+        const BusCycle& b = m.LastBus();
+        const CpuState c = m.Cpu();
+        std::printf("%5d  %04X   %c  %02X    %04X  %02X %02X %02X  %02X   %2d\n", printed, b.addr,
+                    b.write ? 'W' : 'R', b.data, c.pc, c.a, c.x, c.y, c.s, c.state);
+        ++printed;
     }
     return 0;
 }

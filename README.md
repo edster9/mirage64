@@ -13,6 +13,10 @@ source ~/projects/electronics/env.sh   # shared toolchains (Verilator, Yosys, cc
 make run                               # build + open the lab bench window
 make lint                              # strict Verilog check
 make synth                             # would it fit/build on a Gowin FPGA?
+make test-cpu                          # Klaus Dormann's 6502 functional test (PASS/FAIL)
+make wave                              # record every signal -> build/wave/capture.vcd (gtkwave)
+make schematic MODULE=sysctl           # draw a module's circuit -> build/schematics/*.svg
+make web && make serve                 # browser version at http://localhost:8064
 ```
 
 After cloning, fetch the GUI library: `git submodule update --init`.

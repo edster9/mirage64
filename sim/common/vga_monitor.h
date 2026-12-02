@@ -55,6 +55,14 @@ public:
     int Height() const { return height_; }
     uint64_t FrameSerial() const { return status_.frames; }
 
+    // The frame being drawn RIGHT NOW (complete above the beam, previous frame
+    // below it). Useful when the clock is paused mid-frame.
+    const std::vector<uint32_t>& LiveFrame() const { return back_; }
+    // Beam position in picture coordinates. Outside 0..Width-1 / 0..Height-1
+    // while in the porches or sync; -1 if the monitor isn't locked.
+    int BeamColumn() const { return status_.mode && hcount_ >= 0 ? hcount_ - status_.mode->h_back : -1; }
+    int BeamRow() const { return status_.mode && vcount_ >= 0 ? vcount_ - status_.mode->v_back : -1; }
+
 private:
     // Edge/pulse detector for one sync wire, measured in pixel clocks.
     struct SyncTracker {

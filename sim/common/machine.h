@@ -2,19 +2,33 @@
 // Mirage 64 — the virtual machine on the lab bench (sim/common/machine.h)
 // ============================================================================
 // Machine = the Verilated hardware (Vsystem_top) + everything plugged into its
-// pins (a VGA monitor, 3 switches) + read-only debug probes (CPU registers,
-// memory) for the debugger panels. Shared by the native and the browser
+// pins (a VGA monitor, 3 switches) + the debugger's view of its insides
+// (probes declared in rtl/mirage64.vlt). Shared by the native and the browser
 // (WebAssembly) front-ends; they only differ in how they draw and loop.
+//
+// Debugging features (all simulation-only — they freeze/inspect the WHOLE board):
+//   - instruction boundaries + execution history (last 256 instructions)
+//   - breakpoints (stop before an instruction runs) and watchpoints (stop when
+//     the CPU reads/writes an address range)
+//   - stepping: clock, CPU cycle, instruction, step over (JSR), step out (RTS)
+//   - a logic analyzer recording key signals on every clock
+//   - memory peek (as the CPU sees it, I/O included) and poke (debug back door)
 // ============================================================================
 #pragma once
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "Vsystem_top.h"
 #include "Vsystem_top___024root.h"   // internal signals made public by rtl/mirage64.vlt
+#include "logic_analyzer.h"
 #include "vga_monitor.h"
 #include "verilated.h"
+
+#if VM_TRACE
+#include "verilated_vcd_c.h"
+#endif
 
 // The real hardware's system clock (VGA 640x480@60 pixel clock).
 constexpr double kClockHz = 25'175'000.0;
@@ -33,6 +47,43 @@ struct CpuState {
     uint16_t ab = 0;      // address bus right now
 };
 
+// One completed CPU bus cycle: what address, read or write, which byte.
+struct BusCycle {
+    uint16_t addr = 0;
+    uint8_t data = 0;
+    bool write = false;
+};
+
+// One line of execution history: an instruction, with the registers as they
+// were when it started (i.e. after the previous instruction had finished).
+struct InstrRecord {
+    uint16_t pc = 0;
+    uint8_t a = 0, x = 0, y = 0, s = 0, p = 0;
+    uint64_t cpu_cycle = 0;
+};
+
+// Watchpoint: stop when the CPU reads and/or writes an address in [lo, hi].
+struct Watch {
+    bool enabled = true;
+    uint16_t lo = 0, hi = 0;
+    bool on_read = false, on_write = true;
+};
+
+struct StopConditions {
+    std::vector<uint16_t> breakpoints;   // stop BEFORE an instruction at one of these runs
+    std::vector<Watch> watches;
+    bool Empty() const { return breakpoints.empty() && watches.empty(); }
+};
+
+// Why did the machine stop?
+struct StopEvent {
+    enum Kind { None, Breakpoint, WatchRead, WatchWrite, StepDone, Timeout } kind = None;
+    uint16_t pc = 0;        // instruction involved
+    uint16_t addr = 0;      // for watchpoints: the address accessed
+    uint8_t value = 0;      // ... and the byte read/written
+    std::string Describe() const;
+};
+
 class Machine {
 public:
     Machine(int argc, char** argv);
@@ -43,22 +94,30 @@ public:
     // Hold reset for a few clocks, then release (the reset button).
     void Reset();
 
+    // ------------------------------------------------------------------------
     // One clock cycle, then let everything on the pins react.
+    // ------------------------------------------------------------------------
     inline void Tick() {
         top_->clk = 0;
         top_->eval();
-        const bool cpu_moves = root_->system_top__DOT__cpu_ce;  // enable seen by THIS rising edge
+        Dump();
+        // Sample the CPU bus BEFORE the rising edge: these are the values of the
+        // CPU cycle that this edge completes.
+        const bool cpu_moves = root_->system_top__DOT__cpu_ce;
+        uint16_t bus_addr = 0;
+        bool bus_we = false;
+        uint8_t bus_dout = 0;
+        if (cpu_moves) {
+            bus_addr = root_->system_top__DOT__cpu_addr;
+            bus_we = root_->system_top__DOT__cpu_we;
+            bus_dout = root_->system_top__DOT__cpu_dout;
+        }
         top_->clk = 1;
         top_->eval();         // rising edge: all `always @(posedge clk)` blocks run
         ++cycles_;
-        if (cpu_moves) {                                        // the 6502 just took one step
-            ++cpu_cycles_;
-            if (root_->system_top__DOT__cpu__DOT__state == kStateDecode) {
-                // A new instruction starts. (The core's PC is already one past the opcode.)
-                instr_pc_ = uint16_t(root_->system_top__DOT__cpu__DOT__PC - 1);
-                ++instructions_;
-            }
-        }
+        Dump();
+        if (cpu_moves) CpuStepped(bus_addr, bus_we, bus_dout);
+        if (la_.enabled) RecordLogicAnalyzer();
         monitor_.Sample(top_->vga_hsync, top_->vga_vsync,
                         top_->vga_r, top_->vga_g, top_->vga_b);
     }
@@ -67,42 +126,30 @@ public:
         for (uint64_t i = 0; i < n; ++i) Tick();
     }
 
-    // Debugger stepping. A CPU cycle = run master clocks until the CPU has
-    // advanced exactly once (8, 4, 2 or 1 clocks depending on SPEED).
-    void StepCpuCycle() {
-        const uint64_t target = cpu_cycles_ + 1;
-        while (cpu_cycles_ < target) Tick();   // until the CPU has taken exactly one step
-    }
-    // An instruction = CPU cycles until the core reaches DECODE (state 12),
-    // the moment a freshly fetched opcode starts executing.
-    void StepInstruction() {
-        for (int guard = 0; guard < 16; ++guard) {   // no 6502 instruction is longer than 8 cycles
-            StepCpuCycle();
-            if (root_->system_top__DOT__cpu__DOT__state == kStateDecode) break;
-        }
-    }
+    // ---- Stepping ------------------------------------------------------------
     static constexpr uint8_t kStateDecode = 12;
+    // Run master clocks until the CPU has advanced exactly once (8/4/2/1 clocks).
+    void StepCpuCycle();
+    // Run until the next instruction boundary (see CpuStepped for the definition).
+    void StepInstruction();
+    // Like StepInstruction, but a JSR runs the whole subroutine. Stops early at
+    // breakpoints/watchpoints in `sc`.
+    StopEvent StepOver(const StopConditions& sc);
+    // Run until the current subroutine returns (RTS/RTI back to the caller).
+    StopEvent StepOut(const StopConditions& sc);
+
+    // Run up to `max_clocks`, stopping early at a breakpoint or watchpoint.
+    StopEvent RunWithStops(uint64_t max_clocks, const StopConditions& sc);
 
     // Run until the CPU "traps": executes the same instruction address several
-    // times in a row (JMP * or a branch to itself). That's how 6502 test programs
-    // signal "done" or "failed here". Gives up after max_cpu_cycles.
+    // times in a row (JMP * or a branch to itself) — how 6502 test programs say
+    // "done" or "failed here". Gives up after max_cpu_cycles.
     struct TrapResult {
         bool trapped = false;
-        uint16_t pc = 0;          // the trap address
+        uint16_t pc = 0;
         uint64_t cpu_cycles = 0, instructions = 0;
     };
     TrapResult RunUntilTrap(uint64_t max_cpu_cycles);
-
-    // Run up to `clocks` master clocks, but stop as soon as a NEW instruction
-    // starts at address `bp` (a breakpoint). Returns true if it stopped there.
-    bool RunUntilBreak(uint64_t clocks, uint16_t bp) {
-        for (uint64_t i = 0; i < clocks; ++i) {
-            const uint64_t before = instructions_;
-            Tick();
-            if (instructions_ != before && instr_pc_ == bp) return true;
-        }
-        return false;
-    }
 
     // ---- Pins ----------------------------------------------------------------
     void SetSwitches(uint8_t sw) { top_->sw = sw & 7; }
@@ -112,32 +159,83 @@ public:
     uint64_t Cycles() const { return cycles_; }
     const VgaMonitor& Monitor() const { return monitor_; }
 
-    // ---- Debug probes (read-only, simulation only) ---------------------------
+    // ---- Debug view (simulation only) ----------------------------------------
     CpuState Cpu() const;
     uint64_t CpuCycles() const { return cpu_cycles_; }
     uint64_t Instructions() const { return instructions_; }
-    uint16_t InstrPc() const { return instr_pc_; }   // address of the instruction now executing
+    uint16_t InstrPc() const { return instr_pc_; }    // instruction now executing
     uint8_t CpuSpeed() const { return root_->system_top__DOT__cpu_speed; }
-    // What the CPU would read at `addr` (ROM at $E000+, RAM elsewhere; the I/O
-    // page shows the RAM underneath, since reading registers could change them).
+    const BusCycle& LastBus() const { return completed_bus_; }
+    uint64_t BusSerial() const { return bus_serial_; }   // +1 per completed bus cycle
+
+    // What the CPU would read at `addr`, without side effects: ROM, RAM, and the
+    // I/O registers' current values ($FF where nothing answers — "open bus").
     uint8_t Peek(uint16_t addr) const;
-    Vsystem_top___024root* Root() const { return root_; }   // all probes (read-only use!)
+    // Debug back door: change a byte of RAM (or of the ROM chip's contents).
+    // Like a hardware debugger writing memory behind the CPU's back. Writes to
+    // the I/O page go to the RAM underneath, not to the registers.
+    void Poke(uint16_t addr, uint8_t value);
+
+    // Execution history: the last kHistory instructions (oldest first).
+    static constexpr size_t kHistory = 256;
+    std::vector<InstrRecord> History(size_t n) const;
+
+    LogicAnalyzer& Analyzer() { return la_; }
+    const LogicAnalyzer& Analyzer() const { return la_; }
+
+    Vsystem_top___024root* Root() const { return root_; }   // probes (read-only use!)
 
     // Save the monitor's current picture as a PPM image file.
     bool SaveScreenshot(const std::string& path) const;
 
+#if VM_TRACE
+    // Waveform recording (only in builds made with --trace-vcd, e.g. mirage64-wave).
+    void StartWaveform(const std::string& vcd_path);
+    void StopWaveform();
+#endif
+
 private:
+    // Called once per CPU cycle, right after the rising edge that completed it.
+    void CpuStepped(uint16_t addr, bool we, uint8_t dout);
+    void RecordLogicAnalyzer();
+    bool CheckWatches(const StopConditions& sc, StopEvent& ev) const;
+
+    inline void Dump() {
+#if VM_TRACE
+        // Time in picoseconds: one master clock = 39,722 ps (25.175 MHz).
+        if (vcd_) vcd_->dump(uint64_t(cycles_) * 39722 + (top_->clk ? 0 : 19861));
+#endif
+    }
+
     VerilatedContext* ctx_;
     Vsystem_top* top_;
     Vsystem_top___024root* root_;
     VgaMonitor monitor_{kClockHz};
+    LogicAnalyzer la_;
+
     uint64_t cycles_ = 0;
     uint64_t cpu_cycles_ = 0;
     uint64_t instructions_ = 0;
     uint16_t instr_pc_ = 0;
+
+    // Instruction boundary tracking (see CpuStepped).
+    bool in_decode_ = false;
+    uint16_t decode_pc_ = 0;
+
+    // The last completed CPU bus cycle (with its data).
+    BusCycle completed_bus_;
+    uint64_t bus_serial_ = 0;      // +1 per completed bus cycle
+
+    // Execution history ring.
+    InstrRecord history_[kHistory];
+    size_t history_head_ = 0;
+
+#if VM_TRACE
+    VerilatedVcdC* vcd_ = nullptr;
+#endif
 };
 
-// Headless tools (no window): used by `--bench` and `--screenshot`.
+// Headless tools (no window): used by `--bench`, `--screenshot`, `--trace`.
 int RunBenchmark(int argc, char** argv, int switches);
 int RunScreenshot(int argc, char** argv, const std::string& path, int frames, int switches);
 int RunTrace(int argc, char** argv, int n, int switches);
