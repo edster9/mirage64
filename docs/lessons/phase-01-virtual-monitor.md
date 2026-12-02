@@ -229,3 +229,36 @@ make web-bench           # WebAssembly speed under Node.js
 5. **Flip the polarity on purpose.** Output `~hsync_n` instead of `hsync_n`. The monitor *detects* the new polarity (+), and
    since its table says this mode uses −, what does it report?
 6. Open `build/shots/pattern1.png` and count the gradient steps: 16 per band. That's 4 bits per channel.
+
+## 11. Q&A: how does the software path become a picture?
+
+**There is no "FPGA engine" in the software.** Verilator doesn't emulate an FPGA. It compiles the circuit's *behavior* into
+C++ that computes the same results one step at a time on the PC's processor.
+
+```text
+ REAL HARDWARE                               SOFTWARE
+ Crystal oscillator ── clk ──┐               Machine::Tick(): top->clk = 0/1, eval()
+ FPGA fabric runs the circuit ▼               Vsystem_top (Verilator C++) computes it
+ FPGA pins (.cst pin file)                   C++ variables top->vga_hsync, top->vga_r ...
+ DAC + connector + cable                     monitor_.Sample(top->vga_hsync, ...)  <- the "cable"
+ Monitor electronics (sync, mode, scaler)    VgaMonitor class (same steps)
+ Frame memory -> LCD panel                   pixel array -> SDL texture -> ImGui -> window -> WSLg
+```
+
+| | FPGA | Software |
+|---|---|---|
+| What runs `system_top.v` | 888 cells working in parallel | C++ from Verilator, one step at a time |
+| Clock | crystal + PLL | `Machine::Tick()` loop |
+| Pins | package pins assigned in the `.cst` constraints file | `top->vga_*` variables (same names as the ports) |
+| VGA cable | 14 wires | `monitor_.Sample(...)` in `machine.h` |
+| Monitor | LCD electronics | `VgaMonitor` class |
+| Screen | LCD panel | pixel array → `SDL_UpdateTexture` → ImGui panel → `SDL_RenderPresent` → WSLg |
+
+- **Ports become variables:** `output reg [3:0] vga_r` becomes `VL_OUT8(&vga_r,3,0)` in `Vsystem_top.h`, an 8-bit C++
+  variable holding the 4 bits.
+- **`eval()` is the physics:** "an input changed, so work out every signal that depends on it." After the rising-edge
+  `eval()`, the output variables hold exactly what the FPGA pins would show after that clock.
+- **Cycle-accurate at the pins:** every clock, the pin values match the FPGA's. So a picture that locks on the virtual
+  monitor will lock on a real one.
+- **Not modelled:** analog voltages (the DAC is folded into ×17), gate delays (nextpnr checks those when building for a
+  real FPGA), and electrical effects like wiring, noise and clock accuracy.
