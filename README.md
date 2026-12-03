@@ -122,8 +122,8 @@ RUN                          (Ctrl+C stops it)
 *A003R                       back to BASIC, program kept
 ```
 
-Faster CPU: `POKE 54785,3` (25 MHz). The simulator runs at roughly 30% of real hardware speed, so the 3 MHz default
-feels like ~1 MHz; 25 MHz feels like ~7 MHz.
+Faster CPU: `POKE 54785,3` (25 MHz). The simulator runs at roughly 25–45% of real hardware speed (window vs. headless),
+so the 3 MHz default feels like ~1 MHz; 25 MHz feels like ~7–10 MHz.
 
 ## Status
 
@@ -134,8 +134,9 @@ feels like ~1 MHz; 25 MHz feels like ~7 MHz.
 | 5–6 | the video chip, keyboard + screen editor | ✔️ |
 | 6b | live Schematic tab | ✔️ |
 | 7 | Computer view, programs in and out, the browser on two threads | ✔️ |
-| — | performance pass (simulation speed) | next |
-| 8–10 | SD card storage, a sound chip, timers/interrupts, sprites, gamepads | planned |
+| — | performance pass: 7.3 → 11 MHz simulated (44% of real time) | ✔️ |
+| 8 | SD card storage, `LOAD` / `SAVE` | next |
+| 9–10 | a sound chip, timers/interrupts, sprites, gamepads | planned |
 | 11 | **Zork** (via a Z-machine interpreter) | planned |
 | 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |
 

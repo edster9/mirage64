@@ -115,3 +115,53 @@ reads more naturally.
 
 **Free today:** the CPU's logic is evaluated every clock regardless of its speed, so `POKE 54785,3` (CPU at 25 MHz) makes
 the 6502 ~8x faster in the lab bench at almost no extra simulation cost.
+
+## 8. The performance pass (2026-12-03): 7.3 → 11 MHz
+
+Started from your question: *the CPU only advances on every 8th clock, so what does it cost on the others?*
+
+**On the FPGA: nothing.** The 6502's logic just waits for its clock enable. **In the simulator: Verilator recomputes the
+whole design on every master clock**, the frozen CPU included. `mirage64 --bench` now measures it on one running
+machine, changing things only through its pins (typing `POKE 54785,3` over serial):
+
+| What was measured | Before the pass |
+|---|---|
+| CPU advancing on 1 clock in 8 (3.15 MHz) | 137 ns per master clock |
+| CPU advancing on every clock (25 MHz) | 142.5 ns (+4%): the CPU is evaluated either way |
+| Logic analyzer recording | ~2–3% |
+| **Verilator's two `eval()` calls** (falling + rising edge) | **~125 ns (92%)** |
+| ...of which an `eval()` where nothing changes (fixed cost) | ~19 ns |
+| Our lab bench code per clock (monitor, serial, keys, probes) | ~10 ns (8%) |
+
+A profiling build (Verilator `--prof-cfuncs` + gprof: every generated function is named after its Verilog module and
+line) shared out the hardware logic itself: video chip ~42%, CPU + ALU ~25%, keyboard ~13%, serial ~12%, glue ~8%.
+So skipping the CPU on its frozen clocks could save at most ~7/8 of a quarter of the logic: roughly 10%.
+
+**What was done (each measured back to back, ±5% noise on this PC):**
+
+| Change | ns per clock (CPU at 3.15 MHz) | |
+|---|---|---|
+| start | ~133 | 7.5 MHz |
+| **Profile-guided optimization** (gcc PGO): build instrumented, run `--bench --short`, rebuild with the profile. Automatic in `make sim` (re-recorded when `rtl/` or the machine code changes; `PGO=0` for a plain build) | ~110 (-18%) | |
+| **Skip the falling-edge `eval()`**: nothing in the design uses that edge; Verilator only needed it to notice the next rising edge, so `Tick()` sets the "clk was 0" memory itself (two Verilator internals, detected at compile time with a fallback to two evals; waveform builds keep both edges) | **~91 (-17%)** | **11.0 MHz, 44% of real time** |
+
+All test suites pass unchanged (they're cycle-exact: Dormann's CPU test, the pixel-for-pixel video test, serial bit
+timing), so the hardware behaves exactly as before.
+
+**Tried, no gain:** `--inline-mult -1` (inline every module): 113 vs 112 ns. `--threads` (earlier): slower.
+
+**Results where it matters:**
+
+| | Before | After |
+|---|---|---|
+| headless (`--bench`) | 7.3–7.5 MHz | **11.0 MHz** |
+| the lab bench window (same layout, same morning) | 3.6–4.1 MHz | **6.5–6.7 MHz** |
+| browser, threaded | 5.2–5.5 MHz | **6.65 MHz** |
+| browser, single-threaded | ~3.9 MHz | **4.9 MHz** |
+
+(The browser gets the falling-edge skip too: it's in the shared machine code. PGO is native only.)
+
+**Not done, on purpose:** making Verilator skip the frozen CPU would need the CPU on a separate, gated clock in the
+simulation only. Then the simulator would no longer run the exact Verilog that goes onto the FPGA, which is the whole
+point of the project, for ~10%. Not worth it. A faster PC core still is: clang (not installed) and, later, a profile of
+the video chip are the next things to try.

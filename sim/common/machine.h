@@ -19,6 +19,8 @@
 #include <cstdint>
 #include <deque>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "Vsystem_top.h"
@@ -93,6 +95,24 @@ struct StopEvent {
     std::string Describe() const;
 };
 
+// ---------------------------------------------------------------------------
+// Skipping the falling-edge eval() (performance pass, measured ~15% faster)
+// ---------------------------------------------------------------------------
+// Nothing in the Mirage 64 happens on the clock's FALLING edge, but Verilator
+// needs an eval() there anyway: it finds a rising edge by comparing clk with
+// the value it remembered at the previous eval(). We can instead set that
+// remembered value to 0 ourselves and call eval() once per clock.
+// The remembered values are Verilator internals, so this only switches on if
+// they exist under these names (a newer Verilator may rename them: then the
+// normal two eval() calls are used, automatically). Waveform builds keep both
+// edges, since the falling edge belongs in the picture.
+template <typename R, typename = void>
+struct CanSkipFallingEdge : std::false_type {};
+template <typename R>
+struct CanSkipFallingEdge<R, std::void_t<decltype(std::declval<R&>().__Vtrigprevexpr___TOP__clk__0),
+                                         decltype(std::declval<R&>().__Vtrigprevexpr___TOP__clk__1)>>
+    : std::bool_constant<!VM_TRACE> {};
+
 class Machine {
 public:
     Machine(int argc, char** argv);
@@ -108,7 +128,12 @@ public:
     // ------------------------------------------------------------------------
     inline void Tick() {
         top_->clk = 0;
-        top_->eval();
+        if constexpr (CanSkipFallingEdge<Vsystem_top___024root>::value) {
+            root_->__Vtrigprevexpr___TOP__clk__0 = 0;    // "clk was 0 at the last eval()"
+            root_->__Vtrigprevexpr___TOP__clk__1 = 0;
+        } else {
+            top_->eval();
+        }
         Dump();
         // Sample the CPU bus BEFORE the rising edge: these are the values of the
         // CPU cycle that this edge completes.
@@ -136,6 +161,27 @@ public:
         if (la_.enabled) RecordLogicAnalyzer();
         monitor_.Sample(top_->vga_hsync, top_->vga_vsync,
                         top_->vga_r, top_->vga_g, top_->vga_b);
+    }
+
+    // ---- Performance measurements only (--bench): the model without the lab bench.
+    // The clock and eval() exactly as Tick() does them, nothing else.
+    void EvalOnlyClocks(uint64_t n) {
+        for (uint64_t i = 0; i < n; ++i) {
+            top_->clk = 0;
+            if constexpr (CanSkipFallingEdge<Vsystem_top___024root>::value) {
+                root_->__Vtrigprevexpr___TOP__clk__0 = 0;
+                root_->__Vtrigprevexpr___TOP__clk__1 = 0;
+            } else {
+                top_->eval();
+            }
+            top_->clk = 1;
+            top_->eval();
+        }
+        cycles_ += n;
+    }
+    // eval() with no input changed: Verilator's fixed cost per call.
+    void IdleEvals(uint64_t n) {
+        for (uint64_t i = 0; i < n; ++i) top_->eval();
     }
 
     void Run(uint64_t n) {

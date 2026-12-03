@@ -436,18 +436,53 @@ int RunBenchmark(int argc, char** argv, int switches) {
     Machine m(argc, argv);
     m.SetSwitches(uint8_t(switches));
     m.Reset();
-    const uint64_t n = uint64_t(kClockHz * 3);
-    auto t0 = std::chrono::steady_clock::now();
-    m.Run(n);
-    double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    double hz = n / secs;
-    std::printf("Simulated %llu cycles in %.2f s  ->  %.1f MHz  (%.0f%% of real hardware)\n",
-                (unsigned long long)n, secs, hz / 1e6, 100.0 * hz / kClockHz);
-    std::printf("Monitor: %s   (%llu frames shown)\n", m.Monitor().Status().Describe().c_str(),
-                (unsigned long long)m.Monitor().Status().frames);
-    std::printf("CPU: %llu cycles at SPEED=%d (%.2f MHz)   LEDs=$%02X   PC=$%04X   logic analyzer %s\n",
-                (unsigned long long)m.CpuCycles(), m.CpuSpeed(), kCpuHz[m.CpuSpeed()] / 1e6, m.Leds(),
-                m.Cpu().pc, m.Analyzer().enabled ? "on" : "off");
+    // --short: a quick run (the training workload for profile-guided optimization, `make sim`).
+    bool quick = false;
+    for (int i = 1; i < argc; ++i) quick |= std::string(argv[i]) == "--short";
+    const uint64_t n = uint64_t(kClockHz * (quick ? 0.5 : 3.0));
+    auto measure = [&](const char* what) {
+        const uint64_t cpu0 = m.CpuCycles();
+        const auto t0 = std::chrono::steady_clock::now();
+        m.Run(n);
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const double hz = double(n) / secs;
+        std::printf("  %-44s %5.2f MHz  (%3.0f%% of real)   %6.1f ns per clock   CPU advanced on %3.0f%% of clocks\n",
+                    what, hz / 1e6, 100.0 * hz / kClockHz, 1e9 / hz, 100.0 * double(m.CpuCycles() - cpu0) / double(n));
+        return 1e9 / hz;
+    };
+
+    // The same running machine, measured in several ways (changed only through
+    // its pins: typing over the serial port, like a person would).
+    std::printf("Simulation speed (master clock; real hardware = 25.175 MHz), BASIC at READY:\n");
+    m.Run(uint64_t(kClockHz * 1.5));                               // boot to READY.
+    const double ns_slow = measure("CPU at 3.15 MHz (power-on), analyzer on");
+    m.Serial().Send("POKE 54785,3\r");                             // CPU speed: 25 MHz
+    m.Run(uint64_t(kClockHz * 0.3));
+    const double ns_fast = measure("CPU at 25.2 MHz (POKE 54785,3), analyzer on");
+    m.Analyzer().enabled = false;
+    const double ns_nola = measure("CPU at 25.2 MHz, analyzer off");
+    std::printf("  -> the CPU working on every clock instead of every 8th: %+.1f ns per clock (%+.0f%%)\n",
+                ns_fast - ns_slow, 100.0 * (ns_fast - ns_slow) / ns_slow);
+    std::printf("  -> the logic analyzer recording every clock: %.1f ns per clock (%.0f%%)\n", ns_fast - ns_nola,
+                100.0 * (ns_fast - ns_nola) / ns_fast);
+    // Where does a clock's time go? (Verilator alone vs. our per-clock work.)
+    if (!quick) {
+        auto t0 = std::chrono::steady_clock::now();
+        m.EvalOnlyClocks(n);
+        const double ns_eval = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() * 1e9 / double(n);
+        t0 = std::chrono::steady_clock::now();
+        m.IdleEvals(n);
+        const double ns_idle = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() * 1e9 / double(n);
+        std::printf("  breakdown at 25 MHz, analyzer off: %.1f ns per clock =\n", ns_nola);
+        std::printf("      %5.1f ns  Verilator: %s\n", ns_eval,
+                    CanSkipFallingEdge<Vsystem_top___024root>::value ? "one eval() (rising edge; the falling one is skipped)"
+                                                                      : "two eval() calls (falling + rising edge)");
+        std::printf("      %5.1f ns     of which: an eval() where nothing changed (fixed cost per call)\n", ns_idle);
+        std::printf("      %5.1f ns  lab bench per clock (monitor, serial, keys, bus probes)\n", ns_nola - ns_eval);
+    }
+    std::printf("Monitor: %s   (%llu frames shown)   LEDs=$%02X   PC=$%04X\n",
+                m.Monitor().Status().Describe().c_str(), (unsigned long long)m.Monitor().Status().frames, m.Leds(),
+                m.Cpu().pc);
     return 0;
 }
 

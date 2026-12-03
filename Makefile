@@ -96,14 +96,29 @@ VERILATOR_OPTS  := -O3 --x-assign fast --x-initial fast -Wall --top-module $(TOP
 #                   Must be given to both the compiler and the linker.
 NATIVE_OPT := -O3 -march=native -flto=auto
 
+# Profile-guided optimization (PGO), measured: ~18% less time per clock. Two steps:
+#   1. build with -fprofile-generate, run a short benchmark (boot BASIC, CPU at both
+#      speeds): the compiler records which code paths are hot
+#   2. rebuild with -fprofile-use: hot paths laid out straight, rare ones out of the way
+# Re-recorded automatically when the hardware or the simulator core changes.
+# `make sim PGO=0`: a plain build (after `make clean`: objects don't record their flags).
+PGO       ?= 1
+PGO_DATA  := $(abspath $(BUILD)/pgo)
+PGO_STAMP := $(PGO_DATA)/profile.stamp
+PGO_GEN   := -fprofile-generate=$(PGO_DATA) -fprofile-update=single
+PGO_USE   := -fprofile-use=$(PGO_DATA) -fprofile-partial-training -Wno-missing-profile -Wno-coverage-mismatch
+ifeq ($(PGO),1)
+NATIVE_PGO := $(PGO_USE)
+endif
+
 # Gotcha: Verilator's generated Makefile appends its own optimization level
 # (-Os, "optimize for size") AFTER our flags on our own .cpp files, and with
 # g++ the LAST -O wins. Override its OPT_* variables so everything gets -O3.
-VERILATOR_FLAGS := --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) \
+VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) \
                    -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
                    --Mdir $(NATIVE) -o $(EXE) \
-                   -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
-                   -LDFLAGS "$(NATIVE_OPT) $(SDL_LIBS) -pthread"
+                   -CFLAGS "$(NATIVE_OPT) $(NATIVE_PGO) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
+                   -LDFLAGS "$(NATIVE_OPT) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
 .PHONY: all rom examples sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-web wave schematic lint synth clean check-env check-emcc
 
@@ -168,9 +183,22 @@ $(SCH_H): $(RTL) $(SCH_LAYOUT) sw/tools/make_schematic.py
 	python3 sw/tools/make_schematic.py $(GEN)/netlist.json $(SCH_LAYOUT) $@
 
 # ---------------------------------------------------------------- native ----
-sim: check-env rom examples $(SCH_H)
+sim: check-env rom examples $(SCH_H) $(if $(filter 1,$(PGO)),$(PGO_STAMP))
 	@mkdir -p $(NATIVE)
 	verilator $(VERILATOR_FLAGS) $(VLT) $(RTL) $(NATIVE_SRC) $(IMGUI_SRC)
+
+$(PGO_STAMP): NATIVE_PGO = $(PGO_GEN)        # (this step builds with the recording flags)
+# PGO step 1: an instrumented build, run once to record the profile. (Same --Mdir as
+# the real build: the profile files are named after the object files' paths.)
+$(PGO_STAMP): $(RTL) $(VLT) $(COMMON)/machine.cpp $(COMMON)/machine.h $(COMMON)/vga_monitor.cpp \
+              $(COMMON)/serial_port.h $(COMMON)/logic_analyzer.h $(SW_BUILD)/rom.hex $(SCH_H)
+	@echo "PGO: recording a speed profile (instrumented build + a short benchmark)..."
+	rm -rf $(PGO_DATA) && mkdir -p $(PGO_DATA) $(NATIVE)
+	find $(NATIVE) -name '*.o' -delete
+	verilator $(VERILATOR_FLAGS) $(VLT) $(RTL) $(NATIVE_SRC) $(IMGUI_SRC) > $(PGO_DATA)/build.log
+	./$(NATIVE)/$(EXE) --bench --short
+	find $(NATIVE) -name '*.o' -delete     # step 2 (make sim) recompiles everything with the profile
+	touch $@
 	@echo "Built: $(NATIVE)/$(EXE)"
 
 run: sim
