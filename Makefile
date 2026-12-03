@@ -138,7 +138,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -193,6 +193,14 @@ $(EX_BUILD)/%.prg: sw/examples/%.s sw/examples/prg.cfg sw/include/mirage64.inc
 	ca65 -I sw/include -o $(EX_BUILD)/$*.o $<
 	ld65 -C sw/examples/prg.cfg -o $@ $(EX_BUILD)/$*.o
 
+# ------------------------------------------------------------- m64 tool ----
+# The PC-side tool: SD card images now (m64 img ...), Mirage Link later.
+TOOLS := $(BUILD)/tools
+m64: $(TOOLS)/m64
+$(TOOLS)/m64: sim/tools/m64.cpp $(COMMON)/fat32.cpp $(COMMON)/fat32.h $(COMMON)/sd_card.cpp $(COMMON)/sd_card.h
+	@mkdir -p $(TOOLS)
+	g++ -O2 -std=c++17 -I$(COMMON) -o $@ sim/tools/m64.cpp $(COMMON)/fat32.cpp $(COMMON)/sd_card.cpp
+
 # ------------------------------------------------------------ schematic ----
 $(SCH_H): $(RTL) $(SCH_LAYOUT) sw/tools/make_schematic.py
 	@mkdir -p $(GEN)
@@ -220,6 +228,7 @@ $(PGO_STAMP): NATIVE_PGO = $(PGO_GEN)        # (this step builds with the record
 # PGO step 1: an instrumented build, run once to record the profile. (Same --Mdir as
 # the real build: the profile files are named after the object files' paths.)
 $(PGO_STAMP): $(NATIVE)/compiler.txt $(RTL) $(VLT) $(COMMON)/machine.cpp $(COMMON)/machine.h $(COMMON)/vga_monitor.cpp \
+              $(COMMON)/sd_card.cpp $(COMMON)/sd_card.h \
               $(COMMON)/serial_port.h $(COMMON)/logic_analyzer.h $(SW_BUILD)/rom.hex $(SCH_H)
 	@echo "PGO: recording a speed profile (instrumented build + a short benchmark)..."
 	rm -rf $(PGO_DATA) && mkdir -p $(PGO_DATA) $(NATIVE)
@@ -278,8 +287,8 @@ WEB_SRC     = $(WEB)/vobj/*.cpp $(VL_INC)/verilated.cpp $(VL_INC)/verilated_thre
               $(COMMON_SRC) sim/web/main.cpp $(IMGUI_SRC)
 EM_APP      = $(foreach f,$(wildcard sw/examples/*.bas),--embed-file $(f)@/examples/$(notdir $(f))) \
               $(foreach f,$(EX_PRGS),--embed-file $(f)@/examples/$(notdir $(f))) \
-              -sSTACK_SIZE=1MB -sEXPORTED_RUNTIME_METHODS=ccall \
-              -sEXPORTED_FUNCTIONS=_main,_mirage_open_file,_mirage_paste,_mirage_status,_mirage_threads,_mirage_keyboard_captured,_mirage_serial_log,_mirage_speed_hz,_mirage_computer_view
+              -sSTACK_SIZE=1MB -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8 \
+              -sEXPORTED_FUNCTIONS=_main,_mirage_open_file,_mirage_paste,_mirage_status,_mirage_threads,_mirage_keyboard_captured,_mirage_serial_log,_mirage_speed_hz,_mirage_computer_view,_mirage_sd_put
 EM_THREADS  = -pthread -DMIRAGE_THREADS -sPTHREAD_POOL_SIZE=1 -sDEFAULT_PTHREAD_STACK_SIZE=1MB
 
 web: check-env check-emcc rom examples $(SCH_H) $(WEB)/vobj/Vsystem_top.h
@@ -295,7 +304,7 @@ $(WEB)/mirage64-mt.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wil
 
 web-bench: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h
 	em++ $(EM_FLAGS) $(WEB)/vobj/*.cpp $(VL_INC)/verilated.cpp $(VL_INC)/verilated_threads.cpp sim/web/wasm_stubs.cpp \
-	     $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp sim/web/bench_main.cpp \
+	     $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp sim/web/bench_main.cpp \
 	     -o $(WEB)/bench.js
 	$(EMSDK_NODE) $(WEB)/bench.js
 
@@ -381,7 +390,7 @@ test-cpu: check-env $(VIDEO_DATA) $(TEST)/dormann_ram.hex $(TEST)/dormann_rom.he
 	  '-GBASIC_FILE="$(abspath $(TEST)/dormann_basic.hex)"' $(VIDEO_PARAMS) \
 	  "-GRESET_SPEED=2'd3" --Mdir $(TEST)/obj -o cpu_test \
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/cpu_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
+	  $(VLT) $(RTL) $(abspath sim/test/cpu_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
 	./$(TEST)/obj/cpu_test --expect $(DORMANN_PASS)
 
 # Serial port + monitor ROM: a scripted session, FIFO/overrun behaviour, and how
@@ -392,7 +401,7 @@ test-serial: check-env rom
 	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
 	  --Mdir $(TEST)/serial_obj -o serial_test \
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/serial_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
+	  $(VLT) $(RTL) $(abspath sim/test/serial_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
 	./$(TEST)/serial_obj/serial_test
 
 # The video chip: every pixel of the picture at the monitor vs. a reference
@@ -403,7 +412,7 @@ test-video: check-env rom
 	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
 	  --Mdir $(TEST)/video_obj -o video_test \
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/video_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
+	  $(VLT) $(RTL) $(abspath sim/test/video_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
 	./$(TEST)/video_obj/video_test
 
 # The keyboard controller + kernel keyboard driver + screen editor, typing
@@ -414,7 +423,7 @@ test-keyboard: check-env rom
 	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
 	  --Mdir $(TEST)/keyboard_obj -o keyboard_test \
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/keyboard_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
+	  $(VLT) $(RTL) $(abspath sim/test/keyboard_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
 	./$(TEST)/keyboard_obj/keyboard_test
 
 # The Schematic tab tells the truth: the generator refuses layouts that don't
@@ -426,7 +435,7 @@ test-schematic: check-env rom $(SCH_H)
 	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
 	  --Mdir $(TEST)/schematic_obj -o schematic_test \
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(GEN)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/schematic_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
+	  $(VLT) $(RTL) $(abspath sim/test/schematic_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
 	./$(TEST)/schematic_obj/schematic_test
 
 # Programs in and out: .bas typed in and RUN, Save program's LIST round trip,
@@ -437,7 +446,7 @@ test-programs: check-env rom examples
 	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
 	  --Mdir $(TEST)/programs_obj -o programs_test \
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/programs_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp \
+	  $(VLT) $(RTL) $(abspath sim/test/programs_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
 	                          $(COMMON)/programs.cpp)
 	./$(TEST)/programs_obj/programs_test
 
@@ -447,8 +456,20 @@ test-programs: check-env rom examples
 test-web: web
 	/usr/bin/python3 sim/test/web_test.py
 
+# The SD card + the DOS: the real ROM through the SPI pins, on two kinds of card
+# image made by the PC-side FAT32 code, each checked by it afterwards.
+test-sd: check-env rom examples
+	@mkdir -p $(TEST)/sd_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/sd_obj -o sd_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/sd_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp \
+	                          $(COMMON)/sd_card.cpp $(COMMON)/fat32.cpp)
+	./$(TEST)/sd_obj/sd_test
+
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic test-programs
+test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing
@@ -465,7 +486,7 @@ $(WAVE)/obj/mirage64-wave: $(RTL) $(VLT) $(COMMON)/machine.cpp $(COMMON)/machine
 	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
 	  --Mdir $(WAVE)/obj -o mirage64-wave \
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT) -llz4 -lz" \
-	  $(VLT) $(RTL) $(abspath sim/tools/wave_main.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
+	  $(VLT) $(RTL) $(abspath sim/tools/wave_main.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
 
 wave: check-env rom $(WAVE)/obj/mirage64-wave
 	./$(WAVE)/obj/mirage64-wave --out $(WAVE)/capture.fst $(WAVE_ARGS)

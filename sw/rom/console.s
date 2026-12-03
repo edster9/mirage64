@@ -16,6 +16,7 @@
 .include "mirage64.inc"
 
 .import kbd_getc, ser_chkin, ser_out, scr_out
+.import dos_putc, redir_out
 .export chrin, chkin, chrout
 
 .segment "KERNEL"
@@ -29,5 +30,21 @@ chrin:  jsr chkin
         bcc chrin
         rts
 
-chrout: jsr ser_out
+chrout: bit redir_out            ; SAVE "X.BAS": the output goes into the file instead
+        bmi @file
+        jsr ser_out
         jmp scr_out
+@file:  pha                     ; (CHROUT keeps A, X and Y)
+        txa
+        pha
+        tya
+        pha
+        tsx
+        lda $0103,x             ; the character
+        jsr dos_putc
+        pla
+        tay
+        pla
+        tax
+        pla
+        rts

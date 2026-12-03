@@ -21,6 +21,8 @@
 
 .import chrin, chrout, chkin, crlf, prbyte, puts, rdline
 .import monitor_cold, scr_init
+.import dos_boot, k_open, k_close, k_read, k_write, k_load, k_save, k_diropen, k_dirnext
+.import k_chdir, k_mkdir, k_delete, k_rename, k_errmsg, k_vload
 
 .segment "KERNEL"
 
@@ -34,6 +36,7 @@ reset:
         lda #UART_OVERRUN | UART_INTR
         sta UART_STATUS         ; clear the UART's OVERRUN and INTR flags
         jsr scr_init            ; blue screen, cursor home
+        jsr dos_boot            ; a BOOT.PRG / BOOT.BAS on the SD card? (then it runs at the prompt)
         jmp BASIC_COLD          ; like a C64: power on straight into BASIC
 
 nmi:
@@ -50,6 +53,35 @@ irq:    rti                     ; not used yet
 ; The .assert lines make the build fail if this table and mirage64.inc ever disagree.
 ; New entries go BELOW the old ones, so no existing address ever changes.
 .segment "JUMPTABLE"
+; (the DOS's entries, Phase 8: the table grows downward)
+.assert * = K_VLOAD,   error, "jump table out of sync with mirage64.inc"
+        jmp k_vload
+.assert * = K_ERRMSG,  error, "jump table out of sync with mirage64.inc"
+        jmp k_errmsg
+.assert * = K_RENAME,  error, "jump table out of sync with mirage64.inc"
+        jmp k_rename
+.assert * = K_DELETE,  error, "jump table out of sync with mirage64.inc"
+        jmp k_delete
+.assert * = K_MKDIR,   error, "jump table out of sync with mirage64.inc"
+        jmp k_mkdir
+.assert * = K_CHDIR,   error, "jump table out of sync with mirage64.inc"
+        jmp k_chdir
+.assert * = K_DIRNEXT, error, "jump table out of sync with mirage64.inc"
+        jmp k_dirnext
+.assert * = K_DIROPEN, error, "jump table out of sync with mirage64.inc"
+        jmp k_diropen
+.assert * = K_SAVE,    error, "jump table out of sync with mirage64.inc"
+        jmp k_save
+.assert * = K_LOAD,    error, "jump table out of sync with mirage64.inc"
+        jmp k_load
+.assert * = K_WRITE,   error, "jump table out of sync with mirage64.inc"
+        jmp k_write
+.assert * = K_READ,    error, "jump table out of sync with mirage64.inc"
+        jmp k_read
+.assert * = K_CLOSE,   error, "jump table out of sync with mirage64.inc"
+        jmp k_close
+.assert * = K_OPEN,    error, "jump table out of sync with mirage64.inc"
+        jmp k_open
 .assert * = K_RDLINE,  error, "jump table out of sync with mirage64.inc"
         jmp rdline
 .assert * = K_CHRIN,   error, "jump table out of sync with mirage64.inc"

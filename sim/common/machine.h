@@ -26,6 +26,7 @@
 #include "Vsystem_top.h"
 #include "Vsystem_top___024root.h"   // internal signals made public by rtl/mirage64.vlt
 #include "logic_analyzer.h"
+#include "sd_card.h"
 #include "serial_port.h"
 #include "vga_monitor.h"
 #include "verilated.h"
@@ -145,7 +146,7 @@ public:
             bus_addr = root_->system_top__DOT__cpu_addr;
             bus_we = root_->system_top__DOT__cpu_we;
             bus_dout = root_->system_top__DOT__cpu_dout;
-            ++chip_activity_[root_->system_top__DOT__rd_src & 7];   // which chip the decoder selected
+            ++chip_activity_[root_->system_top__DOT__rd_src & 15];  // which chip the decoder selected
         }
         vram_busy_ += root_->system_top__DOT__vram_req;             // video memory in use this clock
         top_->clk = 1;
@@ -155,6 +156,8 @@ public:
         if (cpu_moves) CpuStepped(bus_addr, bus_we, bus_dout);
         // The virtual USB-serial adapter watches uart_tx and drives uart_rx.
         top_->uart_rx = serial_.Clock(top_->uart_tx, !top_->uart_rts_n);
+        // The virtual SD card watches the SPI pins and answers on MISO.
+        top_->sd_miso = sd_.Clock(top_->sd_cs_n, top_->sd_sck, top_->sd_mosi);
         // Key events onto the keyboard pins: a one-clock pulse each, a little apart.
         if (top_->key_valid) top_->key_valid = 0;
         else if (!keys_.empty() && ++key_gap_ >= kKeyGap) PresentKey();
@@ -233,6 +236,12 @@ public:
     void Key(uint8_t code, bool down) { keys_.push_back({code, down}); }
     size_t KeysQueued() const { return keys_.size(); }
     // The USB-serial adapter plugged into the UART pins (type to it, read from it).
+    // The SD card socket: Sd().Insert(image) / Sd().Eject(). The card-detect pin
+    // follows (call SyncCardDetect() after inserting/ejecting).
+    SdCard& Sd() { return sd_; }
+    const SdCard& Sd() const { return sd_; }
+    void SyncCardDetect() { top_->sd_cd_n = sd_.Present() ? 0 : 1; }
+
     SerialPort& Serial() { return serial_; }
     const SerialPort& Serial() const { return serial_; }
 
@@ -242,7 +251,7 @@ public:
     // Schematic tab: per chip, how many CPU cycles the address decoder selected it
     // (index = the decoder's rd_src code: 0 RAM, 1 kernel ROM, 2 sysctl, 3 UART,
     // 4 BASIC ROM, 5 video, 6 keyboard, 7 nothing), and clocks the video memory was busy.
-    uint64_t ChipActivity(int src) const { return chip_activity_[src & 7]; }
+    uint64_t ChipActivity(int src) const { return chip_activity_[src & 15]; }
     uint64_t VramBusy() const { return vram_busy_; }
     uint64_t Instructions() const { return instructions_; }
     uint16_t InstrPc() const { return instr_pc_; }    // instruction now executing
@@ -294,6 +303,7 @@ private:
     Vsystem_top___024root* root_;
     VgaMonitor monitor_{kClockHz};
     SerialPort serial_{kClockHz, kSerialBaud};
+    SdCard sd_;
 
     struct KeyEvent { uint8_t code; bool down; };
     std::deque<KeyEvent> keys_;
@@ -310,7 +320,7 @@ private:
 
     uint64_t cycles_ = 0;
     uint64_t cpu_cycles_ = 0;
-    uint64_t chip_activity_[8] = {};
+    uint64_t chip_activity_[16] = {};
     uint64_t vram_busy_ = 0;
     uint64_t instructions_ = 0;
     uint16_t instr_pc_ = 0;

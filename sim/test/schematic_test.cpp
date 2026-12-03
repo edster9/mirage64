@@ -84,9 +84,9 @@ int main(int argc, char** argv) {
     // ---- 2. Every CPU cycle: the selected chip is the one the drawing says --------
     std::printf("Address ranges on the schematic vs. the address decoder:\n");
     const int addr_net = NetIndex("cpu_addr"), src_net = NetIndex("rd_src");
-    m.Serial().Send("PRINT PEEK(54785);PEEK(53760);PEEK(53512):FOR I=1 TO 20:PRINT I;:NEXT\r");
+    m.Serial().Send("PRINT PEEK(54785);PEEK(53760);PEEK(53512);PEEK(54529):FOR I=1 TO 20:PRINT I;:NEXT\r");
     int mismatches = 0, cycles = 0;
-    bool seen[8] = {};
+    bool seen[16] = {};
     std::string first_bad;
     for (int i = 0; i < 1'500'000; ++i) {
         m.StepCpuCycle();
@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
         const unsigned addr = v[size_t(addr_net)], src = v[size_t(src_net)];
         const int box = BoxForAddress(addr);
         const int expect = box >= 0 ? kBoxes[box].activity : 7;   // 7 = "nothing there"
-        seen[src & 7] = true;
+        seen[src & 15] = true;
         ++cycles;
         if (int(src) != expect && ++mismatches == 1) {
             char buf[120];
@@ -108,19 +108,19 @@ int main(int argc, char** argv) {
                                first_bad);
     std::string missing;
     for (int i = 0; i < int(std::size(kBoxes)); ++i)
-        if (kBoxes[i].kind == kChip && kBoxes[i].activity >= 0 && kBoxes[i].activity < 8 && !seen[kBoxes[i].activity])
+        if (kBoxes[i].kind == kChip && kBoxes[i].activity >= 0 && kBoxes[i].activity < 16 && !seen[kBoxes[i].activity])
             missing += std::string(" ") + kBoxes[i].id;
     Check(missing.empty(), "every chip on the address bus was addressed during the run" +
                                (missing.empty() ? std::string() : " (never:" + missing + ")"));
 
     // ---- 3. Activity counters (the glow) ------------------------------------------
     std::printf("Activity (glow):\n");
-    uint64_t before[8];
-    for (int i = 0; i < 8; ++i) before[i] = m.ChipActivity(i);
+    uint64_t before[16];
+    for (int i = 0; i < 16; ++i) before[i] = m.ChipActivity(i);
     const uint64_t vram0 = m.VramBusy();
     Type(m, "FOR I=1 TO 30:PRINT \"GLOW\";:NEXT");
     uint64_t total = 0;
-    for (int i = 0; i < 8; ++i) total += m.ChipActivity(i) - before[i];
+    for (int i = 0; i < 16; ++i) total += m.ChipActivity(i) - before[i];
     Check(total > 0 && m.ChipActivity(5) > before[5], "printing makes the video chip glow (CPU cycles on $D0xx)");
     Check(m.VramBusy() > vram0, "video memory is busy (the picture is fetched every line)");
     Check(m.ChipActivity(4) > before[4] && m.ChipActivity(0) > before[0], "BASIC ROM and RAM are busy running the loop");

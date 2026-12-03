@@ -36,14 +36,5 @@ SYS:
         jsr     GETADR          ; -> a 16-bit address in LINNUM
         jmp     (LINNUM)
 
-; ----------------------------------------------------------------------------
-; LOAD / SAVE: no storage yet (the SD card arrives in Phase 8).
-; ----------------------------------------------------------------------------
-LOAD:
-SAVE:
-        lda     #<QT_NO_STORAGE
-        ldy     #>QT_NO_STORAGE
-        jmp     STROUT
-
-QT_NO_STORAGE:
-        .byte   "NO STORAGE YET", CR, LF, 0
+; LOAD, SAVE and the other SD card commands: mirage_dos.s (in the kernel ROM).
+.include "mirage_dos.s"

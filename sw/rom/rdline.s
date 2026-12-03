@@ -40,6 +40,7 @@
 .importzp scr_row, scr_col, scr_cols, scr_scroll
 .import scr_linked
 .export rdline
+.import dos_getline, redir_in, run_after, boot_pending
 
 .segment "KZP": zeropage
 rl_buf:   .res 2                ; where the line goes
@@ -55,6 +56,33 @@ rl_count: .res 1                ; Enter: characters left on that row
 rdline: sta rl_buf
         stx rl_buf+1
         sty rl_max
+        ; ---- Lines that don't come from the keyboard -----------------------------
+        ldx #0
+        stx RL_SOURCE
+        bit boot_pending        ; power-on with BOOT.PRG / BOOT.BAS on the card
+        bpl @nboot
+        stx boot_pending
+        ldx #canned_boot - canned
+        ldy #canned_run - canned_boot
+        jmp rl_canned
+@nboot: bit redir_in            ; LOAD "X.BAS": the next line of the file
+        bpl @keys
+        lda rl_buf
+        ldx rl_buf+1
+        ldy rl_max
+        jsr dos_getline
+        bcs @ended
+        lda #$80                ; (BASIC: don't echo a new line for it)
+        sta RL_SOURCE
+        rts
+@ended: bit run_after           ; the file is done: RUN "X.BAS" wants it started
+        bpl @keys
+        lda #0
+        sta run_after
+        ldx #canned_run - canned
+        ldy #canned_end - canned_run
+        jmp rl_canned
+@keys:
         lda #0
         sta rl_quote
         lda scr_row
@@ -203,3 +231,34 @@ rdline: sta rl_buf
         tax
         clc
         rts
+
+; A line from ROM instead of the keyboard: X = where in `canned`, Y = length.
+; Echoed, so you see what was "typed".
+rl_canned:
+        sty rl_count
+        ldy #0
+@c:     lda canned,x
+        sta (rl_buf),y
+        jsr chrout
+        inx
+        iny
+        cpy rl_count
+        bne @c
+        tya
+        tax                     ; X = the length
+        lda #CR
+        jsr chrout
+        lda #LF
+        jsr chrout
+        lda #$80                ; (already echoed: BASIC needn't)
+        sta RL_SOURCE
+        clc
+        rts
+
+.segment "KDATA"
+canned:
+canned_boot:
+        .byte "RUN", $22, "BOOT", $22
+canned_run:
+        .byte "RUN"
+canned_end:

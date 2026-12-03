@@ -82,7 +82,7 @@ View g_view;
 
 // Activity glow, smoothed: one value per box.
 float g_glow[kNumBoxes] = {};
-uint64_t g_prev_act[8] = {}, g_prev_vram = 0, g_prev_cycles = 0, g_prev_cpu = 0;
+uint64_t g_prev_act[16] = {}, g_prev_vram = 0, g_prev_cycles = 0, g_prev_cpu = 0;
 
 // ---- Live values ------------------------------------------------------------------
 const UiSnapshot* g_s = nullptr;
@@ -307,7 +307,7 @@ void DrawSchematicPanel(UiControls& c, const UiSnapshot& s) {
         for (int i = 0; i < kNumBoxes; ++i) {
             const int a = kBoxes[i].activity;
             double rate = 0;
-            if (a >= 0 && a < 8 && dcpu > 0) rate = double(s.chip_activity[a] - g_prev_act[a]) / dcpu;
+            if (a >= 0 && a < 16 && dcpu > 0) rate = double(s.chip_activity[a] - g_prev_act[a]) / dcpu;
             else if (a == kActVram && dclk > 0) rate = double(s.vram_busy - g_prev_vram) / dclk;
             else if (a == kActCpu && dclk > 0) rate = dcpu / dclk * 4;   // (3.15 MHz = every 8th clock)
             const float target = float(std::sqrt(std::clamp(rate, 0.0, 1.0)));   // sqrt: rare use still shows
@@ -506,7 +506,7 @@ void DrawSchematicPanel(UiControls& c, const UiSnapshot& s) {
             ImGui::Separator();
             ImGui::TextUnformatted(b.info);
         }
-        if (b.activity >= 0 && b.activity < 8 && c.running)
+        if (b.activity >= 0 && b.activity < 16 && c.running)
             ImGui::Text("busy: %.0f%% of CPU cycles", double(g_glow[hover_box] * g_glow[hover_box]) * 100);
         if (b.click) ImGui::TextDisabled("click to open its tool");
         ImGui::EndTooltip();

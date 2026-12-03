@@ -32,21 +32,21 @@ label  = "ADDRESS BUS"
 nets   = ["cpu_addr"]
 prefix = "A"
 start  = "cpu.AB"
-x1     = 284
+x1     = 300
 
 [bus.data]
 label  = "DATA BUS"
-nets   = ["cpu_dout", "ram_dout", "rom_dout", "basic_dout", "sysctl_dout", "uart_dout", "video_dout", "kbd_dout"]
+nets   = ["cpu_dout", "ram_dout", "rom_dout", "basic_dout", "sysctl_dout", "uart_dout", "video_dout", "kbd_dout", "spi_dout"]
 prefix = "D"
 start  = "cpu.DO"
-x1     = 284
+x1     = 300
 # What the bus carries this CPU cycle: on a write the CPU's data, on a read the selected chip's.
 value  = ["cpu_we", "cpu_dout", "cpu_din"]
 
 # ---- Nets drawn as wires (point to point). All other nets get name labels,
 #      as on real schematics ("every pin labelled clk is connected").
 [wires]
-nets = ["cpu_din", "cpu_we", "vram_req", "vram_we", "vram_addr", "vram_wdata", "vram_rdata", "vram_rvalid",
+nets = ["cpu_din", "cpu_we", "sd_cs_n", "sd_sck", "sd_mosi", "sd_miso", "sd_cd_n", "vram_req", "vram_we", "vram_addr", "vram_wdata", "vram_rdata", "vram_rvalid",
         "vga_hsync", "vga_vsync", "vga_r", "vga_g", "vga_b", "uart_rx", "uart_tx", "uart_rts_n",
         "key_valid", "key_code", "key_down", "leds"]
 route = { cpu_din = { via_x = 31 }, cpu_we = { via_x = 34 } }
@@ -85,7 +85,7 @@ subtitle = "data_mux"
 at = [34, 24]
 w  = 16
 left   = ["dout", "src", "ce", "clk"]
-merge  = { bottom = { label = "D0-D7 x7", pins = ["ram", "rom", "basic", "sysctl", "uart", "video", "kbd"] } }
+merge  = { bottom = { label = "D0-D7 x8", pins = ["ram", "rom", "basic", "sysctl", "uart", "video", "kbd", "spi"] } }
 info = """Picks which chip's data reaches the CPU on a read.
 On a classic board all chips share one data bus and switch their outputs off
 ("tri-state") when not selected. FPGAs have no tri-state wires inside,
@@ -214,6 +214,21 @@ right  = ["speed"]
 activity = "src:2"
 info = """System registers: the 8 LEDs, the CPU speed, the board switches, a machine ID."""
 
+[chip.spi]
+title    = "SPI (SD CARD)"
+subtitle = "spi · $D500"
+range    = "$D500-$D5FF"
+pitch    = 6
+at = [192, 24]
+w  = 30
+bottom = ["addr", "din", "dout"]
+top    = ["sd_cs_n", "sd_sck", "sd_mosi", "sd_miso", "sd_cd_n"]
+left   = ["clk", "reset", "en", "we"]
+activity = "src:8"
+info = """SPI controller: a shift register and a clock. Writing DATA swaps one byte with the
+SD card (8 clock pulses, 12.6 MHz, or ~393 kHz while a card starts up). CTRL selects
+the card; STATUS says busy / no card. The kernel's SD driver and FAT32 filesystem use it."""
+
 # ============================================================================
 # Connectors: the board's edge (every port of system_top.v belongs to one)
 # ============================================================================
@@ -255,6 +270,16 @@ w  = 18
 bottom = ["leds", "sw", "led"]
 info = """8 LEDs the 6502 controls, the heartbeat LED, and 3 switches."""
 
+[connector.sdcard]
+title    = "SD CARD"
+subtitle = "PMOD_TF-CARD on the board"
+pitch    = 6
+at = [192, 4]
+w  = 30
+bottom = ["sd_cs_n", "sd_sck", "sd_mosi", "sd_miso", "sd_cd_n"]
+info = """The SD card socket. In the lab bench: a disk image file (the SD card panel).
+On the board: Sipeed's PMOD_TF-CARD module on PMOD 2."""
+
 [connector.vga]
 title    = "VIDEO OUT"
 subtitle = "VGA connector · HDMI on the board"
@@ -268,18 +293,10 @@ On the board, PMOD_DVI turns these into HDMI."""
 # ============================================================================
 # Planned chips (drawn dashed until they exist in the Verilog)
 # ============================================================================
-[planned.sd]
-title    = "SD CARD (SPI)"
-subtitle = "$D500 · Phase 8"
-at = [192, 26]
-w  = 18
-h  = 15
-info = "SPI controller for an SD card: LOAD, SAVE and a disk for Zork."
-
 [planned.sound]
 title    = "SOUND CHIP"
 subtitle = "$D400 · Phase 9"
-at = [214, 26]
+at = [232, 26]
 w  = 18
 h  = 15
 info = "A real sound chip in Verilog (SID-like or AY-like): sound over HDMI."
@@ -287,7 +304,7 @@ info = "A real sound chip in Verilog (SID-like or AY-like): sound over HDMI."
 [planned.timers]
 title    = "TIMERS + IRQ"
 subtitle = "$D300 · Phase 10"
-at = [236, 26]
+at = [254, 26]
 w  = 18
 h  = 15
 info = "Timers and the interrupt controller: 60 Hz ticks, raster interrupts."
@@ -295,7 +312,7 @@ info = "Timers and the interrupt controller: 60 Hz ticks, raster interrupts."
 [planned.gamepads]
 title    = "GAMEPADS"
 subtitle = "$D700 · Phase 10"
-at = [258, 26]
+at = [276, 26]
 w  = 18
 h  = 15
 info = "PS2/DualShock controller for two gamepads (Sipeed Game Module on PMOD 3)."

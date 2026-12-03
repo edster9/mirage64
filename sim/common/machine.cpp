@@ -19,6 +19,11 @@ Machine::Machine(int argc, char** argv) {
     top_->sw = 0;
     top_->uart_rx = 1;               // an idle serial line is high
     top_->key_valid = 0;
+    // --sd FILE: an SD card image in the socket (no option: the socket is empty).
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::string(argv[i]) == "--sd" && !sd_.Insert(argv[i + 1]))
+            std::fprintf(stderr, "SD card: can't open %s\n", argv[i + 1]);
+    SyncCardDetect();
 }
 
 Machine::~Machine() {

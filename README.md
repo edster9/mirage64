@@ -18,10 +18,11 @@ It's also a **teaching project**: every phase comes with a lesson that explains 
 | **Video chip** | VERA-style (like the Commander X16), at `$D000`: its own 128 KB of video memory, 80×30 or 40×30 text, a 256-colour palette from 4096, hardware scrolling, 640×480 VGA output |
 | **Serial port** | UART at `$D100`: 115200 baud, 256-byte buffers, RTS/CTS flow control |
 | **Keyboard** | controller at `$D200` for a USB keyboard: key-event queue, typematic repeat, "key held" bits for games |
-| **Kernel** | screen and keyboard drivers, a **C64-style screen editor**, and a machine-language monitor |
-| **BASIC** | Microsoft BASIC (from [mist64/msbasic](https://github.com/mist64/msbasic)), 39,935 bytes free |
+| **SD card** | SPI controller at `$D500`; the kernel's DOS reads and writes **FAT32** (folders, 8.3 names), so cards move between the Mirage 64 and any PC |
+| **Kernel** | screen and keyboard drivers, a **C64-style screen editor**, a machine-language monitor, and a **DOS** (files, folders: a jump-table API for programs) |
+| **BASIC** | Microsoft BASIC (from [mist64/msbasic](https://github.com/mist64/msbasic)), 38,655 bytes free, with `LOAD`, `SAVE`, `RUN "X"`, `DIR`, `CD`, `MKDIR`, `DEL`, `REN` |
 
-Memory map: RAM `$0000-$9FFF` + `$C000-$CFFF` · BASIC `$A000-$BFFF` · I/O `$D000-$DFFF` · kernel `$E000-$FFFF`.
+Memory map: RAM `$0000-$9AFF` + `$C000-$CFFF` · DOS `$9B00-$9FFF` · BASIC `$A000-$BFFF` · I/O `$D000-$DFFF` · kernel `$E000-$FFFF`.
 
 ## The lab bench
 
@@ -35,6 +36,7 @@ The simulator is a workbench for the computer, built with Dear ImGui:
 - **Tools:** memory viewer and editor, execution history, a logic analyzer, watchpoints, the video chip's registers,
   palette and font.
 - **Mirage 64 board:** LEDs, switches, reset, clock control, simulation speed.
+- **Tools > SD card:** the card seen from the PC: browse, add files from the PC, save them to the PC, run, delete, eject.
 
 ![The Schematic tab](docs/lessons/img/phase-06b-schematic.png)
 
@@ -70,6 +72,7 @@ make run                               # build + open the lab bench
 make web && make serve                 # browser version at http://localhost:8064
 make dist                              # the browser version in one folder + zip (build/dist/)
 make win                               # a native Windows .exe via MSYS2 MinGW-w64 (C:\temp\mirage64-win)
+make m64                               # the PC-side tool: build/tools/m64 img ls/put/get/... card.img
 ```
 
 **Test and inspect:**
@@ -82,6 +85,7 @@ make test-video                        # the video chip: every pixel vs. a refer
 make test-keyboard                     # keyboard controller, kernel driver, screen editor
 make test-schematic                    # the Schematic tab matches the hardware
 make test-programs                     # loading .bas/.prg files, Save program
+make test-sd                           # the SD card + FAT32 DOS, on two kinds of card
 make test-web                          # the browser version in headless Chromium (needs Playwright)
 make lint                              # strict Verilog check
 make synth                             # does it build for the Gowin FPGA? (size report)
@@ -99,6 +103,10 @@ shows the panels. Switch with *View > Computer view* / the *Lab bench* button. F
 code) on the window, or use *File > Open* / *Examples* (`sw/examples/`). **Ctrl+V** pastes. *File > Save program* saves
 the BASIC program in memory as a `.bas` file. Write your own machine code: `sw/examples/hello_mc.s` -> `make examples` ->
 `build/examples/hello_mc.prg` -> drop it -> `SYS 49152`.
+
+**The SD card** (the lab bench's own: `~/.local/share/mirage64/sdcard.img`, made with the examples; `--sd FILE` for
+another): `DIR`, `CD "EXAMPLES"`, `RUN "GUESS"`, `SAVE "MINE"`, `LOAD "MINE"`, `SAVE "MINE.BAS"` (a text listing). A
+`BOOT.PRG`/`BOOT.BAS` on the card starts at power-on.
 
 It boots into Microsoft BASIC on its own screen (40 columns: `POKE 53256,1`). Click the screen and type. The screen
 editor works like a C64's: cursor up into a `LIST`, change a line, press Enter.
@@ -138,7 +146,8 @@ default feels like ~1.3 MHz; 25 MHz feels like ~10 MHz. (Under WSL the lab bench
 | 6b | live Schematic tab | ✔️ |
 | 7 | Computer view, programs in and out, the browser on two threads | ✔️ |
 | — | performance pass: 7.3 → 11.4 MHz simulated; lab bench window 4 → 10.8 MHz | ✔️ |
-| 8 | SD card storage, `LOAD` / `SAVE` | next |
+| 8 | SD card + FAT32 DOS: `LOAD`/`SAVE`/`DIR`/folders, the SD card panel, the `m64` tool | ✔️ |
+| 8b | Mirage Link: `m64 put/get/run` to a running Mirage 64 over the serial cable | next |
 | 9–10 | a sound chip, timers/interrupts, sprites, gamepads | planned |
 | 11 | **Zork** (via a Z-machine interpreter) | planned |
 | 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |

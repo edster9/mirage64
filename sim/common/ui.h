@@ -21,6 +21,19 @@
 #include "terminal.h"
 #include "vga_monitor.h"
 
+// Something the SD card panel wants done to the card (carried out by the
+// simulation thread when the Mirage 64 isn't using the card).
+struct SdRequest {
+    enum Kind { Refresh, ChangeDir, Put, Get, MakeDir, Remove, Eject, Insert, NewCard } kind = Refresh;
+    std::string path;                 // on the card (or: the image file, for Insert)
+    std::vector<uint8_t> data;        // Put: the file's bytes
+};
+struct SdEntry {
+    std::string name;
+    uint32_t size = 0;
+    bool dir = false;
+};
+
 // What the user wants (written by the panels).
 struct UiControls {
     // Clock
@@ -70,6 +83,9 @@ struct UiControls {
     bool keyboard_capture = false;                         // set by the monitor panel each frame
     std::vector<std::pair<uint8_t, bool>> key_events;      // one-shot: (USB HID code, pressed)
 
+    // SD card panel
+    std::vector<SdRequest> sd_requests;   // one-shot
+
     // Serial terminal
     std::string serial_in;        // one-shot: typed/pasted bytes to send to the Mirage 64
     bool serial_flow_control = true;   // the adapter obeys the Mirage 64's RTS ("pause!") wire
@@ -111,9 +127,21 @@ struct UiSnapshot {
     size_t serial_queued = 0;     // typed bytes the adapter hasn't sent yet
     bool serial_paused = false;   // ... because the Mirage 64 asked it to pause (RTS)
 
+    // SD card (the panel's view of it)
+    bool sd_present = false;
+    std::string sd_image;              // the image file in the socket
+    uint64_t sd_megabytes = 0, sd_reads = 0, sd_writes = 0, sd_free_kb = 0;
+    std::string sd_dir = "/";          // the directory listed
+    std::vector<SdEntry> sd_list;
+    std::string sd_message;            // what the last panel action did
+    uint64_t sd_message_serial = 0;
+    std::string sd_got_name;           // Get: a file to save on the PC ...
+    std::vector<uint8_t> sd_got_data;
+    uint64_t sd_got_serial = 0;        // (+1 per file)
+
     // Schematic tab
     std::vector<uint32_t> net_values;  // every net of the motherboard (generated table order)
-    uint64_t chip_activity[8] = {};    // CPU cycles each chip was selected (Machine::ChipActivity)
+    uint64_t chip_activity[16] = {};   // CPU cycles each chip was selected (Machine::ChipActivity)
     uint64_t vram_busy = 0;            // clocks the video memory was busy
 
     StopEvent last_stop;          // why the machine last stopped by itself
@@ -135,11 +163,11 @@ void LoadSymbols(Symbols& syms, const std::string& rom_lbl, const std::string& i
 // ---- Platform hooks (set by each front-end) ---------------------------------------------
 // The panels ask for these; native and browser do them differently.
 struct UiPlatform {
-    // Show a file chooser; the chosen file comes back through OpenProgram().
-    // nullptr: use the built-in file browser (native).
-    void (*choose_file)() = nullptr;
-    // Save text as a file (browser: a download). nullptr: the built-in file browser.
-    void (*save_text)(const std::string& name, const std::string& text) = nullptr;
+    // Show a file chooser. purpose 0: a program to open (-> OpenProgram()),
+    // 1: a file for the SD card (-> SdAddFile()). nullptr: the built-in file browser (native).
+    void (*choose_file)(int purpose) = nullptr;
+    // Save bytes as a file on the PC (browser: a download). nullptr: the built-in file browser.
+    void (*save_file)(const std::string& name, const std::vector<uint8_t>& data) = nullptr;
     // Paste the PC's clipboard into the Mirage 64 (browser: asynchronous). nullptr: SDL's clipboard.
     void (*paste)() = nullptr;
     void (*toggle_fullscreen)() = nullptr;
@@ -154,6 +182,8 @@ void SetUiPlatform(const UiPlatform& p);
 void OpenProgram(const std::string& name, const std::vector<uint8_t>& bytes, UiControls& c);
 // Type text into the Mirage 64 (a paste), through the serial port (flow-controlled).
 void PasteText(const char* text, UiControls& c);
+// A PC file for the SD card: added to the directory the SD card panel shows.
+void SdAddFile(const std::string& name, const std::vector<uint8_t>& data, UiControls& c);
 // What the Mirage 64 sent over serial this frame (for File > Save program). Call once per frame.
 void UiSerialReceived(const std::string& received);
 // A short message for the user (shown for a few seconds in the menu bar / Computer view).
@@ -170,7 +200,7 @@ ImFont* UiVectorFont();
 void DrawBoardPanel(UiControls& c, const UiSnapshot& s);
 void DrawCpuPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms);
 void DrawToolsPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms);   // tabs
-// Select a Tools tab from code (0 Memory, 1 History, 2 Logic analyzer, 3 Breakpoints, 4 Video chip).
+// Select a Tools tab from code (0 Memory, 1 History, 2 Logic analyzer, 3 Breakpoints, 4 Video chip, 5 SD card).
 void SelectToolsTab(int tab);
 // The VGA monitor: `texture` holds the picture (w x h), drawn at c.video_scale.
 // When paused with "show frame in progress", a crosshair marks the beam.

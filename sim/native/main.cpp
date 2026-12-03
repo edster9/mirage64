@@ -14,6 +14,9 @@
 // Speed check of the real GUI (quits after N seconds, prints the average clock rate):
 //   mirage64 --ui-seconds N
 //
+// The SD card: the lab bench's own (~/.local/share/mirage64/sdcard.img, made on
+// the first run), or --sd CARD.img, or --no-sd (an empty socket).
+//
 // Developer option (runs the real GUI, saves the whole window as a picture):
 //   SDL_VIDEODRIVER=offscreen mirage64 --ui-shot out.ppm [--ui-frames N]
 //        [--ui-tab 0..3] [--ui-break ADDR] [--ui-span N]
@@ -40,6 +43,7 @@
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 #include "machine.h"
+#include "card_setup.h"
 #include "schematic.h"
 #include "sim_host.h"
 #include "ui.h"
@@ -246,8 +250,28 @@ int main(int argc, char** argv) {
     Symbols syms;
     LoadSymbols(syms, "build/sw/rom.lbl", "sw/include/mirage64.inc");
 
+    // ---- The SD card: --sd FILE, --no-sd, or the lab bench's own card ------
+    // (~/.local/share/mirage64/sdcard.img; made on the first run, with the examples)
+    std::vector<std::string> args(argv, argv + argc);
+    bool card_given = false;
+    for (const std::string& a : args) card_given |= (a == "--sd" || a == "--no-sd");
+    const std::string card = DefaultCardPath();
+    if (!card_given && !dev_shot) {
+        std::string err;
+        if (EnsureCard(card, {"sw/examples", "build/examples"}, 64, &err)) {
+            args.push_back("--sd");
+            args.push_back(card);
+        } else {
+            std::fprintf(stderr, "SD card: %s\n", err.c_str());
+        }
+    }
+    std::vector<char*> arg_ptrs;
+    for (std::string& a : args) arg_ptrs.push_back(a.data());
+    arg_ptrs.push_back(nullptr);
+
     // ---- Start the hardware on its own thread -----------------------------
-    SimHost host(syms, argc, argv, /*threaded=*/true);
+    SimHost host(syms, int(args.size()), arg_ptrs.data(), /*threaded=*/true);
+    host.SetDefaultCard(card);
 
     if (ui_computer >= 0) controls.computer_view = ui_computer != 0;
     if (ui_la >= 0) controls.la_enabled = ui_la != 0;

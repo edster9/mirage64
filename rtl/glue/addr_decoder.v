@@ -8,7 +8,8 @@
 //   $0000-$9FFF  RAM          $D000-$D0FF  video chip
 //   $A000-$BFFF  BASIC ROM    $D100-$D1FF  UART
 //   $C000-$CFFF  RAM          $D200-$D2FF  keyboard controller
-//   $E000-$FFFF  kernel ROM   $D600-$D6FF  sysctl
+//   $E000-$FFFF  kernel ROM   $D500-$D5FF  SPI (SD card)
+//                             $D600-$D6FF  sysctl
 //
 // Outputs:
 //   *_we   write strobes: "write the data bus into you NOW" (only on a clock
@@ -44,8 +45,9 @@ module addr_decoder (
     output wire        uart_we,
     output wire        kbd_we,
     output wire        sysctl_we,
+    output wire        spi_we,
 
-    output reg  [2:0]  src,         // who answers a read (codes: data_mux.v)
+    output reg  [3:0]  src,         // who answers a read (codes: data_mux.v)
 
     output wire        video_re,    // commit a read of video register re_addr
     output wire        uart_re,     // commit a read of UART register re_addr
@@ -59,6 +61,7 @@ module addr_decoder (
     wire sel_video  = (addr[15:8]  == 8'hD0);      // $D000-$D0FF
     wire sel_uart   = (addr[15:8]  == 8'hD1);      // $D100-$D1FF
     wire sel_kbd    = (addr[15:8]  == 8'hD2);      // $D200-$D2FF
+    wire sel_spi    = (addr[15:8]  == 8'hD5);      // $D500-$D5FF
     wire sel_sysctl = (addr[15:8]  == 8'hD6);      // $D600-$D6FF
 
     // ---- Write strobes: a write happens at the END of a CPU cycle -----------
@@ -68,11 +71,12 @@ module addr_decoder (
     assign uart_we   = bus_write & sel_uart;
     assign kbd_we    = bus_write & sel_kbd;
     assign sysctl_we = bus_write & sel_sysctl;
+    assign spi_we    = bus_write & sel_spi;
 
     // ---- Who answers a read -------------------------------------------------
     // (The same codes as data_mux.v's inputs.)
-    localparam [2:0] SRC_RAM = 3'd0, SRC_ROM = 3'd1, SRC_SYS = 3'd2, SRC_UART = 3'd3, SRC_BASIC = 3'd4,
-                     SRC_VIDEO = 3'd5, SRC_KBD = 3'd6, SRC_NONE = 3'd7;
+    localparam [3:0] SRC_RAM = 4'd0, SRC_ROM = 4'd1, SRC_SYS = 4'd2, SRC_UART = 4'd3, SRC_BASIC = 4'd4,
+                     SRC_VIDEO = 4'd5, SRC_KBD = 4'd6, SRC_NONE = 4'd7, SRC_SPI = 4'd8;
     always @(*) begin
         if      (sel_rom)    src = SRC_ROM;
         else if (sel_basic)  src = SRC_BASIC;
@@ -80,6 +84,7 @@ module addr_decoder (
         else if (sel_uart)   src = SRC_UART;
         else if (sel_video)  src = SRC_VIDEO;
         else if (sel_kbd)    src = SRC_KBD;
+        else if (sel_spi)    src = SRC_SPI;
         else if (sel_io)     src = SRC_NONE;       // unused I/O addresses
         else                 src = SRC_RAM;
     end

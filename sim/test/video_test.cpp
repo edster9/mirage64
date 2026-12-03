@@ -92,7 +92,7 @@ int main(int argc, char** argv) {
           "the monitor locks on: " + st.Describe());
 
     std::vector<std::string> text = ScreenText(m);
-    Check(text[1] == "MIRAGE 64 BASIC V1.0" && text[3] == " 39935 BYTES FREE" && text[5] == "READY.",
+    Check(text[1] == "MIRAGE 64 BASIC V1.0" && text[3] == " 38655 BYTES FREE" && text[5] == "READY.",
           "boot screen text: banner, bytes free, READY.");
     CheckFrame(m, "boot screen");
 

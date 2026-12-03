@@ -216,13 +216,25 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - Fix: Ctrl+C at an `INPUT` prompt now stops the program (a fresh Ctrl+C cancels the line; a leftover from a BREAK is ignored).
 - ✅ Lesson: `docs/lessons/phase-07-web.md`.
 
-### Phase 8 — Storage
-- SPI master in Verilog. The harness emulates an **SD card at the SPI protocol level**, backed by an image file (in the browser,
-  backed by browser storage or an uploaded file).
-- Kernel: block read/write, then a simple filesystem (start custom or raw; maybe FAT16 later).
-- BASIC `LOAD` / `SAVE` / `DIR`.
-- ✅ Save a BASIC program, reset, load it back.
+### Phase 8 — Storage ✔️ (done 2026-12-03: `make test-sd` PASS)
+- **SPI controller** `rtl/io/spi.v` at `$D500` (12.6 MHz / ~393 kHz, card-detect pin); the lab bench emulates an **SD card
+  at the SPI pin level** (`sim/common/sd_card.cpp`: CMD0/8/55/41/58/9/16/17/24, SDHC), backed by an image file.
+- **Kernel DOS** (`sw/rom/sd.s`, `sw/rom/dos.s`, ~4 KB): SD driver, **FAT32** (MBR or superfloppy, 8.3 names, folders,
+  both FATs, FSInfo), a stable jump-table API (`K_OPEN/READ/WRITE/CLOSE/LOAD/SAVE/DIROPEN/DIRNEXT/CHDIR/MKDIR/DELETE/
+  RENAME/ERRMSG/VLOAD`). DOS RAM `$9B00-$9FFF` (BASIC: 38655 bytes free).
+- **BASIC:** `LOAD`/`SAVE` (`.PRG` tokenized, `.BAS` text via input/output redirection, `,ADDR` / `,START,END`), `RUN "X"`,
+  `DIR`, `CD`, `MKDIR`, `DEL`, `REN`; `BOOT.PRG`/`BOOT.BAS` autostart; Ctrl+C fix kept.
+- **PC side:** `sim/common/fat32.cpp` (create, list, read, write, mkdir, rm, ren, check); the **`m64`** tool
+  (`m64 img ...`); **Tools > SD card** panel; the lab bench's card in `~/.local/share/mirage64/sdcard.img`.
+- Schematic: the SPI chip + SD card socket (the dashed box became real). Cost: ~7% simulation speed.
+- ✅ Lesson: `docs/lessons/phase-08-storage.md`. Kernel ROM: ~530 bytes left.
 - On hardware: Sipeed **PMOD_TF-CARD** on PMOD 2 (the Primer 25K dock has no SD slot).
+
+### Phase 8b — Mirage Link (next)
+- A protocol over the serial cable: `m64 put/get/ls/rm/run/reset` to a running Mirage 64; the lab bench offers its serial
+  port to `m64` (a TCP socket), so tools work identically with the simulation and the real board.
+- Reset over the USB-serial adapter's DTR line + a short "link window" after reset (load-and-run even if a program hangs).
+- Before Phase 10's interrupts: served whenever the Mirage 64 waits for input, or right after a reset.
 
 ### Phase 9 — Sound chip
 - It must be a **real sound chip in Verilog** (it produces samples on output pins), so the FPGA version makes real sound.

@@ -109,6 +109,12 @@ def session(pw, url, expect_threads, label):
     type_keys(page, "print 6*7\n")
     check(" 42" in wait_for(page, " 42", 15, start)[start:], "typing on the keyboard: PRINT 6*7 -> 42")
 
+    # The SD card (made in the page's memory, with the examples)
+    start = len(serial_log(page))
+    type_keys(page, "dir\n")
+    log = wait_for(page, "KB FREE", 20, start)[start:]
+    check("EXAMPLES" in log and "<DIR>" in log, "the SD card: DIR lists /EXAMPLES")
+
     # Drop a BASIC listing, RUN it
     drop_file(page, "hello.bas", open(os.path.join(ROOT, "sw/examples/hello.bas"), "rb").read())
     wait_for(page, "40 NEXT I", 20, start)

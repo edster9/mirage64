@@ -3,6 +3,7 @@
 // ============================================================================
 #include "sim_host.h"
 
+#include "fat32.h"
 #include "machine.h"
 
 using Seconds = std::chrono::duration<double>;
@@ -58,7 +59,9 @@ bool SimHost::Step(bool may_sleep, bool force_publish) {
         controls_.step_clocks = 0;
         controls_.step_cpu = controls_.step_instr = controls_.step_over = controls_.step_out = 0;
         controls_.pokes.clear();
+        controls_.sd_requests.clear();
     }
+    sd_pending_.insert(sd_pending_.end(), c.sd_requests.begin(), c.sd_requests.end());
     m.SetSwitches(uint8_t(c.switches));
     m.Analyzer().enabled = c.la_enabled;
     if (c.reset_pressed) m.Reset();
@@ -75,6 +78,7 @@ bool SimHost::Step(bool may_sleep, bool force_publish) {
         if (may_sleep) std::this_thread::sleep_for(std::chrono::milliseconds(2));
         more = false;
     }
+    SdService(m, !c.running);
     const bool stopped = ev.kind != StopEvent::None;
     if (stopped) {
         last_stop_ = ev;
@@ -107,6 +111,21 @@ bool SimHost::Step(bool may_sleep, bool force_publish) {
     FillSnapshot(m, c, work_snap_, &syms_);      // the heavy part, outside the lock
     work_snap_.last_stop = last_stop_;
     work_snap_.stop_serial = stop_serial_;
+    work_snap_.sd_present = m.Sd().Present();
+    work_snap_.sd_image = m.Sd().Present() ? m.Sd().ImagePath() : last_image_;
+    work_snap_.sd_megabytes = m.Sd().Blocks() / 2048;
+    work_snap_.sd_reads = m.Sd().reads;
+    work_snap_.sd_writes = m.Sd().writes;
+    work_snap_.sd_free_kb = sd_free_kb_;
+    work_snap_.sd_dir = sd_dir_;
+    work_snap_.sd_list = sd_list_;
+    work_snap_.sd_message = sd_message_;
+    work_snap_.sd_message_serial = sd_message_serial_;
+    if (work_snap_.sd_got_serial != sd_got_serial_) {     // (a fetched file: hand it over once)
+        work_snap_.sd_got_name = sd_got_name_;
+        work_snap_.sd_got_data = sd_got_data_;
+        work_snap_.sd_got_serial = sd_got_serial_;
+    }
 
     std::lock_guard<std::mutex> lock(mtx_);
     serial_out_ += m.Serial().TakeReceived();
@@ -190,4 +209,114 @@ bool SimHost::Exchange(UiControls& controls, UiSnapshot& snap, Picture& pic, std
     snap.speed_hz = speed_hz_;
     snap.cpu_hz = cpu_hz_;
     return new_picture;
+}
+
+// ---------------------------------------------------------------------------
+// The SD card panel: carry out its requests with the PC-side FAT32 code, on
+// the card in the socket — but only while the Mirage 64 isn't using the card
+// (no bytes on the SPI wires for a few batches, or the machine is paused).
+// The kernel re-reads the card before every operation, so it sees the changes.
+// ---------------------------------------------------------------------------
+void SimHost::SdService(Machine& m, bool paused) {
+    SdCard& card = m.Sd();
+    if (card.bytes != sd_last_bytes_) {
+        sd_last_bytes_ = card.bytes;
+        sd_idle_ = 0;
+        return;
+    }
+    if (sd_idle_ < 1000) ++sd_idle_;
+    // Not while the DOS has a file open (LOAD/SAVE copy 512 bytes between blocks:
+    // ~16 ms without SPI traffic), nor within ~10 ms of the last byte on the wires.
+    if (!paused && (sd_idle_ < 30 || m.Peek(0x9BFA) != 0)) return;
+    if (card.Present()) last_image_ = card.ImagePath();
+
+    auto say = [&](const std::string& msg) {
+        sd_message_ = msg;
+        ++sd_message_serial_;
+    };
+    auto join = [&](const std::string& name) { return sd_dir_ == "/" ? "/" + name : sd_dir_ + "/" + name; };
+    for (SdRequest& r : sd_pending_) {
+        SdCardDevice dev(card);
+        Fat32 fat(dev);
+        const bool mounted = card.Present() && fat.Mount();
+        switch (r.kind) {
+            case SdRequest::Refresh: break;
+            case SdRequest::Eject:
+                card.Eject();
+                m.SyncCardDetect();
+                say("Card ejected");
+                break;
+            case SdRequest::Insert: {
+                const std::string img = r.path.empty() ? last_image_ : r.path;
+                if (card.Insert(img)) { say("Card inserted: " + img); sd_dir_ = "/"; }
+                else say("Can't open " + img);
+                m.SyncCardDetect();
+                break;
+            }
+            case SdRequest::NewCard: {
+                const std::string img = r.path.empty() ? (last_image_.empty() ? default_card_ : last_image_) : r.path;
+                card.Eject();
+                std::string err;
+                if (CreateCardImage(img, 64, &err) && card.Insert(img)) { say("A new, empty card: " + img); sd_dir_ = "/"; }
+                else say("New card failed: " + err);
+                m.SyncCardDetect();
+                break;
+            }
+            case SdRequest::ChangeDir: {
+                std::string d = r.path;
+                if (d == "..") {
+                    const size_t slash = sd_dir_.find_last_of('/');
+                    d = slash == 0 ? "/" : sd_dir_.substr(0, slash);
+                } else if (!d.empty() && d[0] != '/') {
+                    d = join(d);
+                }
+                sd_dir_ = d.empty() ? "/" : d;
+                break;
+            }
+            case SdRequest::Put:
+                if (!mounted) { say("No card"); break; }
+                if (fat.WriteFile(join(r.path), r.data))
+                    say("Added " + r.path + " (" + std::to_string(r.data.size()) + " bytes) to " + sd_dir_);
+                else say(r.path + ": " + fat.Error());
+                break;
+            case SdRequest::Get:
+                if (!mounted) { say("No card"); break; }
+                if (fat.ReadFile(join(r.path), sd_got_data_)) {
+                    sd_got_name_ = r.path;
+                    ++sd_got_serial_;
+                } else {
+                    say(r.path + ": " + fat.Error());
+                }
+                break;
+            case SdRequest::MakeDir:
+                if (!mounted) { say("No card"); break; }
+                if (fat.MakeDir(join(r.path))) say("Made the directory " + r.path);
+                else say(fat.Error());
+                break;
+            case SdRequest::Remove:
+                if (!mounted) { say("No card"); break; }
+                if (fat.Remove(join(r.path))) say("Deleted " + r.path);
+                else say(fat.Error());
+                break;
+        }
+        sd_relist_ = true;
+    }
+    sd_pending_.clear();
+
+    // The listing: after our own changes, and when the 6502 has written to the card.
+    if (!sd_relist_ && card.changes == sd_listed_changes_) return;
+    sd_relist_ = false;
+    sd_listed_changes_ = card.changes;
+    sd_list_.clear();
+    sd_free_kb_ = 0;
+    if (!card.Present()) return;
+    SdCardDevice dev(card);
+    Fat32 fat(dev);
+    std::vector<Fat32::Entry> entries;
+    if (!fat.Mount() || !fat.List(sd_dir_, entries)) {
+        if (sd_dir_ != "/") { sd_dir_ = "/"; sd_relist_ = true; }
+        return;
+    }
+    for (const auto& e : entries) sd_list_.push_back(SdEntry{e.name, e.size, e.dir});
+    sd_free_kb_ = fat.FreeBytes() / 1024;
 }

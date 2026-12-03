@@ -37,12 +37,20 @@
       setStatus: function (text) { document.getElementById("status").textContent = text || ""; },
       print: function (text) { console.log(text); },
       printErr: function (text) { console.warn(text); },
-      // File > Open: the browser's file chooser.
-      mirageChooseFile: function () {
+      // File > Open (purpose 0) / SD card > Add from PC (purpose 1): the browser's file chooser.
+      mirageChooseFile: function (purpose) {
         var input = document.createElement("input");
         input.type = "file";
-        input.accept = ".bas,.txt,.prg";
-        input.onchange = function () { if (input.files[0]) openFile(input.files[0]); };
+        if (!purpose) input.accept = ".bas,.txt,.prg";
+        input.onchange = function () {
+          var f = input.files[0];
+          if (!f) return;
+          if (!purpose) { openFile(f); return; }
+          f.arrayBuffer().then(function (buf) {
+            var bytes = new Uint8Array(buf);
+            Module.ccall("mirage_sd_put", null, ["string", "array", "number"], [f.name, bytes, bytes.length]);
+          });
+        };
         input.click();
       },
       // Paste (Ctrl+V or the button): the clipboard can only be read asynchronously.

@@ -16,9 +16,9 @@ namespace sch {
 enum Side { kLeft = 0, kRight = 1, kTop = 2, kBottom = 3, kBusName = 4 };
 enum BoxKind { kChip = 0, kConnector = 1, kPlanned = 2 };
 enum SegKind { kWire = 0, kBusLine = 1, kBusStub = 2, kPlannedStub = 3 };
-// Box::activity: 0..7 = the address decoder's "who answers" code (rd_src),
-// 8 = video memory requests, 9 = the CPU itself, -1 = none.
-enum { kActVram = 8, kActCpu = 9, kActivities = 10 };
+// Box::activity: 0..15 = the address decoder's "who answers" code (rd_src),
+// 16 = video memory requests, 17 = the CPU itself, -1 = none.
+enum { kActVram = 16, kActCpu = 17, kActivities = 18 };
 
 struct Net { const char* name; int width; };
 struct Box {

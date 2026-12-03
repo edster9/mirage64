@@ -85,6 +85,15 @@ SPEED     = $D601   ; R/W  CPU speed: 0=3.15 MHz 1=6.29 MHz 2=12.6 MHz 3=25.2 MH
 SWITCHES  = $D602   ; R    board switches in bits 2..0
 MACHINE_ID = $D603  ; R    always $64 on a Mirage 64
 
+; ---- SPI controller: the SD card ($D500) ----------------------------------
+SPI_DATA   = $D500  ; R/W  write: send a byte (and receive one); read: the byte received
+SPI_CTRL   = $D501  ; W    bit 0 = select the card (CS), bit 1 = slow clock (~393 kHz)
+SPI_STATUS = $D501  ; R    bit 7 = busy, bit 6 = no card in the socket, bits 1..0 as written
+SPI_CS     = %00000001
+SPI_SLOW   = %00000010
+SPI_BUSY   = %10000000
+SPI_NOCARD = %01000000
+
 ; ---- Kernel entry points (a jump table in ROM; these addresses never move) --
 ; Call them with JSR from any program, e.g. typed in with the monitor.
 ; New entries are added BELOW the old ones (the table grows downward from $FFF2).
@@ -97,6 +106,44 @@ K_CRLF    = $FFE9   ; start a new line (sends CR, LF)                   (X, Y ke
 K_PRBYTE  = $FFEC   ; print A as two hex digits                         (X, Y kept)
 K_PUTS    = $FFEF   ; print the 0-terminated string at A (low) X (high)  (Y kept)
 K_MONITOR = $FFF2   ; enter the monitor (never returns). From BASIC: SYS 65522
+
+; ---- The DOS: files on the SD card (FAT32) --------------------------------
+; Paths: "NAME.EXT", "GAMES/PACMAN.PRG", "/" (the root), ".." (up one).
+; Names are 8.3 (up to 8 characters, a dot, up to 3), upper or lower case.
+; Every call: C = 0 = done; C = 1 = failed, A = error code (K_ERRMSG names it).
+K_OPEN    = $FFDA   ; open a file: A/X = path (0-terminated), Y = 0 read / 1 write
+                    ;   (write: creates the file, or empties it if it exists). One file at a time.
+K_CLOSE   = $FFD7   ; close it (a written file is complete only after this)
+K_READ    = $FFD4   ; read a byte -> A; C = 1 at the end of the file      (X, Y kept)
+K_WRITE   = $FFD1   ; write the byte in A                                  (X, Y kept)
+K_LOAD    = $FFCE   ; load a whole file: A/X = path, Y = how:
+                    ;   0 = a .PRG to the address in its first 2 bytes
+                    ;   1 = a .PRG, but to DOS_ADDR (its address bytes are skipped)
+                    ;   2 = any file, raw, to DOS_ADDR
+                    ;   -> DOS_ADDR = where it went, DOS_END = the byte after it
+K_SAVE    = $FFCB   ; save DOS_ADDR..DOS_END-1 as a .PRG (2-byte address + bytes): A/X = path
+K_DIROPEN = $FFC8   ; start listing a directory: A/X = path ("" = the current one)
+K_DIRNEXT = $FFC5   ; the next entry -> DOS_NAME, DOS_SIZE, DOS_ATTR (bit 4 = directory);
+                    ;   C = 1 at the end (then DOS_SIZE = the free space in KB)
+K_CHDIR   = $FFC2   ; change the current directory: A/X = path
+K_MKDIR   = $FFBF   ; make a directory: A/X = path
+K_DELETE  = $FFBC   ; delete a file or an empty directory: A/X = path
+K_RENAME  = $FFB9   ; rename: A/X = path, DOS_ARG = pointer to the new name (same directory)
+K_ERRMSG  = $FFB6   ; A = error code -> A/X = its message (0-terminated)
+K_VLOAD   = $FFB3   ; load a file into VIDEO memory: A/X = path, DOS_ADDR (3 bytes) = video address
+
+; DOS error codes
+ERR_NOCARD   = 1    ; no card in the socket
+ERR_CARD     = 2    ; the card didn't answer properly
+ERR_NOTFAT   = 3    ; not a FAT32 card
+ERR_NOTFOUND = 4    ; file or directory not found
+ERR_FULL     = 5    ; the card (or the directory) is full
+ERR_EXISTS   = 6    ; that name is already taken
+ERR_NAME     = 7    ; not a valid 8.3 name
+ERR_ISDIR    = 8    ; it's a directory (or: it's not one)
+ERR_NOTEMPTY = 9    ; the directory isn't empty
+ERR_NOTOPEN  = 10   ; no file open (for reading/writing)
+ERR_NOROOM   = 11   ; it doesn't fit in memory there
 
 ; ---- BASIC ROM entry points ($A000) -------------------------------------
 BASIC_COLD = $A000  ; start BASIC fresh (erases the program)
@@ -128,10 +175,27 @@ CH_DOWN  = $1F
 ; $0100-$01FF  stack
 ; $0200-$02FF  kernel variables (monitor input line, the screen's line links)
 ; $0300-$03FF  free for machine code (call it with SYS)
-; $0400-$9FFF  BASIC program and variables
+; $0400-$9AFF  BASIC program and variables
+; $9B00-$9BFF  the DOS's variables
+; $9C00-$9DFF  the DOS's block buffer (files, directories)
+; $9E00-$9FFF  the DOS's FAT buffer
 ; $A000-$BFFF  BASIC ROM (writes go to the RAM underneath)
 ; $C000-$CFFF  RAM (video memory is NOT here: it's inside the video chip, via VID_DATA)
 ; $D000-$DFFF  I/O
 ; $E000-$FFFF  kernel ROM, with BASIC's start-up code (writes go to the RAM underneath)
+
+
+; ---- The DOS's memory ($9B00-$9FFF: BASIC's RAM ends at $9B00) ------------------
+DOS_RAM   = $9B00
+DOS_BUF   = $9C00   ; 512 bytes: the block being read or written
+FAT_BUF   = $9E00   ; 512 bytes: a block of the FAT
+DOS_ADDR  = $9BE0   ; 3 bytes: K_LOAD / K_SAVE / K_VLOAD address
+DOS_END   = $9BE3   ; 2 bytes: K_LOAD / K_SAVE end (the byte after the last)
+DOS_ARG   = $9BE5   ; 2 bytes: K_RENAME's new name
+DOS_SIZE  = $9BE7   ; 4 bytes: K_DIRNEXT: the entry's size (bytes)
+DOS_ATTR  = $9BEB   ; 1 byte:  K_DIRNEXT: attributes (bit 4 = directory)
+DOS_NAME  = $9BEC   ; 13 bytes: K_DIRNEXT: "NAME.EXT", 0-terminated
+RL_SOURCE = $9BF9   ; bit 7 = the line K_RDLINE just returned came from a file (LOAD "X.BAS")
+DOS_MODE  = $9BFA   ; 0 = no file open, 1 = one open for reading, 2 = for writing
 
 .endif ; MIRAGE64_INC

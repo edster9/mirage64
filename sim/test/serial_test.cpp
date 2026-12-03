@@ -74,8 +74,8 @@ static std::string Type(Machine& m, const std::string& line) {
 static void TestBasic(int argc, char** argv) {
     std::printf("BASIC:\n");
     Machine m(argc, argv);
-    Expect(Boot(m), "\nMIRAGE 64 BASIC V1.0\nCOPYRIGHT 1977 BY MICROSOFT CO.\n 39935 BYTES FREE\n\nREADY.\n",
-           "boot banner: 39935 bytes free ($0400-$9FFF, measured)");
+    Expect(Boot(m), "\nMIRAGE 64 BASIC V1.0\nCOPYRIGHT 1977 BY MICROSOFT CO.\n 38655 BYTES FREE\n\nREADY.\n",
+           "boot banner: 38655 bytes free ($0400-$9AFF, measured; the DOS has $9B00-$9FFF)");
 
     Expect(Type(m, "PRINT 2+3*4, SQR(2), 1/3"), "PRINT 2+3*4, SQR(2), 1/3\n 14            1.41421356    .333333333 \n\nREADY.\n",
            "arithmetic with 9-digit floating point (commas: 14-column zones)");
@@ -131,7 +131,7 @@ static void TestBasic(int argc, char** argv) {
     ExpectHas(Type(m, "SYS 65522"), "MIRAGE 64 MONITOR", "SYS 65522 enters the monitor");
     ExpectHas(Type(m, "A003R"), "READY.", "A003R returns to BASIC");
     ExpectHas(Type(m, "RUN"), "STILL HERE", "the program was kept");
-    ExpectHas(Type(m, "SAVE"), "NO STORAGE YET", "SAVE says there's no storage yet");
+    ExpectHas(Type(m, "SAVE \"X\""), "?NO CARD ERROR", "SAVE with no SD card in the socket: ?NO CARD ERROR");
 }
 
 // Paste a 50-line program at full speed. BASIC needs longer to store a line

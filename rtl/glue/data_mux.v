@@ -20,7 +20,7 @@
 module data_mux (
     input  wire       clk,
     input  wire       ce,           // the CPU advances on this clock
-    input  wire [2:0] src,          // from the address decoder
+    input  wire [3:0] src,          // from the address decoder
     input  wire [7:0] ram,          // each chip's data output
     input  wire [7:0] rom,
     input  wire [7:0] sysctl,
@@ -28,21 +28,23 @@ module data_mux (
     input  wire [7:0] basic,
     input  wire [7:0] video,
     input  wire [7:0] kbd,
+    input  wire [7:0] spi,
     output reg  [7:0] dout          // to the CPU's data input
 );
 
-    reg [2:0] src_q;
+    reg [3:0] src_q;
     always @(posedge clk) if (ce) src_q <= src;
 
     always @(*) begin
         case (src_q)
-            3'd0:    dout = ram;
-            3'd1:    dout = rom;
-            3'd2:    dout = sysctl;
-            3'd3:    dout = uart;
-            3'd4:    dout = basic;
-            3'd5:    dout = video;
-            3'd6:    dout = kbd;
+            4'd0:    dout = ram;
+            4'd1:    dout = rom;
+            4'd2:    dout = sysctl;
+            4'd3:    dout = uart;
+            4'd4:    dout = basic;
+            4'd5:    dout = video;
+            4'd6:    dout = kbd;
+            4'd8:    dout = spi;
             default: dout = 8'hFF;                   // nothing there: "open bus"
         endcase
     end

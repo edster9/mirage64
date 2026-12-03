@@ -30,6 +30,7 @@
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
+#include "card_setup.h"
 #include "machine.h"
 #include "schematic.h"
 #include "sim_host.h"
@@ -54,11 +55,12 @@ EM_JS(int, UrlViewJs, (), {
     var q = new URLSearchParams(location.search);
     return q.has("bench") ? 1 : q.has("computer") ? 2 : 0;
 });
-// File > Open: the browser's own file chooser; the file comes back through mirage_open_file().
-EM_JS(void, ChooseFileJs, (), { Module.mirageChooseFile(); });
-// Save program: a download.
-EM_JS(void, DownloadJs, (const char* name, const char* text), {
-    var blob = new Blob([UTF8ToString(text)], {type: "text/plain"});
+// File > Open / SD card > Add from PC: the browser's own file chooser; the file comes
+// back through mirage_open_file() (purpose 0) or mirage_sd_put() (purpose 1).
+EM_JS(void, ChooseFileJs, (int purpose), { Module.mirageChooseFile(purpose); });
+// Save program / Save to PC: a download.
+EM_JS(void, DownloadJs, (const char* name, const uint8_t* data, int len), {
+    var blob = new Blob([HEAPU8.slice(data, data + len)], {type: "application/octet-stream"});
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = UTF8ToString(name);
@@ -96,6 +98,9 @@ EMSCRIPTEN_KEEPALIVE void mirage_open_file(const char* name, const uint8_t* data
     OpenProgram(name, std::vector<uint8_t>(data, data + len), g_app->controls);
 }
 EMSCRIPTEN_KEEPALIVE void mirage_paste(const char* text) { PasteText(text, g_app->controls); }
+EMSCRIPTEN_KEEPALIVE void mirage_sd_put(const char* name, const uint8_t* data, int len) {
+    SdAddFile(name, std::vector<uint8_t>(data, data + len), g_app->controls);
+}
 EMSCRIPTEN_KEEPALIVE void mirage_status(const char* text) { UiStatus(text); }
 EMSCRIPTEN_KEEPALIVE int mirage_threads() { return kThreaded ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE int mirage_keyboard_captured() { return g_app->controls.keyboard_capture ? 1 : 0; }
@@ -104,7 +109,9 @@ EMSCRIPTEN_KEEPALIVE double mirage_speed_hz() { return g_app->snap.speed_hz; }
 EMSCRIPTEN_KEEPALIVE int mirage_computer_view() { return g_app->controls.computer_view ? 1 : 0; }
 }
 
-static void DownloadText(const std::string& name, const std::string& text) { DownloadJs(name.c_str(), text.c_str()); }
+static void Download(const std::string& name, const std::vector<uint8_t>& data) {
+    DownloadJs(name.c_str(), data.data(), int(data.size()));
+}
 
 static void Frame(void* arg) {
     App& a = *static_cast<App*>(arg);
@@ -191,14 +198,22 @@ int main(int argc, char** argv) {
 
     UiPlatform platform;
     platform.choose_file = ChooseFileJs;
-    platform.save_text = DownloadText;
+    platform.save_file = Download;
     platform.paste = PasteJs;
     platform.toggle_fullscreen = FullscreenJs;
     platform.example_dirs = {"/examples"};              // embedded in the page
     SetUiPlatform(platform);
 
     LoadSymbols(app.syms, "/rom.lbl", "/mirage64.inc");   // files embedded in the page
-    app.host = std::make_unique<SimHost>(app.syms, argc, argv, kThreaded);
+
+    // The SD card: an image in the page's memory, made with the examples on every
+    // load (the SD card panel: Add from PC / Save to PC). (Kept across visits: later.)
+    std::string err;
+    static char arg_sd[] = "--sd", arg_card[] = "/sdcard.img";
+    static char* args[] = {argv[0], arg_sd, arg_card, nullptr};
+    if (!EnsureCard("/sdcard.img", {"/examples"}, 40, &err)) std::printf("SD card: %s\n", err.c_str());
+    app.host = std::make_unique<SimHost>(app.syms, 3, args, kThreaded);
+    app.host->SetDefaultCard("/sdcard.img");
     std::printf("Mirage 64: %s\n", kThreaded ? "simulator on its own thread (Web Worker)"
                                              : "single-threaded (this page isn't cross-origin isolated)");
 

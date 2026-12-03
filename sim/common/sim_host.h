@@ -64,10 +64,14 @@ public:
 
     bool Threaded() const { return threaded_; }
 
+    // Where a new card goes when "New card" is asked for with no file given.
+    void SetDefaultCard(const std::string& path) { default_card_ = path; }
+
 private:
     using Clock = std::chrono::steady_clock;
 
     void ThreadMain();
+    void SdService(Machine& m, bool paused);   // the SD card panel's requests + listing
     // One round: pick up controls, run a batch (or carry out steps), throttle,
     // publish. Returns false when there is nothing more to do right now
     // (paused, or ahead of real time) — Pump() stops there; the thread sleeps.
@@ -96,6 +100,16 @@ private:
     StopEvent last_stop_;
     uint64_t stop_serial_ = 0;
     UiSnapshot work_snap_;            // filled outside the lock, then swapped in
+
+    // SD card panel (simulation side)
+    std::vector<SdRequest> sd_pending_;
+    uint64_t sd_last_bytes_ = 0, sd_listed_changes_ = ~0ull;
+    int sd_idle_ = 0;
+    bool sd_relist_ = true;
+    std::string sd_dir_ = "/", sd_message_, sd_got_name_, default_card_, last_image_;
+    std::vector<SdEntry> sd_list_;
+    std::vector<uint8_t> sd_got_data_;
+    uint64_t sd_message_serial_ = 0, sd_got_serial_ = 0, sd_free_kb_ = 0;
     std::thread thread_;
 
     // ---- GUI side (Exchange only) ---------------------------------------------

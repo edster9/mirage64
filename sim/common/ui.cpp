@@ -372,7 +372,7 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
         s.palette[i] = uint16_t((PeekVram(m, 0x1F001 + 2 * uint32_t(i)) & 15) << 8 | PeekVram(m, 0x1F000 + 2 * uint32_t(i)));
     for (int i = 0; i < 4096; ++i) s.font[i] = PeekVram(m, 0x1E000 + uint32_t(i));
     SampleSchematic(m, s.net_values);
-    for (int i = 0; i < 8; ++i) s.chip_activity[i] = m.ChipActivity(i);
+    for (int i = 0; i < 16; ++i) s.chip_activity[i] = m.ChipActivity(i);
     s.vram_busy = m.VramBusy();
     s.serial_sent = m.Serial().bytes_sent;
     s.serial_received = m.Serial().bytes_received;
@@ -914,6 +914,7 @@ static void DrawVideoTab(const UiSnapshot& s) {
     ImGui::Dummy(ImVec2(32 * cw, 8 * ch));
 }
 
+static void DrawSdTab(UiControls& c, const UiSnapshot& s);   // (Tools > SD card, further down)
 static int g_select_tab = -1;
 void SelectToolsTab(int tab) { g_select_tab = tab; }
 
@@ -933,6 +934,7 @@ void DrawToolsPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms) {
                                      std::to_string(c.stops.watches.size()) + ")###bp";
         if (ImGui::BeginTabItem(bp_label.c_str(), nullptr, flags(3))) { DrawBreakpointsTab(c, s, syms); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Video chip", nullptr, flags(4))) { DrawVideoTab(s); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("SD card", nullptr, flags(5))) { DrawSdTab(c, s); ImGui::EndTabItem(); }
         g_select_tab = -1;
         ImGui::EndTabBar();
     }
@@ -1133,8 +1135,31 @@ static void DoPaste(UiControls& c) {
 
 // ---- Save program: LIST, caught as it comes back ----------------------------------
 static ListingCatcher g_catcher;
-static std::string g_pending_save;                      // listing waiting for a file name (native)
+static std::vector<uint8_t> g_save_data;                // a file waiting for a name (native) ...
+static std::string g_save_name = "program.bas";         // ... and its suggested name
 static bool g_open_save_browser = false;
+
+// Save bytes as a PC file: the browser downloads it; native asks where.
+static void SaveBytes(const std::string& name, const std::vector<uint8_t>& data) {
+    if (g_platform.save_file) {
+        g_platform.save_file(name, data);
+        UiStatus("Saved " + name + " (" + std::to_string(data.size()) + " bytes)");
+    } else {
+        g_save_data = data;
+        g_save_name = name;
+        g_open_save_browser = true;
+    }
+}
+
+void SdAddFile(const std::string& name, const std::vector<uint8_t>& data, UiControls& c) {
+    std::string base = name.substr(name.find_last_of("/\\") == std::string::npos ? 0 : name.find_last_of("/\\") + 1);
+    for (char& ch : base) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    SdRequest r;
+    r.kind = SdRequest::Put;
+    r.path = base;
+    r.data = data;
+    c.sd_requests.push_back(std::move(r));
+}
 
 static void StartSaveProgram(UiControls& c) {
     if (g_catcher.Active()) return;
@@ -1153,13 +1178,7 @@ void UiSerialReceived(const std::string& received) {
         UiStatus("Nothing to save: there's no BASIC program in memory");
         return;
     }
-    if (g_platform.save_text) {
-        g_platform.save_text("program.bas", text);
-        UiStatus("Saved program.bas (" + std::to_string(std::count(text.begin(), text.end(), '\n')) + " lines)");
-    } else {
-        g_pending_save = text;
-        g_open_save_browser = true;
-    }
+    SaveBytes("program.bas", std::vector<uint8_t>(text.begin(), text.end()));
 }
 
 static bool ReadWholeFile(const std::string& path, std::vector<uint8_t>& out) {
@@ -1189,12 +1208,19 @@ static bool IsProgramFile(const fs::path& p) {
     return e == ".bas" || e == ".txt" || e == ".prg";
 }
 
-// Returns true while open. mode_save: pick a name to save g_pending_save as.
+static int g_browse_purpose = 0;        // open: 0 = a program, 1 = a file for the SD card
+
+// Open: pick a file. Save: pick a name for g_save_data.
 static void DrawFileBrowser(const char* id, bool save, UiControls& c) {
     static fs::path dir = fs::current_path();
     static char name[256] = "program.bas";
+    if (ImGui::IsPopupOpen(id) && ImGui::IsWindowAppearing() && save)
+        std::snprintf(name, sizeof name, "%s", g_save_name.c_str());
     if (!ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    ImGui::TextUnformatted(save ? "Save the BASIC program as a text file" : "Open a program (.bas, .txt, .prg)");
+    if (ImGui::IsWindowAppearing() && save) std::snprintf(name, sizeof name, "%s", g_save_name.c_str());
+    ImGui::TextUnformatted(save ? "Save as a file on this PC"
+                                : g_browse_purpose == 1 ? "Add a file to the SD card (8.3 names: NAME.EXT)"
+                                                        : "Open a program (.bas, .txt, .prg)");
     ImGui::TextDisabled("%s", dir.string().c_str());
     if (ImGui::Button("Up")) dir = dir.parent_path();
     ImGui::SameLine();
@@ -1207,7 +1233,7 @@ static void DrawFileBrowser(const char* id, bool save, UiControls& c) {
     std::vector<fs::directory_entry> entries;
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(dir, ec))
-        if (e.is_directory(ec) || IsProgramFile(e.path())) entries.push_back(e);
+        if (e.is_directory(ec) || save || g_browse_purpose == 1 || IsProgramFile(e.path())) entries.push_back(e);
     std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
         if (a.is_directory() != b.is_directory()) return a.is_directory();
         return a.path().filename() < b.path().filename();
@@ -1222,7 +1248,12 @@ static void DrawFileBrowser(const char* id, bool save, UiControls& c) {
             } else if (save) {
                 std::snprintf(name, sizeof name, "%s", fname.c_str());
             } else if (ImGui::IsMouseDoubleClicked(0)) {
-                OpenPath(e.path().string(), c);
+                if (g_browse_purpose == 1) {
+                    std::vector<uint8_t> bytes;
+                    if (ReadWholeFile(e.path().string(), bytes)) SdAddFile(fname, bytes, c);
+                } else {
+                    OpenPath(e.path().string(), c);
+                }
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -1235,13 +1266,13 @@ static void DrawFileBrowser(const char* id, bool save, UiControls& c) {
         if (ImGui::Button("Save")) {
             const fs::path path = dir / name;
             if (FILE* f = std::fopen(path.string().c_str(), "wb")) {
-                std::fwrite(g_pending_save.data(), 1, g_pending_save.size(), f);
+                std::fwrite(g_save_data.data(), 1, g_save_data.size(), f);
                 std::fclose(f);
                 UiStatus("Saved " + path.string());
             } else {
                 UiStatus("Can't write " + path.string());
             }
-            g_pending_save.clear();
+            g_save_data.clear();
             ImGui::CloseCurrentPopup();
         }
     } else {
@@ -1249,14 +1280,15 @@ static void DrawFileBrowser(const char* id, bool save, UiControls& c) {
     }
     ImGui::SameLine();
     if (ImGui::Button("Cancel")) {
-        g_pending_save.clear();
+        g_save_data.clear();
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
 }
 
-static void ChooseFile() {
-    if (g_platform.choose_file) g_platform.choose_file();
+static void ChooseFile(int purpose = 0) {
+    g_browse_purpose = purpose;
+    if (g_platform.choose_file) g_platform.choose_file(purpose);
     else g_open_open_browser = true;
 }
 
@@ -1285,6 +1317,96 @@ static void DrawFilePopups(UiControls& c) {
     }
     DrawFileBrowser("Open program", false, c);
     DrawFileBrowser("Save program", true, c);
+}
+
+// ===========================================================================
+// Tools > SD card: the card in the socket, seen from the PC
+// ===========================================================================
+static void DrawSdTab(UiControls& c, const UiSnapshot& s) {
+    auto req = [&](SdRequest::Kind k, const std::string& path = "") {
+        SdRequest r;
+        r.kind = k;
+        r.path = path;
+        c.sd_requests.push_back(std::move(r));
+    };
+    static bool confirm_new = false;
+    if (s.sd_present) {
+        ImGui::Text("Card: %s  (%llu MB, %llu KB free)", s.sd_image.c_str(), (unsigned long long)s.sd_megabytes,
+                    (unsigned long long)s.sd_free_kb);
+        ImGui::SameLine();
+        ImGui::TextDisabled("  blocks read %llu, written %llu", (unsigned long long)s.sd_reads,
+                            (unsigned long long)s.sd_writes);
+        if (ImGui::Button("Eject")) req(SdRequest::Eject);
+    } else {
+        ImGui::TextColored(kGold, "No card in the socket");
+        if (!s.sd_image.empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Insert")) req(SdRequest::Insert, s.sd_image);
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("New card...")) confirm_new = true;
+    if (confirm_new) {
+        ImGui::SameLine();
+        ImGui::TextColored(kRed, "Erase the card and start empty?");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Yes, erase it")) { req(SdRequest::NewCard); confirm_new = false; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("No")) confirm_new = false;
+    }
+    if (!s.sd_present) return;
+
+    ImGui::SeparatorText("Files");
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("SD:%s", s.sd_dir.c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Up")) req(SdRequest::ChangeDir, "..");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Refresh")) req(SdRequest::Refresh);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Add from PC...")) ChooseFile(1);
+    ImGui::SameLine();
+    static char folder[16] = "";
+    ImGui::SetNextItemWidth(Px(110));
+    ImGui::InputTextWithHint("##folder", "NEWDIR", folder, sizeof folder);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("New folder") && folder[0]) { req(SdRequest::MakeDir, folder); folder[0] = 0; }
+
+    const std::string prefix = s.sd_dir == "/" ? "/" : s.sd_dir + "/";
+    if (ImGui::BeginTable("##sd", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV,
+                          ImVec2(0, -ImGui::GetFrameHeightWithSpacing()))) {
+        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, Px(140));
+        ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, Px(80));
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
+        for (size_t i = 0; i < s.sd_list.size(); ++i) {
+            const SdEntry& e = s.sd_list[i];
+            ImGui::PushID(int(i));
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            if (e.dir) {
+                if (ImGui::Selectable((e.name + "/").c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
+                    ImGui::IsMouseDoubleClicked(0))
+                    req(SdRequest::ChangeDir, e.name);
+            } else {
+                ImGui::TextUnformatted(e.name.c_str());
+            }
+            ImGui::TableNextColumn();
+            if (e.dir) ImGui::TextDisabled("<DIR>");
+            else ImGui::Text("%u", e.size);
+            ImGui::TableNextColumn();
+            if (!e.dir) {
+                if (ImGui::SmallButton("Run")) c.serial_in += "RUN \"" + prefix + e.name + "\"\r";
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Save to PC")) req(SdRequest::Get, e.name);
+                ImGui::SameLine();
+            }
+            if (ImGui::SmallButton("Delete")) req(SdRequest::Remove, e.name);
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::TextDisabled("%zu entries.  Run = types RUN \"PATH\" into BASIC.  Changes wait until the Mirage 64 isn't "
+                        "using the card.", s.sd_list.size());
 }
 
 static void FileMenu(UiControls& c) {
@@ -1378,6 +1500,16 @@ static void DrawComputerView(ImTextureID texture, int w, int h, const UiSnapshot
 
 void DrawUi(ImTextureID texture, int w, int h, const UiSnapshot& s, Terminal& term, UiControls& c,
             const Symbols* syms) {
+    // The SD card panel's results: a file fetched from the card, a message.
+    static uint64_t seen_got = 0, seen_msg = 0;
+    if (s.sd_got_serial != seen_got) {
+        if (seen_got || s.sd_got_serial) SaveBytes(s.sd_got_name, s.sd_got_data);
+        seen_got = s.sd_got_serial;
+    }
+    if (s.sd_message_serial != seen_msg) {
+        seen_msg = s.sd_message_serial;
+        if (!s.sd_message.empty()) UiStatus(s.sd_message);
+    }
     if (c.computer_view) {
         DrawComputerView(texture, w, h, s, c);
         NoteSettingsChanges(c);

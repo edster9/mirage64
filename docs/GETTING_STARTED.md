@@ -179,7 +179,8 @@ The browser test (`make test-web`) drives headless Chromium with Playwright:
 | slow lab bench window under WSL | the startup message should say `d3d12`; update your Windows graphics driver |
 | compiler | `make sim` uses clang + PGO if clang, `lld` and `llvm-profdata` are installed, else gcc + PGO. `make sim COMPILER=gcc` or `PGO=0` to choose; switching rebuilds everything |
 | speed | `./build/native/mirage64 --bench` measures the simulator; `make run` then `POKE 54785,3` runs the 6502 at 25 MHz |
-| start over | `make clean` (removes `build/`) |
+| the SD card | the lab bench's card is `~/.local/share/mirage64/sdcard.img` (Windows: `%APPDATA%\mirage64`), made on the first run; `--sd FILE` / `--no-sd`; *Tools > SD card*; `make m64` builds the PC tool (`build/tools/m64 img ls card.img`) |
+| start over | `make clean` (removes `build/`; your SD card image stays) |
 
 ## 7. Tested with
 

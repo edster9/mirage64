@@ -16,6 +16,7 @@
 // Phase 4: BASIC ROM at $A000.
 // Phase 5: the video chip at $D000 (VERA-style, its own 128 KB video memory).
 // Phase 6: the keyboard controller at $D200 (key events from a USB keyboard).
+// Phase 8: the SPI controller at $D500 (the SD card).
 // Phase 6b: glue logic in its own modules (clock_gen, addr_decoder, data_mux),
 //           video memory as its own chip — so the Schematic tab can draw it all.
 //
@@ -26,6 +27,7 @@
 //   $D000-$DFFF  I/O page   ($D000-$D0FF: video chip — ports into video memory
 //                            $D100-$D1FF: UART — data, status
 //                            $D200-$D2FF: keyboard — key events, key state
+//                            $D500-$D5FF: SPI — the SD card
 //                            $D600-$D6FF: sysctl — LEDs, speed, switches, ID)
 //   $E000-$FFFF  kernel ROM (reads). Writes land in the RAM underneath.
 // ============================================================================
@@ -66,7 +68,14 @@ module system_top #(
     // wrapper does. (Board-neutral: this computer doesn't care where keys come from.)
     input  wire       key_valid,  // one-clock pulse: an event
     input  wire [7:0] key_code,   // which key (USB HID usage ID)
-    input  wire       key_down    // 1 = pressed, 0 = released
+    input  wire       key_down,   // 1 = pressed, 0 = released
+
+    // SD card socket (SPI). On the board: the PMOD_TF-CARD module.
+    output wire       sd_cs_n,
+    output wire       sd_sck,
+    output wire       sd_mosi,
+    input  wire       sd_miso,
+    input  wire       sd_cd_n     // card detect: 0 = a card is in the socket
 );
 
     // A motherboard is just wiring: every block below is a chip (a module),
@@ -110,8 +119,8 @@ module system_top #(
     // ========================================================================
     // Address decoder: chip selects, write strobes, read commits
     // ========================================================================
-    wire       ram_we, video_we, uart_we, kbd_we, sysctl_we;
-    wire [2:0] rd_src;                 // who answers a read
+    wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we;
+    wire [3:0] rd_src;                 // who answers a read
     wire       video_re, uart_re;      // read commits (dummy-read protection) ...
     wire [4:0] re_addr;                // ... of this register
 
@@ -126,6 +135,7 @@ module system_top #(
         .uart_we   (uart_we),
         .kbd_we    (kbd_we),
         .sysctl_we (sysctl_we),
+        .spi_we    (spi_we),
         .src       (rd_src),
         .video_re  (video_re),
         .uart_re   (uart_re),
@@ -133,7 +143,7 @@ module system_top #(
     );
 
     // ---- Each chip's data output, gathered by the data selector at the end
-    wire [7:0] ram_dout, rom_dout, basic_dout, sysctl_dout, uart_dout, video_dout, kbd_dout;
+    wire [7:0] ram_dout, rom_dout, basic_dout, sysctl_dout, uart_dout, video_dout, kbd_dout, spi_dout;
 
     // ========================================================================
     // Memory
@@ -212,6 +222,22 @@ module system_top #(
         .key_down  (key_down)
     );
 
+    // SPI controller at $D500: the SD card
+    spi spi (
+        .clk     (clk),
+        .reset   (reset),
+        .en      (cpu_ce),
+        .addr    (cpu_addr[0]),
+        .we      (spi_we),
+        .din     (cpu_dout),
+        .dout    (spi_dout),
+        .sd_cs_n (sd_cs_n),
+        .sd_sck  (sd_sck),
+        .sd_mosi (sd_mosi),
+        .sd_miso (sd_miso),
+        .sd_cd_n (sd_cd_n)
+    );
+
     // ========================================================================
     // Video: the video chip at $D000 and its own memory
     // ========================================================================
@@ -272,6 +298,7 @@ module system_top #(
         .basic  (basic_dout),
         .video  (video_dout),
         .kbd    (kbd_dout),
+        .spi    (spi_dout),
         .dout   (cpu_din)
     );
 
