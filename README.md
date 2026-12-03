@@ -43,24 +43,24 @@ Panels dock, stack as tabs or float; the layout, window size and settings are re
 
 ## Quick start
 
-**Clone** (the GUI library, the CPU test suite and BASIC's source are git submodules):
+**Full instructions for Linux, Windows (WSL) and a native Windows `.exe`: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).**
+The short version, on Ubuntu or in WSL 2 on Windows:
 
 ```sh
-git clone --recurse-submodules git@github.com:edster9/mirage64.git
-cd mirage64                      # (already cloned? run: git submodule update --init)
+sudo apt install -y build-essential git python3 libsdl2-dev xxd zip   # (+ clang lld llvm: optional, ~5% faster)
+# + the OSS CAD Suite (Verilator, Yosys) and cc65 on your PATH: see the guide, sections 2.3-2.6
+git clone --recurse-submodules https://github.com/edster9/mirage64.git
+cd mirage64
+make run
 ```
 
-**Tools needed** (on your `PATH`):
-
-| Tool | For | Where to get it |
+| Your system | How | |
 | --- | --- | --- |
-| Verilator 5, Yosys | simulating, linting, synthesizing the Verilog | [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) (has both) |
-| cc65 (`ca65`, `ld65`) | assembling the ROMs | [cc65](https://cc65.github.io/) |
-| g++, make, Python 3, SDL2 | building the lab bench | `sudo apt install build-essential python3 libsdl2-dev` |
-| clang, lld, llvm (optional) | a ~5% faster lab bench (`make sim` uses them when present) | `sudo apt install clang lld llvm` |
-| Emscripten | the browser version only | [emsdk](https://emscripten.org/docs/getting_started/downloads.html) |
-
-(The author keeps all of these in one folder and loads them with `source ~/projects/electronics/env.sh`.)
+| Linux | the guide, section 2 | lab bench, tests, browser version |
+| Windows 10/11 | **WSL 2** (the guide, section 2): Linux windows appear as Windows windows, drawn by your GPU | recommended: the fastest |
+| Windows, double-clickable `.exe` | WSL + MSYS2: `make win` (the guide, section 3) | `C:\temp\mirage64-win\mirage64.exe` |
+| Windows without WSL | planned (the guide, section 4) | |
+| any browser | `make web && make serve`, or share `make dist`'s folder | |
 
 **Run:**
 

@@ -1,8 +1,8 @@
 # ============================================================================
 # Mirage 64 — top-level Makefile
 # ============================================================================
-# First, load the shared toolchains into your shell (once per terminal):
-#     source ~/projects/electronics/env.sh
+# First, put the toolchains (OSS CAD Suite, cc65, optionally Emscripten) on your PATH,
+# once per terminal: see docs/GETTING_STARTED.md (e.g. source ~/tools/mirage64-env.sh).
 #
 #   make rom          assemble kernel + BASIC (sw/rom, sw/basic -> build/sw/rom.hex, basic.hex)
 #   make              build the native simulator   (same as: make sim; builds the ROM too)
@@ -152,7 +152,7 @@ $(VIDEO_DATA): sw/tools/make_video_data.py third_party/fonts/u_vga16/FullGreek-V
 # Each .s file is assembled on its own (with a listing: build/sw/NAME.lst),
 # then ld65 links them all, resolving the .import/.export names between them.
 $(SW_BUILD)/%.o: sw/rom/%.s $(wildcard sw/include/*.inc)
-	@command -v ca65 >/dev/null || { echo "ca65 not found — run: source ~/projects/electronics/env.sh"; exit 1; }
+	@command -v ca65 >/dev/null || { echo "ca65 not found: put cc65 on your PATH (docs/GETTING_STARTED.md, 2.4 + 2.6)"; exit 1; }
 	@mkdir -p $(SW_BUILD)
 	ca65 -g -I sw/include -l $(SW_BUILD)/$*.lst -o $@ $<
 
@@ -501,7 +501,7 @@ clean:
 # Friendly errors if the toolchains aren't loaded in this shell.
 check-env:
 	@command -v verilator >/dev/null || { \
-	  echo "verilator not found — run:  source ~/projects/electronics/env.sh"; exit 1; }
+	  echo "verilator not found: put the OSS CAD Suite on your PATH (docs/GETTING_STARTED.md, 2.3 + 2.6)"; exit 1; }
 check-emcc:
 	@command -v em++ >/dev/null || { \
-	  echo "em++ not found — run:  source ~/projects/electronics/env.sh"; exit 1; }
+	  echo "em++ not found: the browser version needs Emscripten (docs/GETTING_STARTED.md, 2.5 + 2.6)"; exit 1; }
