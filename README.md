@@ -69,6 +69,7 @@ make run                               # build + open the lab bench
 ./build/native/mirage64 --term         # or: BASIC right here in your terminal (Ctrl+C quits)
 make web && make serve                 # browser version at http://localhost:8064
 make dist                              # the browser version in one folder + zip (build/dist/)
+make win                               # a native Windows .exe via MSYS2 MinGW-w64 (C:\temp\mirage64-win)
 ```
 
 **Test and inspect:**

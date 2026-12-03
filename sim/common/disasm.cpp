@@ -82,7 +82,7 @@ DisasmLine Disassemble(uint16_t addr, const PeekFn& peek, const Symbols* syms) {
     const uint8_t opcode = peek(addr);
     const Op& op = Table().op[opcode];
     d.length = 1 + kOperandBytes[op.mode];
-    for (int i = 0; i < d.length; ++i) d.bytes[i] = peek(uint16_t(addr + i));
+    for (int i = 0; i < d.length && i < 3; ++i) d.bytes[i] = peek(uint16_t(addr + i));   // (6502: 1-3 bytes)
 
     const uint8_t lo = d.bytes[1];
     const uint16_t word = uint16_t(d.bytes[1] | d.bytes[2] << 8);   // little-endian!

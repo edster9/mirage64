@@ -314,6 +314,39 @@ dist: web
 	cd $(DIST) && rm -f ../mirage64-web.zip && zip -q -r ../mirage64-web.zip .
 	@echo "Built: $(DIST)/ and $(BUILD)/mirage64-web.zip"
 
+# --------------------------------------------------------------- windows ----
+# The lab bench as a native Windows program, built with MSYS2 MinGW-w64 (gcc + SDL2;
+# pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-SDL2). Verilator only translates
+# the Verilog to C++ here in WSL; everything is copied into WIN_DIR (on the Windows
+# disk, so the compiler doesn't read across the WSL bridge) and compiled there by
+# sim/windows/build.sh. Then: C:\temp\mirage64-win\mirage64.exe (run it from there).
+#   make win              plain build      make win WIN_PGO=pgo   profile-guided
+WIN_DIR   ?= /mnt/c/temp/mirage64-win
+WIN_MSYS  ?= /mnt/c/msys64/usr/bin/bash.exe
+WIN_PGO   ?=
+win: check-env rom examples $(SCH_H)
+	@test -x $(WIN_MSYS) || { echo "MSYS2 not found at $(WIN_MSYS)"; exit 1; }
+	@mkdir -p $(BUILD)/win/vobj
+	verilator --cc $(VERILATOR_OPTS) --Mdir $(BUILD)/win/vobj $(VLT) $(RTL)
+	mkdir -p $(WIN_DIR)/vobj $(WIN_DIR)/verilator $(WIN_DIR)/sim $(WIN_DIR)/imgui/backends $(WIN_DIR)/gen \
+	         $(WIN_DIR)/build/sw $(WIN_DIR)/build/video $(WIN_DIR)/build/examples $(WIN_DIR)/sw/include $(WIN_DIR)/sw/examples
+	rm -f $(WIN_DIR)/vobj/*
+	cp $(BUILD)/win/vobj/*.cpp $(BUILD)/win/vobj/*.h $(WIN_DIR)/vobj/
+	cp -r $(VERILATOR_ROOT)/include $(WIN_DIR)/verilator/
+	cp -r sim/common sim/native $(WIN_DIR)/sim/
+	cp -r sim/windows $(WIN_DIR)/sim/
+	cp sim/windows/build.sh $(WIN_DIR)/
+	cp $(IMGUI)/*.h $(IMGUI)/*.cpp $(WIN_DIR)/imgui/
+	cp $(IMGUI)/backends/imgui_impl_sdl2.* $(IMGUI)/backends/imgui_impl_sdlrenderer2.* $(WIN_DIR)/imgui/backends/
+	cp $(SCH_H) $(WIN_DIR)/gen/
+	cp $(SW_BUILD)/rom.hex $(SW_BUILD)/basic.hex $(SW_BUILD)/rom.lbl $(WIN_DIR)/build/sw/
+	cp $(VIDEO_BUILD)/*.hex $(WIN_DIR)/build/video/
+	cp $(EX_PRGS) $(WIN_DIR)/build/examples/
+	cp sw/include/mirage64.inc $(WIN_DIR)/sw/include/
+	cp sw/examples/*.bas $(WIN_DIR)/sw/examples/
+	cd /mnt/c && $(WIN_MSYS) -c 'export MSYSTEM=MINGW64; source /etc/profile >/dev/null 2>&1; \
+	  cd $(patsubst /mnt/%,/%,$(WIN_DIR)) && ./build.sh $(WIN_PGO)'
+
 # ----------------------------------------------------------------- tests ----
 # Klaus Dormann's 6502 functional test (third_party/6502_tests, GPL-3.0).
 # The prebuilt image is a full 64 KB memory snapshot. A "test build" of the

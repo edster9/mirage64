@@ -209,3 +209,26 @@ With clang 18 installed (`sudo apt install clang lld llvm`), three builds raced 
 to choose). The tests keep using gcc.
 
 **Where the day ended:** headless 7.3 → **11.4 MHz** (45% of real time); the lab bench window ~4 → **10.8 MHz**.
+
+### 8d. A native Windows build: is WSL holding it back?
+
+A racing-game experiment once ran ten times faster as a native Windows program than under WSL. Would the Mirage 64?
+`make win` now builds the lab bench as a real Windows program with MSYS2's MinGW-w64 gcc 15 + SDL2: Verilator
+translates the Verilog to C++ on the WSL side, everything is copied to `C:\temp\mirage64-win`, and
+`sim/windows/build.sh` compiles it there (`make win WIN_PGO=pgo`: with PGO). Raced back to back:
+
+| | WSL (clang + PGO, Mesa d3d12) | Windows native (gcc 15 + PGO, Direct3D) |
+|---|---|---|
+| headless, ns per clock | **87** | 111 |
+| lab bench window | **10.5 MHz** | 8.6 MHz |
+| Computer view | **10.9 MHz** | 8.6 MHz |
+
+**WSL wins by ~25%.** Two reasons:
+- WSL 2 isn't emulation: Linux programs run directly on the processor (hardware virtualization), so pure computation,
+  which is what a simulator is, loses almost nothing. The game was **GPU-bound**; we're **CPU-bound** now that the GPU
+  draws the window (the window costs a few percent on both sides).
+- MinGW's gcc reaches thread-local variables through `__emutls_get_address`, a function call (emulated TLS), and
+  Verilator touches two of them on every `eval()`. The WSL build also has clang + PGO.
+
+Possible next try: MSYS2's **CLANG64** environment (clang, real thread-local storage). Moving to a native Linux laptop
+should be like WSL for computation, with the GPU direct.

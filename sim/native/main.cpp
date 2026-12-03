@@ -22,6 +22,7 @@
 //                                                events into the focused monitor panel)   (TEXT: "\n" = Enter)
 // ============================================================================
 
+#define SDL_MAIN_HANDLED   // (our own main(); on Windows SDL would otherwise rename it)
 #include <SDL.h>
 
 #include <atomic>
@@ -99,6 +100,7 @@ static void SaveWindowShot(SDL_Renderer* r, int w, int h, const std::string& pat
 }
 
 int main(int argc, char** argv) {
+    SDL_SetMainReady();
     bool handled = false;
     int rc = HandleHeadless(argc, argv, &handled);
     if (handled) return rc;
@@ -148,9 +150,11 @@ int main(int argc, char** argv) {
     // takes CPU time and memory bandwidth from the simulation thread: measured
     // 6.2 -> 10.1 MHz for the lab bench with the GPU drawing. So, under WSL, ask for
     // d3d12 unless you chose a driver yourself (GALLIUM_DRIVER=llvmpipe: software).
+#ifndef _WIN32
     if (std::getenv("WSL_DISTRO_NAME") && !std::getenv("GALLIUM_DRIVER") &&
         std::filesystem::exists("/usr/lib/wsl/lib/libd3d12.so"))
         setenv("GALLIUM_DRIVER", "d3d12", 0);
+#endif
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
@@ -168,8 +172,13 @@ int main(int argc, char** argv) {
     InstallSettingsHandler(&controls, &placement);
     static std::string ini_path;
     if (!dev_shot) {
+#ifdef _WIN32
+        const char* xdg = std::getenv("APPDATA");         // Windows: %APPDATA%\mirage64\layout.ini
+        const char* home = nullptr;
+#else
         const char* xdg = std::getenv("XDG_CONFIG_HOME");
         const char* home = std::getenv("HOME");
+#endif
         const std::string dir = (xdg && *xdg) ? std::string(xdg) + "/mirage64"
                                               : std::string(home ? home : ".") + "/.config/mirage64";
         std::error_code ec;

@@ -21,6 +21,14 @@
 // the computer's first output before typing (BASIC needs ~0.4 s to start), and
 // exits once the script is done and the 6502 has gone quiet.
 // ============================================================================
+#ifdef _WIN32
+// (Windows build: no POSIX terminal control. Use the lab bench's Serial terminal.)
+#include <cstdio>
+int RunTerminal(int, char**, bool) {
+    std::fprintf(stderr, "--term isn't available in the Windows build: use the lab bench's Serial terminal\n");
+    return 1;
+}
+#else
 #include <poll.h>
 #include <termios.h>
 #include <unistd.h>
@@ -131,3 +139,4 @@ int RunTerminal(int argc, char** argv, bool fast) {
         std::fprintf(stderr, "(%llu framing errors)\n", (unsigned long long)m.Serial().framing_errors);
     return 0;
 }
+#endif  // _WIN32
