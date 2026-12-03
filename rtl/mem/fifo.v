@@ -16,8 +16,11 @@
 // That bit tells "empty" (pointers equal) apart from "full" (same RAM slot,
 // but the writer has gone around the ring one more time than the reader).
 //
-// Reads are registered, like our RAM: `dout` shows the byte one clock after rd.
-// (That's what lets synthesis put `mem` into a block RAM.)
+// "Show-ahead": `dout` always shows the byte at the front of the line (one
+// clock after it got there); `rd` just moves on to the next one. That lets a
+// reader look first and decide later whether to take the byte (see the
+// dummy-read protection in system_top.v). The read is registered, so
+// synthesis can still put `mem` into a block RAM.
 // ============================================================================
 
 `default_nettype none
@@ -29,8 +32,8 @@ module fifo #(
     input  wire                 reset,
     input  wire                 wr,         // add `din` at the back (ignored when full)
     input  wire [7:0]           din,
-    input  wire                 rd,         // take the front byte (ignored when empty)
-    output reg  [7:0]           dout,       // ...which appears here one clock later
+    input  wire                 rd,         // remove the front byte (ignored when empty)
+    output reg  [7:0]           dout,       // the front byte (valid when !empty, 1 clock after it arrives)
     output wire                 empty,
     output wire                 full,
     output wire [ADDR_BITS:0]   count       // bytes waiting, 0 .. 2^ADDR_BITS
@@ -50,7 +53,7 @@ module fifo #(
 
     always @(posedge clk) begin
         if (do_wr) mem[wptr[ADDR_BITS-1:0]] <= din;
-        if (do_rd) dout <= mem[rptr[ADDR_BITS-1:0]];
+        dout <= mem[rptr[ADDR_BITS-1:0]];
     end
 
     always @(posedge clk) begin

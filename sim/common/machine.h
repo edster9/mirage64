@@ -251,7 +251,9 @@ private:
 
 // Headless tools (no window): used by `--bench`, `--screenshot`, `--trace`.
 int RunBenchmark(int argc, char** argv, int switches);
-int RunScreenshot(int argc, char** argv, const std::string& path, int frames, int switches);
+// `type`: text typed into the serial port first ("\n" = Enter), e.g. a BASIC session.
+int RunScreenshot(int argc, char** argv, const std::string& path, int frames, int switches,
+                  const std::string& type = "");
 int RunTrace(int argc, char** argv, int n, int switches);
 // What the debugger can see inside the UART (for the panels; no side effects).
 struct UartView {
@@ -261,3 +263,10 @@ struct UartView {
     uint8_t rx_front = 0;        // the byte a read of DATA would return
 };
 UartView ReadUart(const Machine& m);
+// The video chip's register `reg` (0..31) as the CPU would read it, without
+// side effects; and a byte of its video memory (17-bit address: map, font, palette).
+uint8_t ReadVideoRegister(const Machine& m, int reg);
+uint8_t PeekVram(const Machine& m, uint32_t addr);
+// The text on the screen right now, read from video memory (30 rows; 80 or 40
+// columns, following MODE and SCROLL). Non-ASCII characters become '.'.
+std::vector<std::string> ScreenText(const Machine& m);

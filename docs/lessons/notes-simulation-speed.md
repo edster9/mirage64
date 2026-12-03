@@ -81,3 +81,15 @@ hardware (text video, keyboard, sound) will cost a few percent more.
 **Why that's acceptable:** at 50% speed, the 3.15 MHz CPU still delivers ~1.6 MHz of real 6502 time, which is faster than a
 C64 (1 MHz). For heavy work, the SPEED register can turn the CPU up (SPEED=1 → ~3 MHz real-time equivalent). The throttle
 holds everything to real time when the host is fast enough.
+
+## 6. Phase 5: the video chip
+
+| Build | Master clock (pinned, best of 3) |
+|---|---|
+| Phase 3/4 (UART, BASIC ROM) | ~13 MHz |
+| + video chip (4-stage pipeline, fetcher, 2 ports, 3 memory reads per clock) | **~10.8 MHz** (43% of real time) |
+
+The ROMs cost nothing per clock; logic that does something on every clock does. The video chip has to: a pixel leaves
+it on every clock. Still, at 43% the 3 MHz 6502 runs at ~1.35 MHz effective, faster than a C64. If it starts to hurt,
+candidates are: skipping the test-pattern math when it isn't shown, and Verilator's `--output-split`/profile-guided
+options.

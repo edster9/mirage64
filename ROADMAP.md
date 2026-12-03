@@ -157,7 +157,7 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   flow control (`uart_rts_n`) so pasted programs survive. `SYS 65522` = monitor, `A003R` = back. Fixed a zero-page
   overlap inherited from the W65C816SXB port (made `FRE()` hang). 42 of 56 BSRAM.
 
-### Phase 5 — Text video
+### Phase 5 — Text video ✔️ (done 2026-12-02: `make test-video` PASS, pixel-exact against a reference renderer)
 - *Discussion done (2026-12-02):* VERA-style video chip, 128 KB video memory behind ports, 256-color palette from 4,096,
   80×30 text (8×16 font) at power-on, 40×30 switchable. See the overview above.
 - Video chip registers at `$D0xx`, text layer (character + color byte per cell), redefinable font, palette, border,
@@ -165,6 +165,12 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - Kernel screen driver: print, scroll, cursor movement, clear screen.
 - Send BASIC output to the screen.
 - ✅ BASIC banner and `READY.` on the virtual VGA monitor.
+- *Done:* `rtl/video/video.v` (4-stage pixel pipeline, line-buffer fetcher, single memory port shared by two CPU ports
+  + the fetcher), `video_port.v` (×2: port 0 programs, port 1 kernel), `vram.v` (idealized SDRAM stand-in). VGA font
+  u_vga16 (MIT) in CP437 order. Kernel `screen.s` (hardware scroll, deferred wrap, `SCR_COLOR` at $FF); CHROUT = serial +
+  screen. Dummy-read protection on the motherboard (side effects of reads committed a cycle later; UART FIFO now
+  show-ahead). Fixed BASIC `TAB()` (CONFIG_NULL). Lab bench: Tools > Video chip tab. 53/56 BSRAM with an 8 KB VRAM
+  stand-in (49 once VRAM is in SDRAM), ~2,200 LUTs. Sim ~10.8 MHz.
 
 ### Phase 6 — Keyboard
 - **Decided 2026-12-02: a USB keyboard** on the Primer 25K dock's USB-A port (USB 1.1 host in the FPGA, using an

@@ -238,6 +238,7 @@ uint8_t Machine::Peek(uint16_t addr) const {
     if (addr >= 0xE000) return root_->system_top__DOT__rom__DOT__mem[addr - 0xE000];
     if ((addr & 0xE000) == 0xA000) return root_->system_top__DOT__basic_rom__DOT__mem[addr - 0xA000];
     if ((addr & 0xF000) == 0xD000) {                 // I/O page: show what the CPU would read
+        if ((addr & 0xFF00) == 0xD000) return ReadVideoRegister(*this, addr & 0x1F);
         if ((addr & 0xFF00) == 0xD100) {             // UART (2 registers, mirrored)
             // Look inside instead of reading through the bus: a bus read of
             // DATA would remove the byte from the FIFO.
@@ -261,6 +262,61 @@ void Machine::Poke(uint16_t addr, uint8_t value) {
     if (addr >= 0xE000) root_->system_top__DOT__rom__DOT__mem[addr - 0xE000] = value;
     else if ((addr & 0xE000) == 0xA000) root_->system_top__DOT__basic_rom__DOT__mem[addr - 0xA000] = value;
     else root_->system_top__DOT__ram__DOT__mem[addr] = value;
+}
+
+uint8_t ReadVideoRegister(const Machine& m, int reg) {
+    const Vsystem_top___024root* r = m.Root();
+    const unsigned y = r->system_top__DOT__video__DOT__timing__DOT__y;
+    const uint32_t a0 = r->system_top__DOT__video__DOT__port0__DOT__addr, a1 = r->system_top__DOT__video__DOT__port1__DOT__addr;
+    switch (reg) {
+        case 0: return uint8_t(a0);
+        case 1: return uint8_t(a0 >> 8);
+        case 2: return uint8_t(r->system_top__DOT__video__DOT__port0__DOT__step_code << 4 | (a0 >> 16 & 1));
+        case 3: return r->system_top__DOT__video__DOT__port0__DOT__data0;   // what a read would return (no side effect)
+        case 4: return uint8_t(a1);
+        case 5: return uint8_t(a1 >> 8);
+        case 6: return uint8_t(r->system_top__DOT__video__DOT__port1__DOT__step_code << 4 | (a1 >> 16 & 1));
+        case 7: return r->system_top__DOT__video__DOT__port1__DOT__data0;
+        case 8: return uint8_t(r->system_top__DOT__video__DOT__test_mode << 7 | r->system_top__DOT__video__DOT__mode40);
+        case 9: return r->system_top__DOT__video__DOT__scroll;
+        case 10: return r->system_top__DOT__video__DOT__cur_x;
+        case 11: return r->system_top__DOT__video__DOT__cur_y;
+        case 12: return uint8_t(r->system_top__DOT__video__DOT__cur_under << 2 | r->system_top__DOT__video__DOT__cur_blink << 1 |
+                                r->system_top__DOT__video__DOT__cur_on);
+        case 13: return r->system_top__DOT__video__DOT__map_base;
+        case 14: return r->system_top__DOT__video__DOT__frame_count;
+        case 15: return uint8_t(y);
+        case 16: return uint8_t(y >> 8 & 1);
+        default: return 0;
+    }
+}
+
+uint8_t PeekVram(const Machine& m, uint32_t addr) {
+    const Vsystem_top___024root* r = m.Root();
+    addr &= 0x1FFFF;
+    if ((addr & 0x1F000) == 0x1E000) return r->system_top__DOT__video__DOT__font_mem[addr & 0xFFF];
+    if ((addr & 0x1FE00) == 0x1F000)
+        return (addr & 1) ? r->system_top__DOT__video__DOT__pal_hi[(addr >> 1) & 0xFF]
+                          : r->system_top__DOT__video__DOT__pal_lo[(addr >> 1) & 0xFF];
+    return r->system_top__DOT__video__DOT__vmem__DOT__mem[addr];
+}
+
+std::vector<std::string> ScreenText(const Machine& m) {
+    const int cols = (ReadVideoRegister(m, 8) & 1) ? 40 : 80;
+    const uint32_t map = uint32_t(ReadVideoRegister(m, 13) & 0x0F) << 13;
+    const int scroll = ReadVideoRegister(m, 9);
+    std::vector<std::string> rows;
+    for (int r = 0; r < 30; ++r) {
+        std::string line;
+        const uint32_t row_addr = map + uint32_t((r + scroll) & 31) * 256;
+        for (int c = 0; c < cols; ++c) {
+            const uint8_t ch = PeekVram(m, row_addr + uint32_t(c) * 2);
+            line += (ch >= 0x20 && ch < 0x7F) ? char(ch) : '.';
+        }
+        while (!line.empty() && line.back() == ' ') line.pop_back();
+        rows.push_back(line);
+    }
+    return rows;
 }
 
 UartView ReadUart(const Machine& m) {
@@ -382,11 +438,15 @@ int RunTrace(int argc, char** argv, int n, int switches) {
     return 0;
 }
 
-// `--screenshot FILE.ppm [--frames N] [--switches N]`: run N frames, save the picture.
-int RunScreenshot(int argc, char** argv, const std::string& path, int frames, int switches) {
+// `--screenshot FILE.ppm [--frames N] [--switches N] [--type TEXT]`: run N frames, save the picture.
+int RunScreenshot(int argc, char** argv, const std::string& path, int frames, int switches,
+                  const std::string& type) {
     Machine m(argc, argv);
     m.SetSwitches(uint8_t(switches));
     m.Reset();
+    std::string keys;                       // Enter = CR, as a terminal sends it
+    for (char ch : type) keys += (ch == '\n') ? '\r' : ch;
+    m.Serial().Send(keys);                  // flow control holds it back while the 6502 is busy
     m.Run(kClocksPerFrame * uint64_t(frames));
     std::printf("Monitor: %s\n", m.Monitor().Status().Describe().c_str());
     if (!m.SaveScreenshot(path)) {

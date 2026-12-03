@@ -1,10 +1,55 @@
 ; ============================================================================
 ; Mirage 64 — hardware addresses (include in every 6502 program)
 ; ============================================================================
-; Keep in sync with rtl/system_top.v, rtl/io/uart.v and rtl/io/sysctl.v.
+; Keep in sync with rtl/system_top.v, rtl/video/video.v, rtl/io/uart.v and rtl/io/sysctl.v.
 
 .ifndef MIRAGE64_INC            ; include once, even if several files ask
 MIRAGE64_INC = 1
+
+; ---- Video chip ($D000) -----------------------------------------------------
+; Its 128 KB of video memory is reached only through two ports, ADDR + DATA:
+;   set VID_ADDR_L/M/H, then each read or write of VID_DATA moves ADDR on by the step.
+; Port 0 is for programs. Port 1 belongs to the kernel's screen driver.
+VID_ADDR_L   = $D000    ; R/W  port 0: video memory address bits 7..0
+VID_ADDR_M   = $D001    ; R/W  bits 15..8
+VID_ADDR_H   = $D002    ; R/W  bit 0 = bit 16; bits 7..4 = step (see VID_INCR_*)
+VID_DATA     = $D003    ; R/W  the byte at ADDR (then ADDR += step)
+VID_ADDR1_L  = $D004    ; R/W  port 1 (the kernel's): the same four registers
+VID_ADDR1_M  = $D005
+VID_ADDR1_H  = $D006
+VID_DATA1    = $D007
+VID_MODE     = $D008    ; R/W  bit 0 = 40 columns; bit 7 = test pattern
+VID_SCROLL   = $D009    ; R/W  map row shown at the top (0..31): hardware scrolling
+VID_CURSOR_X = $D00A    ; R/W  cursor column
+VID_CURSOR_Y = $D00B    ; R/W  cursor row (on the screen, 0..29)
+VID_CURSOR   = $D00C    ; R/W  bit 0 on, bit 1 blink, bit 2 underline
+VID_MAPBASE  = $D00D    ; R/W  text map at video address MAPBASE * $2000
+VID_FRAME    = $D00E    ; R    frame counter: +1 every 1/60 s
+VID_LINE     = $D00F    ; R    scanline (bits 7..0)
+VID_LINE_HI  = $D010    ; R    scanline bit 8
+
+VID_INCR_0   = $00      ; steps for VID_ADDR_H (bits 7..4)
+VID_INCR_1   = $10
+VID_INCR_2   = $20
+VID_INCR_256 = $90
+VID_INCR_80  = $C0
+VM_40COL     = %00000001
+VM_TEST      = %10000000
+VC_ON        = %00000001
+VC_BLINK     = %00000010
+VC_UNDERLINE = %00000100
+
+; Video memory map: text map at $00000 (cell = row*256 + col*2: char, then colors
+; = background*16 + foreground), font at $1E000 (16 bytes per character),
+; palette at $1F000 (2 bytes per color: GGGGBBBB, 0000RRRR).
+VRAM_FONT    = $1E000
+VRAM_PALETTE = $1F000
+SCREEN_ROWS  = 30
+
+; The text color the screen driver uses: background*16 + foreground (palette 0-15).
+; A fixed zero-page address, so BASIC can change it: POKE 255,30 = light blue on white.
+SCR_COLOR    = $FF
+SCR_COLOR_DEFAULT = $6E ; light blue (14) on blue (6), like a C64
 
 ; ---- Serial port / UART ($D100) -------------------------------------------
 UART_DATA   = $D100 ; R    oldest received byte (reading REMOVES it from the FIFO)
@@ -49,19 +94,20 @@ LF  = $0A           ; line feed: next line
 .endif
 BEL = $07           ; bell
 BS  = $08           ; backspace
+FF  = $0C           ; form feed: clear the screen
 ESC = $1B           ; escape
 DEL = $7F           ; delete (what many terminals send for Backspace)
 CTRL_C = $03        ; "stop!"
 
 ; ---- Memory map -------------------------------------------------------------
 ; $0000-$00DF  zero page: BASIC's variables (free for programs when BASIC isn't used)
-; $00E0-$00FF  zero page: kernel and monitor
+; $00E0-$00FE  zero page: kernel and monitor        $00FF  SCR_COLOR (text color)
 ; $0100-$01FF  stack
 ; $0200-$027F  monitor input line
 ; $0280-$03FF  free for machine code (call it with SYS)
 ; $0400-$9FFF  BASIC program and variables
 ; $A000-$BFFF  BASIC ROM (writes go to the RAM underneath)
-; $C000-$CFFF  RAM (video's job to be decided in Phase 5)
+; $C000-$CFFF  RAM (video memory is NOT here: it's inside the video chip, via VID_DATA)
 ; $D000-$DFFF  I/O
 ; $E000-$FFFF  kernel ROM, with BASIC's start-up code (writes go to the RAM underneath)
 

@@ -77,8 +77,10 @@ static void TestBasic(int argc, char** argv) {
     Expect(Boot(m), "\nMIRAGE 64 BASIC V1.0\nCOPYRIGHT 1977 BY MICROSOFT CO.\n 39935 BYTES FREE\n\nREADY.\n",
            "boot banner: 39935 bytes free ($0400-$9FFF, measured)");
 
-    Expect(Type(m, "PRINT 2+3*4, SQR(2), 1/3"), "PRINT 2+3*4, SQR(2), 1/3\n 14             1.41421356    .333333333 \n\nREADY.\n",
-           "arithmetic with 9-digit floating point");
+    Expect(Type(m, "PRINT 2+3*4, SQR(2), 1/3"), "PRINT 2+3*4, SQR(2), 1/3\n 14            1.41421356    .333333333 \n\nREADY.\n",
+           "arithmetic with 9-digit floating point (commas: 14-column zones)");
+    Expect(Type(m, "PRINT \"AB\";TAB(10);\"X\""), "PRINT \"AB\";TAB(10);\"X\"\nAB        X\n\nREADY.\n",
+           "TAB() (needs CONFIG_NULL: it resets BASIC's column counter at each line end)");
     Expect(Type(m, "print \"Lower\"; len(\"abc\")"), "PRINT \"Lower\"; LEN(\"abc\")\nLower 3 \n\nREADY.\n",
            "lowercase: uppercased, except inside quotes");
 

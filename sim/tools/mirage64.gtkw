@@ -65,10 +65,24 @@ TOP.system_top.uart.status[7:0]
 @28
 TOP.system_top.uart.tx_state[1:0]
 @200
+-Video chip
+@28
+TOP.system_top.sel_video
+@22
+TOP.system_top.video.port0.addr[16:0]
+TOP.system_top.video.port1.addr[16:0]
+@28
+TOP.system_top.video.vram_req
+TOP.system_top.video.vram_we
+@22
+TOP.system_top.video.vram_addr[16:0]
+@28
+TOP.system_top.video.fetching
+@200
 -Video
 @24
-TOP.system_top.timing.x[9:0]
-TOP.system_top.timing.y[9:0]
+TOP.system_top.video.timing.x[9:0]
+TOP.system_top.video.timing.y[9:0]
 @28
 TOP.system_top.vga_hsync
 TOP.system_top.vga_vsync

@@ -6,6 +6,7 @@
 ;   main.s     this file: what happens at power-on, and the fixed entry points
 ;   serial.s   the serial console driver (chrin, chrout, ...)
 ;   rdline.s   the line editor (used by the monitor and BASIC)
+;   screen.s   the screen driver (the video chip's text screen)
 ;   monitor.s  the machine-language monitor
 ;
 ; How the 6502 starts: on reset it reads the 16-bit address stored at
@@ -17,7 +18,7 @@
 .include "mirage64.inc"
 
 .import chrin, chrout, chkin, crlf, prbyte, puts, rdline
-.import monitor_cold
+.import monitor_cold, scr_init
 
 .segment "KERNEL"
 
@@ -30,6 +31,7 @@ reset:
         sta LEDS                ; all LEDs off
         lda #UART_OVERRUN | UART_INTR
         sta UART_STATUS         ; clear the UART's OVERRUN and INTR flags
+        jsr scr_init            ; blue screen, cursor home
         jmp BASIC_COLD          ; like a C64: power on straight into BASIC
 
 nmi:

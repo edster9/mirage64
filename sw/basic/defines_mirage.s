@@ -16,6 +16,12 @@ MIRAGE := 1
 ; ("?SYNTAX ERROR", not "?SN ERROR") and the GET statement.
 CONFIG_2C           := 1
 CONFIG_SCRTCH_ORDER := 2
+; CONFIG_NULL: the NULL statement (padding characters for slow teletypes). We
+; need it for a side effect: its routine is where BASIC resets its column
+; counter POSX to 0 after each line end. Without it (as in the W65C816SXB port
+; we started from) POSX only grows, and TAB() stops working.
+CONFIG_NULL         := 1
+NULL_MAX            := $0A    ; NULL n allows n = 0..9 (as in OSI BASIC)
 
 ; ---- Zero page ----------------------------------------------------------------
 ; BASIC's variables live in four groups starting at these addresses. They end

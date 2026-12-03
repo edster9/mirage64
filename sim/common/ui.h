@@ -92,6 +92,9 @@ struct UiSnapshot {
     size_t la_stored = 0;         // samples available to scroll through
 
     UartView uart;                // the UART's registers and FIFOs
+    uint8_t video_regs[17] = {};  // the video chip's registers $D000-$D010 (no side effects)
+    uint16_t palette[256] = {};   // 0x0RGB
+    uint8_t font[4096] = {};      // 256 characters x 16 rows
     uint64_t serial_sent = 0, serial_received = 0, serial_errors = 0;
     size_t serial_queued = 0;     // typed bytes the adapter hasn't sent yet
     bool serial_paused = false;   // ... because the Mirage 64 asked it to pause (RTS)
@@ -116,7 +119,7 @@ void LoadSymbols(Symbols& syms, const std::string& rom_lbl, const std::string& i
 void DrawBoardPanel(UiControls& c, const UiSnapshot& s);
 void DrawCpuPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms);
 void DrawToolsPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms);   // tabs
-// Select a Tools tab from code (0 Memory, 1 History, 2 Logic analyzer, 3 Breakpoints).
+// Select a Tools tab from code (0 Memory, 1 History, 2 Logic analyzer, 3 Breakpoints, 4 Video chip).
 void SelectToolsTab(int tab);
 // The VGA monitor: `texture` holds the picture (w x h), drawn at c.video_scale.
 // When paused with "show frame in progress", a crosshair marks the beam.

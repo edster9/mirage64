@@ -69,7 +69,8 @@ module uart #(
     input  wire       reset,
     input  wire       en,        // CPU clock enable (for the register read path)
     input  wire       addr,      // 0 = DATA, 1 = STATUS
-    input  wire       re,        // the CPU reads this chip in this (enabled) cycle
+    input  wire       re,        // commit a CPU read of this chip (one CPU cycle after it; see system_top)
+    input  wire       re_addr,   // ... of this register (0 = DATA)
     input  wire       we,        // the CPU writes this chip in this (enabled) cycle
     input  wire [7:0] din,
     output wire [7:0] dout,      // valid one CPU cycle after the address, like RAM
@@ -109,7 +110,7 @@ module uart #(
     wire       rx_empty, rx_full;
     wire [7:0] rx_dout;
     wire [FIFO_BITS:0] rx_count;
-    wire       read_data = re & (addr == 1'b0);   // reading DATA takes a byte out
+    wire       read_data = re & (re_addr == 1'b0);  // a committed read of DATA takes the byte out
 
     fifo #(.ADDR_BITS(FIFO_BITS)) rx_fifo (
         .clk   (clk),
@@ -235,9 +236,9 @@ module uart #(
         end
     end
 
-    // DATA: the FIFO's registered output (it updated on the same edge, because
-    // the read strobe popped it). Reading DATA with nothing waiting returns the
-    // previous byte again.
+    // DATA: the byte at the front of the FIFO (show-ahead). The CPU reads it
+    // first; the byte is removed a CPU cycle later, when the read is committed.
+    // Reading DATA with nothing waiting returns a leftover byte: check RX_READY.
     assign dout = sel_data_q ? rx_dout : status_q;
 
 endmodule

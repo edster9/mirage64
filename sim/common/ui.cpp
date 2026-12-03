@@ -305,6 +305,10 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
     s.instr_pc = m.InstrPc();
     s.last_bus = m.LastBus();
     s.uart = ReadUart(m);
+    for (int i = 0; i < 17; ++i) s.video_regs[i] = ReadVideoRegister(m, i);
+    for (int i = 0; i < 256; ++i)
+        s.palette[i] = uint16_t((PeekVram(m, 0x1F001 + 2 * uint32_t(i)) & 15) << 8 | PeekVram(m, 0x1F000 + 2 * uint32_t(i)));
+    for (int i = 0; i < 4096; ++i) s.font[i] = PeekVram(m, 0x1E000 + uint32_t(i));
     s.serial_sent = m.Serial().bytes_sent;
     s.serial_received = m.Serial().bytes_received;
     s.serial_errors = m.Serial().framing_errors;
@@ -775,6 +779,76 @@ static void DrawBreakpointsTab(UiControls& c, const UiSnapshot& s, const Symbols
     }
 }
 
+// ---- Video chip: registers, palette, font -----------------------------------------
+static ImU32 Rgb12(uint16_t c) {
+    return IM_COL32(((c >> 8) & 15) * 17, ((c >> 4) & 15) * 17, (c & 15) * 17, 255);
+}
+
+static void DrawVideoTab(const UiSnapshot& s) {
+    static const int kSteps[16] = {0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 40, 80, 160, 320, 640};
+    const uint8_t* r = s.video_regs;
+    ImGui::BeginGroup();
+    ImGui::SeparatorText("Registers ($D000)");
+    for (int p = 0; p < 2; ++p) {
+        const uint8_t* q = r + 4 * p;
+        ImGui::Text("Port %d  ADDR $%X%02X%02X  step %-3d  DATA $%02X%s", p, q[2] & 1, q[1], q[0], kSteps[q[2] >> 4], q[3],
+                    p ? "   (kernel)" : "   (programs)");
+    }
+    ImGui::Text("MODE    $%02X  %s%s", r[8], (r[8] & 1) ? "40 columns" : "80 columns", (r[8] & 0x80) ? ", TEST PATTERN" : "");
+    ImGui::Text("SCROLL  %-2d   (screen row 0 = map row %d)", r[9], r[9]);
+    ImGui::Text("CURSOR  column %d, row %d  %s%s%s", r[10], r[11], (r[12] & 1) ? "on" : "off",
+                (r[12] & 2) ? ", blink" : "", (r[12] & 4) ? ", underline" : ", block");
+    ImGui::Text("MAPBASE %d   (text map at video address $%05X)", r[13] & 15, (r[13] & 15) * 0x2000);
+    ImGui::Text("FRAME   %-3d  LINE %d", r[14], r[15] | (r[16] & 1) << 8);
+    ImGui::EndGroup();
+
+    // ---- Palette: the 16 text colors big, all 256 small ----
+    ImGui::SameLine(0, Px(30));
+    ImGui::BeginGroup();
+    ImGui::SeparatorText("Palette ($1F000)");
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float big = Px(22), small = Px(9);
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    for (int i = 0; i < 16; ++i) {
+        const ImVec2 a(p0.x + float(i % 8) * (big + 2), p0.y + float(i / 8) * (big + 2));
+        dl->AddRectFilled(a, ImVec2(a.x + big, a.y + big), Rgb12(s.palette[i]));
+        if (ImGui::IsMouseHoveringRect(a, ImVec2(a.x + big, a.y + big)))
+            ImGui::SetTooltip("color %d = $%03X (R %d G %d B %d)", i, s.palette[i], s.palette[i] >> 8,
+                              (s.palette[i] >> 4) & 15, s.palette[i] & 15);
+    }
+    p0.y += 2 * (big + 2) + Px(6);
+    for (int i = 0; i < 256; ++i) {
+        const ImVec2 a(p0.x + float(i % 32) * (small + 1), p0.y + float(i / 32) * (small + 1));
+        dl->AddRectFilled(a, ImVec2(a.x + small, a.y + small), Rgb12(s.palette[i]));
+        if (ImGui::IsMouseHoveringRect(a, ImVec2(a.x + small, a.y + small)))
+            ImGui::SetTooltip("color %d = $%03X", i, s.palette[i]);
+    }
+    ImGui::Dummy(ImVec2(32 * (small + 1), 2 * (big + 2) + Px(6) + 8 * (small + 1)));
+    ImGui::EndGroup();
+
+    // ---- Font: all 256 characters as they are in the chip right now ----
+    ImGui::SeparatorText("Font ($1E000): 256 characters, 8x16 pixels, as stored in the chip now");
+    const float px = std::max(1.0f, std::floor(Px(1.5f)));
+    const float cw = 8 * px + Px(3), ch = 16 * px + Px(3);
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    const ImU32 fg = Rgb12(s.palette[14]), bg = Rgb12(s.palette[6]);
+    for (int c = 0; c < 256; ++c) {
+        const ImVec2 a(o.x + float(c % 32) * cw, o.y + float(c / 32) * ch);
+        dl->AddRectFilled(a, ImVec2(a.x + 8 * px, a.y + 16 * px), bg);
+        for (int y = 0; y < 16; ++y) {
+            const uint8_t bits = s.font[c * 16 + y];
+            for (int x = 0; x < 8; ++x)
+                if (bits >> (7 - x) & 1)
+                    dl->AddRectFilled(ImVec2(a.x + float(x) * px, a.y + float(y) * px),
+                                      ImVec2(a.x + float(x + 1) * px, a.y + float(y + 1) * px), fg);
+        }
+        if (ImGui::IsMouseHoveringRect(a, ImVec2(a.x + cw, a.y + ch)))
+            ImGui::SetTooltip("character %d ($%02X)%s%c%s   font address $%05X", c, c, (c >= 32 && c < 127) ? "  '" : "",
+                              (c >= 32 && c < 127) ? char(c) : ' ', (c >= 32 && c < 127) ? "'" : "", 0x1E000 + c * 16);
+    }
+    ImGui::Dummy(ImVec2(32 * cw, 8 * ch));
+}
+
 static int g_select_tab = -1;
 void SelectToolsTab(int tab) { g_select_tab = tab; }
 
@@ -793,6 +867,7 @@ void DrawToolsPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms) {
         const std::string bp_label = "Breakpoints (" + std::to_string(c.stops.breakpoints.size()) + "/" +
                                      std::to_string(c.stops.watches.size()) + ")###bp";
         if (ImGui::BeginTabItem(bp_label.c_str(), nullptr, flags(3))) { DrawBreakpointsTab(c, s, syms); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Video chip", nullptr, flags(4))) { DrawVideoTab(s); ImGui::EndTabItem(); }
         g_select_tab = -1;
         ImGui::EndTabBar();
     }

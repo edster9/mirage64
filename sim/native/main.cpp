@@ -174,7 +174,7 @@ static void SimThread(Shared& sh, const Symbols& syms, int argc, char** argv) {
 // --------------------------------------------------------------------------
 static int HandleHeadless(int argc, char** argv, bool* handled) {
     *handled = true;
-    std::string shot;
+    std::string shot, type;
     int frames = 6, switches = 0;
     bool bench = false, term = false, fast = false;
     int trace = 0;
@@ -186,12 +186,15 @@ static int HandleHeadless(int argc, char** argv, bool* handled) {
         else if (a == "--trace" && i + 1 < argc) trace = std::stoi(argv[++i]);
         else if (a == "--screenshot" && i + 1 < argc) shot = argv[++i];
         else if (a == "--frames" && i + 1 < argc) frames = std::stoi(argv[++i]);
+        else if (a == "--type" && i + 1 < argc) type = argv[++i];
         else if ((a == "--switches" || a == "--pattern") && i + 1 < argc) switches = std::stoi(argv[++i]);
     }
     if (term) return RunTerminal(argc, argv, fast);
     if (bench) return RunBenchmark(argc, argv, switches);
     if (trace) return RunTrace(argc, argv, trace, switches);
-    if (!shot.empty()) return RunScreenshot(argc, argv, shot, frames, switches);
+    // "\n" typed on a shell command line arrives as backslash + n: make it Enter.
+    for (size_t p; (p = type.find("\\n")) != std::string::npos;) type.replace(p, 2, "\n");
+    if (!shot.empty()) return RunScreenshot(argc, argv, shot, frames, switches, type);
     *handled = false;
     return 0;
 }

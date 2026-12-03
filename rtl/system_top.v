@@ -14,12 +14,14 @@
 // Phase 2: 6502 CPU + 64 KB RAM + 8 KB ROM + system registers + 8 LEDs.
 // Phase 3: serial port (UART) — the console for the monitor ROM.
 // Phase 4: BASIC ROM at $A000.
+// Phase 5: the video chip at $D000 (VERA-style, its own 128 KB video memory).
 //
 // Memory map (Phase 4):
 //   $0000-$9FFF  RAM
 //   $A000-$BFFF  BASIC ROM (reads). Writes land in the RAM underneath, C64-style.
 //   $C000-$CFFF  RAM
-//   $D000-$DFFF  I/O page   ($D100-$D1FF: UART — data, status
+//   $D000-$DFFF  I/O page   ($D000-$D0FF: video chip — ports into video memory
+//                            $D100-$D1FF: UART — data, status
 //                            $D600-$D6FF: sysctl — LEDs, speed, switches, ID)
 //   $E000-$FFFF  kernel ROM (reads). Writes land in the RAM underneath.
 // ============================================================================
@@ -29,6 +31,10 @@
 module system_top #(
     parameter ROM_FILE = "build/sw/rom.hex",  // 8 KB kernel ROM image at $E000 (made by `make rom`)
     parameter BASIC_FILE = "build/sw/basic.hex", // 8 KB BASIC ROM image at $A000
+    parameter FONT_FILE   = "build/video/font.hex",       // video chip: power-on font
+    parameter PAL_LO_FILE = "build/video/palette_lo.hex", // ... and palette
+    parameter PAL_HI_FILE = "build/video/palette_hi.hex",
+    parameter integer VRAM_BITS = 17,                     // video memory: 17 = 128 KB (SDRAM on the board)
     parameter RAM_FILE = "",                  // optional RAM contents at power-on (test builds)
     parameter [1:0] RESET_SPEED = 2'd0        // CPU speed after reset (0 = 3.15 MHz; tests use 3)
 ) (
@@ -40,11 +46,11 @@ module system_top #(
     output wire [7:0] leds,       // 8 LEDs controlled by the 6502 ($D600)
 
     // VGA connector: 4-bit DACs per color, syncs active LOW in this mode.
-    output reg        vga_hsync,
-    output reg        vga_vsync,
-    output reg  [3:0] vga_r,
-    output reg  [3:0] vga_g,
-    output reg  [3:0] vga_b,
+    output wire       vga_hsync,
+    output wire       vga_vsync,
+    output wire [3:0] vga_r,
+    output wire [3:0] vga_g,
+    output wire [3:0] vga_b,
 
     // Serial port (to a USB-serial adapter / the lab bench's virtual one)
     input  wire       uart_rx,    // data coming IN to the Mirage 64
@@ -121,14 +127,40 @@ module system_top #(
     wire sel_rom    = (cpu_addr[15:13] == 3'b111);     // $E000-$FFFF
     wire sel_basic  = (cpu_addr[15:13] == 3'b101);     // $A000-$BFFF
     wire sel_io     = (cpu_addr[15:12] == 4'hD);       // $D000-$DFFF
+    wire sel_video  = (cpu_addr[15:8]  == 8'hD0);      // $D000-$D0FF
     wire sel_uart   = (cpu_addr[15:8]  == 8'hD1);      // $D100-$D1FF
     wire sel_sysctl = (cpu_addr[15:8]  == 8'hD6);      // $D600-$D6FF
 
     // A write happens at the END of a CPU cycle: only on an enabled clock.
     wire bus_write  = cpu_we & cpu_ce;
-    // Same for reads — needed only by chips where READING CHANGES SOMETHING
-    // (the UART's data register removes the byte you read).
-    wire bus_read   = ~cpu_we & cpu_ce;
+
+    // ---- Reads with side effects, and the 6502's "dummy reads" -------------
+    // Some registers change when READ: the UART's DATA removes the byte, the
+    // video chip's DATA steps its address on. The NMOS 6502 has a famous quirk:
+    // indexed stores like STA ($11),Y (BASIC's POKE) first READ the target
+    // address, then write it. That throw-away read would remove a byte / step
+    // the address. (The later WDC 65C02 CPU fixed this in the CPU.)
+    //
+    // Our fix on the motherboard: a read's side effect is COMMITTED one CPU
+    // cycle later, and cancelled if that next cycle writes the same address —
+    // the dummy-read-then-write pattern. The data itself is returned at once,
+    // as always; only the side effect waits. Chips get `re` = "commit the
+    // read of register re_addr now".
+    reg        rd_pending;            // last CPU cycle read a side-effect register
+    reg [15:0] rd_pending_addr;
+    wire       side_effect_read = ~cpu_we & (sel_uart | sel_video);
+
+    always @(posedge clk) begin
+        if (reset)       rd_pending <= 1'b0;
+        else if (cpu_ce) begin
+            rd_pending      <= side_effect_read;
+            rd_pending_addr <= cpu_addr;
+        end
+    end
+
+    wire read_commit = cpu_ce & rd_pending & ~(cpu_we & (cpu_addr == rd_pending_addr));
+    wire commit_uart  = read_commit & (rd_pending_addr[15:8] == 8'hD1);
+    wire commit_video = read_commit & (rd_pending_addr[15:8] == 8'hD0);
 
     // ---- RAM: 64 KB. Every write outside the I/O page lands here, including
     //      writes to $E000-$FFFF (the RAM "under" the ROM).
@@ -187,7 +219,8 @@ module system_top #(
         .reset (reset),
         .en    (cpu_ce),
         .addr  (cpu_addr[0]),
-        .re    (bus_read & sel_uart),
+        .re    (commit_uart),
+        .re_addr (rd_pending_addr[0]),
         .we    (bus_write & sel_uart),
         .din   (cpu_dout),
         .dout  (uart_dout),
@@ -196,13 +229,16 @@ module system_top #(
         .rts_n (uart_rts_n)
     );
 
+    // The video chip's read data (the chip itself is at the end of this file).
+    wire [7:0] video_dout;
+
     // ---- Read data selector -------------------------------------------------
     // Memories answer ONE CPU CYCLE after they see the address. So the selector
     // must also remember who was addressed one CPU cycle ago — otherwise, right
     // after the address changes, we'd route the answer from the wrong chip.
     // Like the memories, it only updates when the CPU advances (cpu_ce).
     localparam [2:0] SRC_RAM = 3'd0, SRC_ROM = 3'd1, SRC_SYS = 3'd2, SRC_UART = 3'd3, SRC_BASIC = 3'd4,
-                     SRC_NONE = 3'd7;
+                     SRC_VIDEO = 3'd5, SRC_NONE = 3'd7;
     reg [2:0] rd_src;
 
     always @(posedge clk) begin
@@ -211,6 +247,7 @@ module system_top #(
         else if (sel_basic)  rd_src <= SRC_BASIC;
         else if (sel_sysctl) rd_src <= SRC_SYS;
         else if (sel_uart)   rd_src <= SRC_UART;
+        else if (sel_video)  rd_src <= SRC_VIDEO;
         else if (sel_io)     rd_src <= SRC_NONE;     // unused I/O addresses
         else                 rd_src <= SRC_RAM;
     end
@@ -222,53 +259,38 @@ module system_top #(
             SRC_SYS:  cpu_din = sysctl_dout;
             SRC_UART: cpu_din = uart_dout;
             SRC_BASIC: cpu_din = basic_dout;
+            SRC_VIDEO: cpu_din = video_dout;
             default:  cpu_din = 8'hFF;               // nothing there: "open bus"
         endcase
     end
 
     // ========================================================================
-    // Video (Phase 1): beam counter -> test pattern -> registered outputs
+    // Video: the video chip (Phase 5) — registers at $D000, its own memory,
+    // the beam timing, and the monitor connector. (The Phase 1 test pattern is
+    // inside it now: MODE bit 7 shows it, picked by the switches.)
     // ========================================================================
-    wire [9:0] beam_x, beam_y;
-    wire       beam_active, hsync_n, vsync_n, frame_start;
-
-    vga_timing timing (
-        .clk         (clk),
-        .reset       (reset),
-        .x           (beam_x),
-        .y           (beam_y),
-        .active      (beam_active),
-        .hsync_n     (hsync_n),
-        .vsync_n     (vsync_n),
-        .frame_start (frame_start)
+    video #(
+        .VRAM_BITS   (VRAM_BITS),
+        .FONT_FILE   (FONT_FILE),
+        .PAL_LO_FILE (PAL_LO_FILE),
+        .PAL_HI_FILE (PAL_HI_FILE)
+    ) video (
+        .clk     (clk),
+        .reset   (reset),
+        .en      (cpu_ce),
+        .addr    (cpu_addr[4:0]),
+        .re      (commit_video),
+        .re_addr (rd_pending_addr[4:0]),
+        .we      (bus_write & sel_video),
+        .din     (cpu_dout),
+        .dout    (video_dout),
+        .sw      (sw),
+        .hsync_n (vga_hsync),
+        .vsync_n (vga_vsync),
+        .r       (vga_r),
+        .g       (vga_g),
+        .b       (vga_b)
     );
-
-    reg [7:0] frame;
-
-    always @(posedge clk) begin
-        if (reset)            frame <= 8'd0;
-        else if (frame_start) frame <= frame + 8'd1;
-    end
-
-    wire [3:0] pat_r, pat_g, pat_b;
-
-    test_pattern pattern (
-        .x     (beam_x),
-        .y     (beam_y),
-        .frame (frame),
-        .sel   (sw),
-        .r     (pat_r),
-        .g     (pat_g),
-        .b     (pat_b)
-    );
-
-    always @(posedge clk) begin
-        vga_hsync <= hsync_n;
-        vga_vsync <= vsync_n;
-        vga_r     <= beam_active ? pat_r : 4'd0;
-        vga_g     <= beam_active ? pat_g : 4'd0;
-        vga_b     <= beam_active ? pat_b : 4'd0;
-    end
 
 endmodule
 

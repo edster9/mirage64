@@ -17,7 +17,8 @@
 .setcpu "6502"
 .include "mirage64.inc"
 
-.export chrin, chrout, chkin, crlf, prbyte, prhex, puts
+.export chrin, chrout, chkin, crlf, prbyte, prhex, puts, ser_out
+.import scr_out
 
 .segment "KZP": zeropage
 str_ptr: .res 2                 ; puts: where the string is
@@ -44,11 +45,20 @@ chkin:  clc
 @none:  rts
 
 ; ----------------------------------------------------------------------------
-; chrout: send the byte in A.                                   (A, X, Y kept)
+; chrout: print the byte in A on the console = the serial port AND the screen
+; (Phase 5). Everything the kernel, the monitor and BASIC print comes here.
+;                                                               (A, X, Y kept)
+; ----------------------------------------------------------------------------
+chrout: jsr ser_out
+        jmp scr_out
+
+; ----------------------------------------------------------------------------
+; ser_out: send the byte in A to the serial port only.          (A, X, Y kept)
 ; Waits only if the 256-byte transmit FIFO is full.
 ; ----------------------------------------------------------------------------
-chrout: bit UART_STATUS         ; V = bit 6 = TX_READY
-        bvc chrout              ; V = 0: FIFO full, wait for the wire to catch up
+ser_out:
+        bit UART_STATUS         ; V = bit 6 = TX_READY
+        bvc ser_out             ; V = 0: FIFO full, wait for the wire to catch up
         sta UART_DATA           ; queue it
         rts
 
