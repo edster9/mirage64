@@ -131,6 +131,9 @@ struct UiSnapshot {
     bool sd_present = false;
     std::string sd_image;              // the image file in the socket
     uint64_t sd_megabytes = 0, sd_reads = 0, sd_writes = 0, sd_free_kb = 0;
+    // Mirage Link (the virtual adapter offered to m64 over TCP)
+    std::string link_status;
+    bool link_connected = false;
     std::string sd_dir = "/";          // the directory listed
     std::vector<SdEntry> sd_list;
     std::string sd_message;            // what the last panel action did

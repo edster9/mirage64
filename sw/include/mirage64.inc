@@ -124,7 +124,7 @@ K_LOAD    = $FFCE   ; load a whole file: A/X = path, Y = how:
 K_SAVE    = $FFCB   ; save DOS_ADDR..DOS_END-1 as a .PRG (2-byte address + bytes): A/X = path
 K_DIROPEN = $FFC8   ; start listing a directory: A/X = path ("" = the current one)
 K_DIRNEXT = $FFC5   ; the next entry -> DOS_NAME, DOS_SIZE, DOS_ATTR (bit 4 = directory);
-                    ;   C = 1 at the end (then DOS_SIZE = the free space in KB)
+                    ;   C = 1 at the end: A = 0 and DOS_SIZE = the free space in KB (or A = an error code)
 K_CHDIR   = $FFC2   ; change the current directory: A/X = path
 K_MKDIR   = $FFBF   ; make a directory: A/X = path
 K_DELETE  = $FFBC   ; delete a file or an empty directory: A/X = path
@@ -197,5 +197,14 @@ DOS_ATTR  = $9BEB   ; 1 byte:  K_DIRNEXT: attributes (bit 4 = directory)
 DOS_NAME  = $9BEC   ; 13 bytes: K_DIRNEXT: "NAME.EXT", 0-terminated
 RL_SOURCE = $9BF9   ; bit 7 = the line K_RDLINE just returned came from a file (LOAD "X.BAS")
 DOS_MODE  = $9BFA   ; 0 = no file open, 1 = one open for reading, 2 = for writing
+
+; ---- Mirage Link (Phase 8b): the PC talks to the kernel over serial ----------
+; A packet starts with SOH; see sw/rom/link.s. A BREAK on the line resets the board.
+SOH       = $01
+DLE       = $10     ; Mirage Link byte stuffing: DLE, x = the byte x XOR $20 (for $03 and $10)
+LINK_BUF  = $0200   ; 128 bytes the PC may use for paths and typed lines (the monitor's
+                    ;   input line: free whenever the kernel waits for input)
+LINK_TYPE = $9BFB   ; bit 7 = K_CHKIN "types" LINK_BUF (a line ending in CR) before
+                    ;   the keyboard; bits 6..0 = how far. POKE 39931,128 types it.
 
 .endif ; MIRAGE64_INC

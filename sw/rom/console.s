@@ -15,16 +15,19 @@
 .setcpu "6502"
 .include "mirage64.inc"
 
-.import kbd_getc, ser_chkin, ser_out, scr_out
+.import kbd_getc, ser_chkin, ser_out, scr_out, link_typed
 .import dos_putc, redir_out
 .export chrin, chkin, chrout
 
 .segment "KERNEL"
 
-chkin:  jsr kbd_getc            ; the keyboard first ...
+chkin:  bit LINK_TYPE            ; a line "typed" by the PC (Mirage Link) or a program?
+        bmi @typed
+        jsr kbd_getc            ; the keyboard first ...
         bcs @got
         jmp ser_chkin           ; ... then the serial port
 @got:   rts
+@typed: jmp link_typed
 
 chrin:  jsr chkin
         bcc chrin

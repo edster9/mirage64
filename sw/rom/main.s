@@ -9,6 +9,8 @@
 ;   keyboard.s the keyboard driver (key events -> characters)
 ;   screen.s   the screen driver (the video chip's text screen)
 ;   rdline.s   the line editor = a C64-style screen editor (monitor and BASIC)
+;   dos.s/sd.s the DOS (FAT32 on the SD card) and the SD card driver
+;   link.s     Mirage Link: the PC reads/writes memory and calls routines over serial
 ;   monitor.s  the machine-language monitor
 ;
 ; How the 6502 starts: on reset it reads the 16-bit address stored at
@@ -33,11 +35,25 @@ reset:
         txs                     ; stack pointer = $01FF (top of the stack page)
         lda #0
         sta LEDS                ; all LEDs off
+        sta LINK_TYPE           ; nothing "typed" by the PC
         lda #UART_OVERRUN | UART_INTR
         sta UART_STATUS         ; clear the UART's OVERRUN and INTR flags
         jsr scr_init            ; blue screen, cursor home
+        ; The link window (Phase 8b): `m64` resets the Mirage 64 with a BREAK
+        ; and talks to it at once. If anything arrives over serial in the first
+        ; ~60 ms, skip the autostart: a BOOT.PRG that hangs can't lock the PC
+        ; out. (The bytes stay in the UART's FIFO for the prompt to serve.)
+        ldy #64                 ; 64 x 256 x 11 cycles = 180,000 cycles: ~60 ms at 3.15 MHz
+        ldx #0
+@window:
+        bit UART_STATUS         ; N = a byte is waiting
+        bmi @basic
+        dex
+        bne @window
+        dey
+        bne @window
         jsr dos_boot            ; a BOOT.PRG / BOOT.BAS on the SD card? (then it runs at the prompt)
-        jmp BASIC_COLD          ; like a C64: power on straight into BASIC
+@basic: jmp BASIC_COLD          ; like a C64: power on straight into BASIC
 
 nmi:
 irq:    rti                     ; not used yet

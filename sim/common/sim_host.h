@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "disasm.h"
+#include "link_server.h"
 #include "ui.h"
 
 // The monitor picture handed to the GUI.
@@ -72,6 +73,7 @@ private:
 
     void ThreadMain();
     void SdService(Machine& m, bool paused);   // the SD card panel's requests + listing
+    std::string FromMirage(Machine& m);        // its serial output: to m64 if connected, else returned
     // One round: pick up controls, run a batch (or carry out steps), throttle,
     // publish. Returns false when there is nothing more to do right now
     // (paused, or ahead of real time) — Pump() stops there; the thread sleeps.
@@ -109,6 +111,9 @@ private:
     std::string sd_dir_ = "/", sd_message_, sd_got_name_, default_card_, last_image_;
     std::vector<SdEntry> sd_list_;
     std::vector<uint8_t> sd_got_data_;
+
+    // Mirage Link: the virtual adapter offered to m64 over TCP (Phase 8b)
+    LinkServer link_;
     uint64_t sd_message_serial_ = 0, sd_got_serial_ = 0, sd_free_kb_ = 0;
     std::thread thread_;
 

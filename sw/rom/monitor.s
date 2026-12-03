@@ -44,8 +44,9 @@ hex:    .res 2                  ; the number being read
 mode:   .res 1                  ; MODE_XAM / MODE_BLOCK / MODE_STORE
 ysav:   .res 1                  ; where in the line the number started
 
-.segment "KBSS"
+.segment "LINEBUF"              ; (always at $0200: Mirage Link borrows it, see LINK_BUF)
 inbuf:  .res IN_MAX + 1         ; the line being typed ($0200)
+.assert inbuf = LINK_BUF, error, "the monitor's line must be at LINK_BUF"
 
 .segment "KERNEL"
 

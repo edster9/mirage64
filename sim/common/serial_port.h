@@ -9,6 +9,7 @@
 //      Send("HELLO")  ──▶ queue ──▶ bits ──▶    uart_rx pin   (into the Mirage 64)
 //      TakeReceived() ◀── bytes ◀── bits ◀──    uart_tx pin   (out of the Mirage 64)
 //      (pauses between bytes) ◀──────────────    uart_rts_n pin (flow control: "stop!")
+//      SendBreak()  ─────────────────────────▶    uart_rx held at 0: a BREAK (resets the board)
 //
 // It works ONLY through the pins, bit by bit, with its own baud-rate clock —
 // exactly like the real chip. In particular it has its own idea of how long a
@@ -39,9 +40,13 @@ public:
     // ---- PC side -------------------------------------------------------------
     // Queue bytes to send to the Mirage 64.
     void Send(const std::string& bytes) { for (char ch : bytes) out_.push_back(uint8_t(ch)); }
+    // A BREAK: the line held at 0 for `clocks` master clocks, after the bytes
+    // already queued. Longer than any byte, so the receiver can tell (the
+    // Mirage 64 resets: rtl/glue/reset_ctl.v). Terminals call it "send break".
+    void SendBreak(uint32_t clocks) { out_.push_back(kBreak | (clocks & ~kBreak)); }
     // Bytes the Mirage 64 has sent since the last call.
     std::string TakeReceived() { std::string s; s.swap(in_); return s; }
-    size_t Queued() const { return out_.size() + (tx_bit_ >= 0 ? 1 : 0); }   // not yet fully sent
+    size_t Queued() const { return out_.size() + (tx_bit_ >= 0 || break_left_ ? 1 : 0); }   // not yet fully sent
     void ClearQueue() { out_.clear(); }
 
     // Optional pause between the bytes we send, in master clocks — like a
@@ -56,7 +61,7 @@ public:
     uint64_t flow_pauses = 0;     // clocks spent waiting for CTS (statistics)
 
     // Statistics (for the panel)
-    uint64_t bytes_sent = 0, bytes_received = 0, framing_errors = 0;
+    uint64_t bytes_sent = 0, bytes_received = 0, framing_errors = 0, breaks_sent = 0;
 
     // ---- Pin side: call once per master clock -----------------------------------
     // `computer_tx` = level of the Mirage 64's uart_tx pin right now;
@@ -72,11 +77,18 @@ private:
     // Our transmitter (PC -> Mirage 64): start bit, 8 data bits LSB first, stop bit.
     inline bool Transmit(bool cts) {
         if (tx_bit_ < 0) {                                // idle
+            if (break_left_) { --break_left_; return false; }   // sending a BREAK
             if (gap_ > 0) { --gap_; return true; }
             if (out_.empty()) return true;
+            if (out_.front() & kBreak) {                  // (a BREAK ignores CTS: the
+                break_left_ = out_.front() & ~kBreak;     //  other end may be stuck)
+                out_.pop_front();
+                ++breaks_sent;
+                return true;
+            }
             paused_ = flow_control && !cts;               // only checked BETWEEN bytes
             if (paused_) { ++flow_pauses; return true; }
-            tx_byte_ = out_.front();
+            tx_byte_ = uint8_t(out_.front());
             out_.pop_front();
             tx_bit_ = 0;
             tx_t_ = 0;
@@ -128,7 +140,9 @@ private:
     double baud_ = 0;
     uint64_t bit_ = 0;            // one bit time, in 1/65536 clocks
 
-    std::deque<uint8_t> out_;     // waiting to be sent
+    static constexpr uint32_t kBreak = 0x80000000u;   // an entry of out_ that is a BREAK (+ its length)
+    std::deque<uint32_t> out_;    // waiting to be sent: bytes, and BREAKs
+    uint32_t break_left_ = 0;     // clocks of BREAK still to send
     bool paused_ = false;
     int tx_bit_ = -1;             // -1 = idle
     uint8_t tx_byte_ = 0;

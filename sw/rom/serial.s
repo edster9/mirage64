@@ -18,7 +18,9 @@
 .include "mirage64.inc"
 
 .export ser_chkin, ser_out, crlf, prbyte, prhex, puts
+.exportzp str_ptr
 .import chrout                  ; the console's (screen + serial): see console.s
+.import link_packet
 
 .segment "KZP": zeropage
 str_ptr: .res 2                 ; puts: where the string is
@@ -29,14 +31,21 @@ str_ptr: .res 2                 ; puts: where the string is
 ; ser_chkin: is a byte waiting at the serial port? If so C = 1 and A = the
 ; byte (taken out of the FIFO); if not C = 0. Never waits.        (X, Y kept)
 ; (Phase 6: the console, console.s, combines this with the keyboard.)
+; Phase 8b: an SOH ($01) starts a Mirage Link packet from the PC (link.s):
+; it's handled right here, and the caller sees "nothing typed".
 ; ----------------------------------------------------------------------------
 ser_chkin:
         clc
         bit UART_STATUS
         bpl @none
         lda UART_DATA
+        cmp #SOH
+        beq @link
         sec
 @none:  rts
+@link:  jsr link_packet
+        clc
+        rts
 
 ; ----------------------------------------------------------------------------
 ; ser_out: send the byte in A to the serial port only.          (A, X, Y kept)

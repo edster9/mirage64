@@ -1693,6 +1693,7 @@ k_dirnext:
         ror DOS_SIZE+2
         ror DOS_SIZE+1
         ror DOS_SIZE
+        lda #0                  ; A = 0: the end, not an error
         sec
         rts
 

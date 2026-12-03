@@ -3,6 +3,9 @@
 // ============================================================================
 #include "sim_host.h"
 
+#include <cstdio>
+#include <cstdlib>
+
 #include "fat32.h"
 #include "machine.h"
 
@@ -12,6 +15,16 @@ static constexpr uint64_t kBatch = 8192;      // ~0.33 ms of hardware time per b
 
 SimHost::SimHost(const Symbols& syms, int argc, char** argv, bool threaded)
     : syms_(syms), argc_(argc), argv_(argv), threaded_(threaded) {
+    // Mirage Link: m64 reaches the virtual serial adapter at localhost:6464.
+    // --link-port N to change it, --no-link for none.
+    int link_port = LinkServer::kDefaultPort;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--no-link") link_port = 0;
+        else if (a == "--link-port" && i + 1 < argc) link_port = std::atoi(argv[++i]);
+    }
+    std::string link_err;
+    if (link_port > 0 && !link_.Listen(link_port, &link_err)) std::fprintf(stderr, "Lab bench: Mirage Link off: %s\n", link_err.c_str());
     if (threaded_) {
         // The Machine is built on the sim thread, which then owns it.
         thread_ = std::thread(&SimHost::ThreadMain, this);
@@ -26,6 +39,14 @@ SimHost::SimHost(const Symbols& syms, int argc, char** argv, bool threaded)
 SimHost::~SimHost() {
     quit_ = true;
     if (thread_.joinable()) thread_.join();
+}
+
+// What the Mirage 64 sent over serial: to m64 while it's connected (like a real
+// serial port, only one program has it), otherwise to the Serial terminal.
+std::string SimHost::FromMirage(Machine& m) {
+    std::string bytes = m.Serial().TakeReceived();
+    if (!bytes.empty() && link_.Deliver(bytes)) bytes.clear();
+    return bytes;
 }
 
 void SimHost::ThreadMain() {
@@ -49,9 +70,11 @@ bool SimHost::Step(bool may_sleep, bool force_publish) {
 
     // 1. Pick up the user's latest wishes (and consume the one-shot requests).
     UiControls c;
+    link_.Poll(m.Serial(), uint32_t(kClockHz * 0.010));  // m64's bytes (and BREAKs, 10 ms) onto the wire
+    const std::string said = FromMirage(m);
     {
         std::lock_guard<std::mutex> lock(mtx_);
-        serial_out_ += m.Serial().TakeReceived();   // the Mirage 64 said something
+        serial_out_ += said;                        // the Mirage 64 said something (to the terminal)
         c = controls_;
         controls_.serial_in.clear();
         controls_.key_events.clear();
@@ -127,8 +150,11 @@ bool SimHost::Step(bool may_sleep, bool force_publish) {
         work_snap_.sd_got_serial = sd_got_serial_;
     }
 
+    work_snap_.link_status = link_.Status();
+    work_snap_.link_connected = link_.Connected();
+    const std::string said_now = FromMirage(m);
     std::lock_guard<std::mutex> lock(mtx_);
-    serial_out_ += m.Serial().TakeReceived();
+    serial_out_ += said_now;
     if (stopped) controls_.running = false;      // a breakpoint/watchpoint/step pauses the machine
     std::swap(snapshot_, work_snap_);
     // Monitor picture: completed frames while running; the frame in progress while paused.

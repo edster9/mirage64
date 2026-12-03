@@ -16,7 +16,8 @@ It's also a **teaching project**: every phase comes with a lesson that explains 
 | **CPU** | NMOS 6502, cycle-exact (Arlet Ottens' Verilog core), 3.15 MHz at power-on, switchable up to 25 MHz |
 | **Memory** | 64 KB RAM; 8 KB BASIC ROM at `$A000`, 8 KB kernel ROM at `$E000` (with RAM underneath, C64-style) |
 | **Video chip** | VERA-style (like the Commander X16), at `$D000`: its own 128 KB of video memory, 80×30 or 40×30 text, a 256-colour palette from 4096, hardware scrolling, 640×480 VGA output |
-| **Serial port** | UART at `$D100`: 115200 baud, 256-byte buffers, RTS/CTS flow control |
+| **Serial port** | UART at `$D100`: 115200 baud, 256-byte buffers, RTS/CTS flow control; a BREAK on the line resets the board |
+| **Mirage Link** | the PC drives a running Mirage 64 over the serial cable: `m64 put/get/ls/run/reset` (a ~300-byte server in the kernel) |
 | **Keyboard** | controller at `$D200` for a USB keyboard: key-event queue, typematic repeat, "key held" bits for games |
 | **SD card** | SPI controller at `$D500`; the kernel's DOS reads and writes **FAT32** (folders, 8.3 names), so cards move between the Mirage 64 and any PC |
 | **Kernel** | screen and keyboard drivers, a **C64-style screen editor**, a machine-language monitor, and a **DOS** (files, folders: a jump-table API for programs) |
@@ -37,6 +38,8 @@ The simulator is a workbench for the computer, built with Dear ImGui:
   palette and font.
 - **Mirage 64 board:** LEDs, switches, reset, clock control, simulation speed.
 - **Tools > SD card:** the card seen from the PC: browse, add files from the PC, save them to the PC, run, delete, eject.
+- **Mirage Link:** the lab bench offers its serial port at `localhost:6464`, so `m64` talks to it exactly as it will to
+  the real board's USB-serial adapter.
 
 ![The Schematic tab](docs/lessons/img/phase-06b-schematic.png)
 
@@ -72,7 +75,8 @@ make run                               # build + open the lab bench
 make web && make serve                 # browser version at http://localhost:8064
 make dist                              # the browser version in one folder + zip (build/dist/)
 make win                               # a native Windows .exe via MSYS2 MinGW-w64 (C:\temp\mirage64-win)
-make m64                               # the PC-side tool: build/tools/m64 img ls/put/get/... card.img
+make m64                               # the PC-side tool: build/tools/m64 (Mirage Link + card images)
+./build/native/mirage64 --serve        # no window: a Mirage 64 for m64 / scripts (--sd CARD.img)
 ```
 
 **Test and inspect:**
@@ -86,6 +90,7 @@ make test-keyboard                     # keyboard controller, kernel driver, scr
 make test-schematic                    # the Schematic tab matches the hardware
 make test-programs                     # loading .bas/.prg files, Save program
 make test-sd                           # the SD card + FAT32 DOS, on two kinds of card
+make test-link                         # Mirage Link: memory, calls, files, reset by BREAK
 make test-web                          # the browser version in headless Chromium (needs Playwright)
 make lint                              # strict Verilog check
 make synth                             # does it build for the Gowin FPGA? (size report)
@@ -107,6 +112,17 @@ the BASIC program in memory as a `.bas` file. Write your own machine code: `sw/e
 **The SD card** (the lab bench's own: `~/.local/share/mirage64/sdcard.img`, made with the examples; `--sd FILE` for
 another): `DIR`, `CD "EXAMPLES"`, `RUN "GUESS"`, `SAVE "MINE"`, `LOAD "MINE"`, `SAVE "MINE.BAS"` (a text listing). A
 `BOOT.PRG`/`BOOT.BAS` on the card starts at power-on.
+
+**From the PC, while it runs** (Mirage Link; start the lab bench, then in another terminal):
+
+```sh
+build/tools/m64 ls                      # the card's root directory
+build/tools/m64 put game.prg GAMES/     # copy a file onto the card
+build/tools/m64 run game.prg            # reset, copy, RUN it
+build/tools/m64 get GAMES/HI.BAS        # copy a file off the card
+build/tools/m64 reset                   # even if a program has hung
+build/tools/m64 peek C000 40            # memory (also poke, sys, type)
+```
 
 It boots into Microsoft BASIC on its own screen (40 columns: `POKE 53256,1`). Click the screen and type. The screen
 editor works like a C64's: cursor up into a `LIST`, change a line, press Enter.
@@ -147,8 +163,9 @@ default feels like ~1.3 MHz; 25 MHz feels like ~10 MHz. (Under WSL the lab bench
 | 7 | Computer view, programs in and out, the browser on two threads | ✔️ |
 | — | performance pass: 7.3 → 11.4 MHz simulated; lab bench window 4 → 10.8 MHz | ✔️ |
 | 8 | SD card + FAT32 DOS: `LOAD`/`SAVE`/`DIR`/folders, the SD card panel, the `m64` tool | ✔️ |
-| 8b | Mirage Link: `m64 put/get/run` to a running Mirage 64 over the serial cable | next |
-| 9–10 | a sound chip, timers/interrupts, sprites, gamepads | planned |
+| 8b | Mirage Link: `m64 put/get/run/reset` to a running Mirage 64 over the serial cable | ✔️ |
+| 9 | a sound chip | next |
+| 10 | timers/interrupts, sprites, gamepads | planned |
 | 11 | **Zork** (via a Z-machine interpreter) | planned |
 | 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |
 
@@ -159,9 +176,10 @@ Details and design decisions: [ROADMAP.md](ROADMAP.md). The lessons: [docs/lesso
 ```text
 rtl/              the hardware, in Verilog (system_top.v = the motherboard)
   cpu/ glue/ io/ mem/ uart/ video/        its chips;  schematic.toml = the Schematic tab's layout
-sw/               6502 software: rom/ (kernel, monitor), basic/ (the BASIC port), examples/ (.bas + .s -> .prg),
-                  include/mirage64.inc, tools/
-sim/              the lab bench: common/ (machine, sim_host, panels), native/ (SDL2 app), web/ (WebAssembly), test/
+sw/               6502 software: rom/ (kernel, monitor, DOS, link), basic/ (the BASIC port), examples/ (.bas + .s -> .prg),
+                  link/ (Mirage Link stubs), include/mirage64.inc, tools/
+sim/              the lab bench: common/ (machine, sim_host, panels, link), native/ (SDL2 app), web/ (WebAssembly),
+                  test/, tools/ (m64)
 docs/lessons/     one lesson per phase
 third_party/      Dear ImGui, Microsoft BASIC source, 6502 test suite (submodules), the VGA font
 ```

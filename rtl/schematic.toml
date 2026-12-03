@@ -229,6 +229,17 @@ info = """SPI controller: a shift register and a clock. Writing DATA swaps one b
 SD card (8 clock pulses, 12.6 MHz, or ~393 kHz while a card starts up). CTRL selects
 the card; STATUS says busy / no card. The kernel's SD driver and FAT32 filesystem use it."""
 
+[chip.reset_ctl]
+title    = "RESET CONTROL"
+subtitle = "reset_ctl"
+at = [24, 12]
+w  = 16
+left  = ["clk", "button"]
+right = ["rx", "reset"]
+info = """Resets every chip: while the reset button is pressed, or while the serial line
+is held at 0 for more than ~5 ms (a BREAK, longer than any byte). So the PC can
+reset the Mirage 64 through the serial cable, even when a program has hung (Mirage Link)."""
+
 # ============================================================================
 # Connectors: the board's edge (every port of system_top.v belongs to one)
 # ============================================================================

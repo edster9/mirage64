@@ -3,7 +3,12 @@
 // ============================================================================
 //   ./build/native/mirage64 --term            interactive: type to the 6502
 //   ./build/native/mirage64 --term < script   scripted: one line at a time
+//   ./build/native/mirage64 --serve           no window, no keyboard: just the
+//                                             Mirage 64 for m64 (Mirage Link) until
+//                                             Ctrl+C; its serial output is printed
 //   ... --fast                                 don't hold the clock to real time
+//   ... --sd CARD.img                          with an SD card
+//   ... --link-port N / --no-link              Mirage Link's TCP port (default 6464)
 //
 // No window: your terminal window becomes the Mirage 64's serial terminal,
 // exactly as if you'd run `screen /dev/ttyUSB0 115200` with the real board on
@@ -13,6 +18,9 @@
 // Interactive mode switches the terminal to "raw-ish" mode: keys are passed on
 // as you press them (not after Enter) and are NOT echoed locally — the 6502
 // echoes them, like every serial console. Ctrl+C quits.
+//
+// Interactive and --serve: m64 can connect (Mirage Link, see link_server.h);
+// while it's connected, the 6502's output goes to m64, not here.
 //
 // Scripted mode (stdin is a file or pipe) types the script one line at a time,
 // waiting until the 6502 has been quiet for a moment before the next line —
@@ -24,7 +32,7 @@
 #ifdef _WIN32
 // (Windows build: no POSIX terminal control. Use the lab bench's Serial terminal.)
 #include <cstdio>
-int RunTerminal(int, char**, bool) {
+int RunTerminal(int, char**, bool, bool) {
     std::fprintf(stderr, "--term isn't available in the Windows build: use the lab bench's Serial terminal\n");
     return 1;
 }
@@ -36,20 +44,36 @@ int RunTerminal(int, char**, bool) {
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "link_server.h"
 #include "machine.h"
 
 static volatile std::sig_atomic_t g_stop = 0;
 static void OnSigint(int) { g_stop = 1; }
 
-int RunTerminal(int argc, char** argv, bool fast) {
+int RunTerminal(int argc, char** argv, bool fast, bool serve) {
     Machine m(argc, argv);
     m.Reset();
 
-    const bool tty_in = isatty(STDIN_FILENO), tty_out = isatty(STDOUT_FILENO);
+    const bool tty_in = !serve && isatty(STDIN_FILENO), tty_out = isatty(STDOUT_FILENO);
+
+    // Mirage Link (interactive and --serve): m64 reaches the virtual adapter over TCP.
+    LinkServer link;
+    if (tty_in || serve) {
+        int port = LinkServer::kDefaultPort;
+        for (int i = 1; i < argc; ++i) {
+            const std::string a = argv[i];
+            if (a == "--no-link") port = 0;
+            else if (a == "--link-port" && i + 1 < argc) port = std::atoi(argv[++i]);
+        }
+        std::string err;
+        if (port > 0 && !link.Listen(port, &err)) std::fprintf(stderr, "[Mirage Link off: %s]\r\n", err.c_str());
+        else if (serve && port > 0) std::fprintf(stderr, "[Mirage 64 running. Mirage Link: localhost:%d. Ctrl+C quits.]\n", port);
+    }
     termios saved{};
     if (tty_in) {
         tcgetattr(STDIN_FILENO, &saved);
@@ -59,6 +83,7 @@ int RunTerminal(int argc, char** argv, bool fast) {
         std::fprintf(stderr, "[Mirage 64 serial console, %.0f baud 8N1. Ctrl+C quits.]\r\n", kSerialBaud);
     }
     std::signal(SIGINT, OnSigint);
+    std::signal(SIGTERM, OnSigint);
 
     // Scripted mode: read the whole script now, then type it line by line.
     std::vector<std::string> script;
@@ -84,8 +109,11 @@ int RunTerminal(int argc, char** argv, bool fast) {
     const uint64_t c0 = m.Cycles();
 
     while (!g_stop) {
-        // 1. Keyboard (or script) -> the virtual adapter -> uart_rx pin
-        if (tty_in) {
+        // 1. Keyboard (or script, or m64) -> the virtual adapter -> uart_rx pin
+        link.Poll(m.Serial(), uint32_t(kClockHz * 0.010));
+        if (serve) {
+            // (nothing typed here)
+        } else if (tty_in) {
             pollfd p{STDIN_FILENO, POLLIN, 0};
             if (poll(&p, 1, 0) > 0) {
                 char buf[256];
@@ -107,8 +135,9 @@ int RunTerminal(int argc, char** argv, bool fast) {
         // 2. Run the hardware
         m.Run(kSlice);
 
-        // 3. uart_tx pin -> the adapter -> this terminal
+        // 3. uart_tx pin -> the adapter -> m64 if it's connected, else this terminal
         std::string out = m.Serial().TakeReceived();
+        if (link.Deliver(out)) out.clear();
         if (out.empty()) {
             quiet += kSlice;
         } else {

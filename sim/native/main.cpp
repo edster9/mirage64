@@ -7,6 +7,7 @@
 // Headless modes (no window):
 //   mirage64 --term [--fast]                 serial console in THIS terminal window
 //                                            (like `screen /dev/ttyUSB0 115200` on real hardware)
+//   mirage64 --serve [--sd CARD.img]         no window, no keyboard: a Mirage 64 for m64 to talk to
 //   mirage64 --bench [--switches N]          speed test
 //   mirage64 --trace N [--switches S]        CPU bus trace (logic analyzer)
 //   mirage64 --screenshot out.ppm [--frames N] [--switches N]
@@ -16,6 +17,9 @@
 //
 // The SD card: the lab bench's own (~/.local/share/mirage64/sdcard.img, made on
 // the first run), or --sd CARD.img, or --no-sd (an empty socket).
+//
+// Mirage Link: m64 reaches the virtual serial adapter at localhost:6464
+// (--link-port N to change it, --no-link for none). See link_server.h.
 //
 // Developer option (runs the real GUI, saves the whole window as a picture):
 //   SDL_VIDEODRIVER=offscreen mirage64 --ui-shot out.ppm [--ui-frames N]
@@ -48,7 +52,7 @@
 #include "sim_host.h"
 #include "ui.h"
 
-int RunTerminal(int argc, char** argv, bool fast);   // term_mode.cpp
+int RunTerminal(int argc, char** argv, bool fast, bool serve);   // term_mode.cpp
 
 using Clock = std::chrono::steady_clock;
 using Seconds = std::chrono::duration<double>;
@@ -60,12 +64,13 @@ static int HandleHeadless(int argc, char** argv, bool* handled) {
     *handled = true;
     std::string shot, type;
     int frames = 6, switches = 0;
-    bool bench = false, term = false, fast = false;
+    bool bench = false, term = false, fast = false, serve = false;
     int trace = 0;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--bench") bench = true;
         else if (a == "--term") term = true;
+        else if (a == "--serve") serve = true;
         else if (a == "--fast") fast = true;
         else if (a == "--trace" && i + 1 < argc) trace = std::stoi(argv[++i]);
         else if (a == "--screenshot" && i + 1 < argc) shot = argv[++i];
@@ -73,7 +78,7 @@ static int HandleHeadless(int argc, char** argv, bool* handled) {
         else if (a == "--type" && i + 1 < argc) type = argv[++i];
         else if ((a == "--switches" || a == "--pattern") && i + 1 < argc) switches = std::stoi(argv[++i]);
     }
-    if (term) return RunTerminal(argc, argv, fast);
+    if (term || serve) return RunTerminal(argc, argv, fast, serve);
     if (bench) return RunBenchmark(argc, argv, switches);
     if (trace) return RunTrace(argc, argv, trace, switches);
     // "\n" typed on a shell command line arrives as backslash + n: make it Enter.

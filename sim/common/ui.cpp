@@ -965,6 +965,11 @@ static void DrawTerminalBody(const UiSnapshot& s, Terminal& term, UiControls& c)
         ImGui::TextColored(kRed, "OVERRUN");
     }
 
+    if (!s.link_status.empty()) {                 // Mirage Link: m64 may have the port
+        if (s.link_connected) ImGui::TextColored(kGold, "%s: the terminal is paused", s.link_status.c_str());
+        else ImGui::TextDisabled("%s  (m64 ls, put, get, run ...)", s.link_status.c_str());
+    }
+
     const float bar_h = ImGui::GetFrameHeightWithSpacing();
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const std::string typed = term.Draw(ImVec2(avail.x, avail.y - bar_h));

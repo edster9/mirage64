@@ -29,7 +29,7 @@ compile_all() {   # $1 = extra flags
                                      -c {} -o obj/$(echo {} | tr "/" "_").o || exit 255'
     # (console program: no -mwindows, so --bench output appears; no SDL_main either)
     g++ $opt obj/*.o -o mirage64.exe $(sdl2-config --libs | sed -e 's/-mwindows//' -e 's/-lSDL2main//') \
-        -static-libgcc -static-libstdc++
+        -lws2_32 -static-libgcc -static-libstdc++
 }
 
 if [ "$1" = "pgo" ]; then

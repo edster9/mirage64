@@ -230,13 +230,21 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - ✅ Lesson: `docs/lessons/phase-08-storage.md`. Kernel ROM: ~530 bytes left.
 - On hardware: Sipeed **PMOD_TF-CARD** on PMOD 2 (the Primer 25K dock has no SD slot).
 
-### Phase 8b — Mirage Link (next)
-- A protocol over the serial cable: `m64 put/get/ls/rm/run/reset` to a running Mirage 64; the lab bench offers its serial
-  port to `m64` (a TCP socket), so tools work identically with the simulation and the real board.
-- Reset over the USB-serial adapter's DTR line + a short "link window" after reset (load-and-run even if a program hangs).
-- Before Phase 10's interrupts: served whenever the Mirage 64 waits for input, or right after a reset.
+### Phase 8b — Mirage Link ✔️ (done 2026-12-03: `make test-link` PASS)
+- Three packets in the kernel (`sw/rom/link.s`, ~300 bytes): **R**ead memory, **W**rite memory, **C**all a routine.
+  Everything else is done by the PC (`sim/common/link_client.cpp`) through the kernel's DOS jump table; file transfers
+  write a small 6502 **stub** into RAM first (`sw/link/`, the esptool trick). ~8.5 KB/s at 115200 baud.
+- Served whenever the kernel asks the serial port for input (`READY.`, `INPUT`, `GET`, the monitor). Byte stuffing
+  (DLE) keeps `$03` off the wire, since the UART treats it as Ctrl-C.
+- **Reset by BREAK** (decided in this phase, instead of the DTR line): `rtl/glue/reset_ctl.v` holds the board in reset
+  while the serial line is 0 for > 5 ms. Works with any two-wire adapter. A ~60 ms **link window** after reset skips
+  `BOOT.PRG` if the PC is talking.
+- The lab bench offers its virtual adapter at `localhost:6464` (telnet-style serial over TCP, `IAC BRK` = BREAK);
+  `mirage64 --serve` runs one without a window. `m64 --tty /dev/ttyUSB0` for the real board.
+- `m64 ls/put/get/rm/mkdir/ren/cd/run/type/reset/peek/poke/sys`. The PC can "type" a line (`LINK_TYPE`).
+- Not yet: Mirage Link in the browser version (no sockets there), and `m64` as a native Windows program.
 
-### Phase 9 — Sound chip
+### Phase 9 — Sound chip (next)
 - It must be a **real sound chip in Verilog** (it produces samples on output pins), so the FPGA version makes real sound.
 - **Design discussion first.** The leading option is a **SID-compatible chip at `$D400`**, the same address as the C64:
   - 3 voices, triangle/saw/pulse/noise waveforms, ADSR envelopes, and a filter.

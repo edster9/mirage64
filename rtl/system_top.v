@@ -19,6 +19,7 @@
 // Phase 8: the SPI controller at $D500 (the SD card).
 // Phase 6b: glue logic in its own modules (clock_gen, addr_decoder, data_mux),
 //           video memory as its own chip — so the Schematic tab can draw it all.
+// Phase 8b: reset_ctl — a BREAK on the serial line resets the board (Mirage Link).
 //
 // Memory map (Phase 4):
 //   $0000-$9FFF  RAM
@@ -91,11 +92,23 @@ module system_top #(
     wire [1:0]  cpu_speed;    // sysctl's SPEED register -> the clock generator
 
     // ========================================================================
+    // Reset controller: the reset button, or a BREAK on the serial line
+    // ========================================================================
+    wire sys_reset;           // every chip's reset
+
+    reset_ctl reset_ctl (
+        .clk    (clk),
+        .button (reset),
+        .rx     (uart_rx),
+        .reset  (sys_reset)
+    );
+
+    // ========================================================================
     // Clock generator: CPU clock enable + heartbeat LED
     // ========================================================================
     clock_gen clock_gen (
         .clk    (clk),
-        .reset  (reset),
+        .reset  (sys_reset),
         .speed  (cpu_speed),
         .cpu_ce (cpu_ce),
         .led    (led)
@@ -106,7 +119,7 @@ module system_top #(
     // ========================================================================
     cpu cpu (
         .clk   (clk),
-        .reset (reset),
+        .reset (sys_reset),
         .AB    (cpu_addr),
         .DI    (cpu_din),
         .DO    (cpu_dout),
@@ -126,7 +139,7 @@ module system_top #(
 
     addr_decoder decoder (
         .clk       (clk),
-        .reset     (reset),
+        .reset     (sys_reset),
         .ce        (cpu_ce),
         .addr      (cpu_addr),
         .we        (cpu_we),
@@ -181,7 +194,7 @@ module system_top #(
     // System registers at $D600: LEDs, CPU speed, switches, machine ID
     sysctl #(.RESET_SPEED(RESET_SPEED)) sysctl (
         .clk      (clk),
-        .reset    (reset),
+        .reset    (sys_reset),
         .en       (cpu_ce),
         .addr     (cpu_addr[1:0]),
         .we       (sysctl_we),
@@ -195,7 +208,7 @@ module system_top #(
     // Serial port at $D100
     uart uart (
         .clk     (clk),
-        .reset   (reset),
+        .reset   (sys_reset),
         .en      (cpu_ce),
         .addr    (cpu_addr[0]),
         .re      (uart_re),
@@ -211,7 +224,7 @@ module system_top #(
     // Keyboard controller at $D200
     keyboard keyboard (
         .clk       (clk),
-        .reset     (reset),
+        .reset     (sys_reset),
         .en        (cpu_ce),
         .addr      (cpu_addr[5:0]),
         .we        (kbd_we),
@@ -225,7 +238,7 @@ module system_top #(
     // SPI controller at $D500: the SD card
     spi spi (
         .clk     (clk),
-        .reset   (reset),
+        .reset   (sys_reset),
         .en      (cpu_ce),
         .addr    (cpu_addr[0]),
         .we      (spi_we),
@@ -251,7 +264,7 @@ module system_top #(
         .PAL_HI_FILE (PAL_HI_FILE)
     ) video (
         .clk         (clk),
-        .reset       (reset),
+        .reset       (sys_reset),
         .en          (cpu_ce),
         .addr        (cpu_addr[4:0]),
         .re          (video_re),
