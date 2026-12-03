@@ -1,51 +1,94 @@
 # Mirage 64
 
-A home-designed 6502 computer with 64K of memory, built as synthesizable Verilog and run in a software simulator: native
-(Linux/WSL) and, later, in the browser via WebAssembly. Eventually it goes onto a Tang Nano 20K or Primer 25K FPGA.
+**A home-designed 8-bit computer:** a 6502 CPU, 64K of memory, its own video chip, Microsoft BASIC, built entirely as
+synthesizable Verilog, then run in a software "lab bench" (natively on Linux/WSL, and in the browser via WebAssembly)
+with the tools to look inside it while it runs. The same Verilog goes onto a real FPGA (a Sipeed Tang Primer 25K) at the end.
 
-- **Plan:** [ROADMAP.md](ROADMAP.md)
-- **Lessons:** [docs/lessons/](docs/lessons/), one write-up per phase
+![Mirage 64 running BASIC](docs/lessons/img/phase-06-keyboard.png)
+
+It's also a **teaching project**: every phase comes with a lesson that explains what was built and why
+([docs/lessons/](docs/lessons/)), and the [roadmap](ROADMAP.md) keeps the plan and every design decision.
+
+## What's inside
+
+| Part | What it is |
+| --- | --- |
+| **CPU** | NMOS 6502, cycle-exact (Arlet Ottens' Verilog core), 3.15 MHz at power-on, switchable up to 25 MHz |
+| **Memory** | 64 KB RAM; 8 KB BASIC ROM at `$A000`, 8 KB kernel ROM at `$E000` (with RAM underneath, C64-style) |
+| **Video chip** | VERA-style (like the Commander X16), at `$D000`: its own 128 KB of video memory, 80×30 or 40×30 text, a 256-colour palette from 4096, hardware scrolling, 640×480 VGA output |
+| **Serial port** | UART at `$D100`: 115200 baud, 256-byte buffers, RTS/CTS flow control |
+| **Keyboard** | controller at `$D200` for a USB keyboard: key-event queue, typematic repeat, "key held" bits for games |
+| **Kernel** | screen and keyboard drivers, a **C64-style screen editor**, and a machine-language monitor |
+| **BASIC** | Microsoft BASIC (from [mist64/msbasic](https://github.com/mist64/msbasic)), 39,935 bytes free |
+
+Memory map: RAM `$0000-$9FFF` + `$C000-$CFFF` · BASIC `$A000-$BFFF` · I/O `$D000-$DFFF` · kernel `$E000-$FFFF`.
+
+## The lab bench
+
+The simulator is a workbench for the computer, built with Dear ImGui:
+
+- **VGA monitor:** the Mirage 64's screen. **Click it and your PC keyboard becomes its keyboard.**
+- **Serial terminal:** the computer's serial console (paste whole BASIC programs; flow control keeps up).
+- **Schematic:** the whole computer drawn from its own Verilog, live. Wires show their logic levels, buses their values,
+  chips glow as the CPU uses them; pause and watch the address decoder pick a chip each cycle.
+- **6502 CPU:** registers, disassembly, breakpoints, step by cycle / instruction / over / out.
+- **Tools:** memory viewer and editor, execution history, a logic analyzer, watchpoints, the video chip's registers,
+  palette and font.
+- **Mirage 64 board:** LEDs, switches, reset, clock control, simulation speed.
+
+![The Schematic tab](docs/lessons/img/phase-06b-schematic.png)
+
+Panels dock, stack as tabs or float; the layout, window size and settings are remembered
+(`~/.config/mirage64/layout.ini`; in the browser, localStorage). **View > Reset layout** restores the default.
 
 ## Quick start
 
+**Clone** (the GUI library, the CPU test suite and BASIC's source are git submodules):
+
 ```sh
-source ~/projects/electronics/env.sh   # shared toolchains (Verilator, Yosys, cc65, Emscripten)
-make run                               # build + open the lab bench: BASIC in the "Serial terminal" tab
-./build/native/mirage64 --term         # or: BASIC right here in your Linux terminal (Ctrl+C quits)
-make lint                              # strict Verilog check
-make synth                             # would it fit/build on a Gowin FPGA?
-make test                              # all PASS/FAIL tests: the five below
-make test-cpu                          # Klaus Dormann's 6502 functional test
-make test-video                        # the video chip: every pixel vs. a reference renderer
-make test-keyboard                     # keyboard controller, kernel driver, screen editor
-make test-serial                       # BASIC, monitor, serial port: FIFO, flow control, baud tolerance
-make test-schematic                    # the Schematic tab matches the hardware
-make wave                              # record every signal -> build/wave/capture.fst (gtkwave)
-make schematic MODULE=sysctl           # draw a module's circuit -> build/schematics/*.svg
+git clone --recurse-submodules git@github.com:edster9/mirage64.git
+cd mirage64                      # (already cloned? run: git submodule update --init)
+```
+
+**Tools needed** (on your `PATH`):
+
+| Tool | For | Where to get it |
+| --- | --- | --- |
+| Verilator 5, Yosys | simulating, linting, synthesizing the Verilog | [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) (has both) |
+| cc65 (`ca65`, `ld65`) | assembling the ROMs | [cc65](https://cc65.github.io/) |
+| g++, make, Python 3, SDL2 | building the lab bench | `sudo apt install build-essential python3 libsdl2-dev` |
+| Emscripten | the browser version only | [emsdk](https://emscripten.org/docs/getting_started/downloads.html) |
+
+(The author keeps all of these in one folder and loads them with `source ~/projects/electronics/env.sh`.)
+
+**Run:**
+
+```sh
+make run                               # build + open the lab bench
+./build/native/mirage64 --term         # or: BASIC right here in your terminal (Ctrl+C quits)
 make web && make serve                 # browser version at http://localhost:8064
 ```
 
-After cloning, fetch the GUI library: `git submodule update --init`.
+**Test and inspect:**
 
-## The lab bench window
+```sh
+make test                              # all PASS/FAIL tests: the five below
+make test-cpu                          # Klaus Dormann's 6502 functional test
+make test-serial                       # BASIC, monitor, serial port: FIFO, flow control, baud tolerance
+make test-video                        # the video chip: every pixel vs. a reference renderer
+make test-keyboard                     # keyboard controller, kernel driver, screen editor
+make test-schematic                    # the Schematic tab matches the hardware
+make lint                              # strict Verilog check
+make synth                             # does it build for the Gowin FPGA? (size report)
+make wave                              # record every signal -> build/wave/capture.fst (GTKWave)
+make schematic MODULE=sysctl           # draw one module's gates -> build/schematics/*.svg
+./build/native/mirage64 --bench        # simulation speed
+```
 
-- **Panels:** VGA monitor, Serial terminal, Mirage 64 board, 6502 CPU, Schematic, Tools. Drag a panel's tab to rearrange: dock it beside
-  another, stack it as a tab, or let it float. Close one with its ×, bring it back from **View**.
-- **Schematic:** the whole computer drawn from its Verilog, live: wires green for 1, bus values, chips glowing as the
-  CPU uses them, the selected chip outlined when paused. Hover for details, click a chip to open its tool, drag/wheel
-  to move and zoom ([lesson 6b](docs/lessons/phase-06b-schematic.md)).
-- **Video scale:** 1x / 2x / 3x / Fit (in the monitor's toolbar or the **Video** menu). Whole-number scales keep every VGA pixel
-  a crisp square; picking one resizes the monitor panel to fit the picture.
-- **View > Interface size:** 100%–250% (text and widgets). On first start it's guessed from your screen height.
-- **Everything is remembered:** layout, window size/position, scales, settings in `~/.config/mirage64/layout.ini`
-  (the browser version: in the browser's localStorage). **View > Reset layout** brings back the default arrangement;
-  deleting the file resets everything.
+## Using it
 
-## It boots into Microsoft BASIC, on its own screen
-
-The VGA monitor panel shows the Mirage 64's screen: 80×30 text from its VERA-style video chip (40 columns: `POKE 53256,1`).
-**Click the screen to type on it:** your PC keyboard becomes the Mirage 64's keyboard, with a C64-style screen editor
-(cursor up into a LIST, change a line, press Enter). The serial terminal still works too.
+It boots into Microsoft BASIC on its own screen (40 columns: `POKE 53256,1`). Click the screen and type. The screen
+editor works like a C64's: cursor up into a `LIST`, change a line, press Enter.
 
 ```
 MIRAGE 64 BASIC V1.0
@@ -58,7 +101,7 @@ READY.
 RUN                          (Ctrl+C stops it)
 ```
 
-## The machine-language monitor: `SYS 65522` (type `?` for help)
+**The machine-language monitor:** `SYS 65522` (type `?` for help):
 
 ```
 *0300: A9 41 20 E3 FF 60     store a program: LDA #'A'  JSR CHROUT  RTS
@@ -67,3 +110,52 @@ RUN                          (Ctrl+C stops it)
 *A000.A01F                   show a range of memory (here: the start of the BASIC ROM)
 *A003R                       back to BASIC, program kept
 ```
+
+Faster CPU: `POKE 54785,3` (25 MHz). The simulator runs at roughly 30% of real hardware speed, so the 3 MHz default
+feels like ~1 MHz; 25 MHz feels like ~7 MHz.
+
+## Status
+
+| Phase | | |
+| --- | --- | --- |
+| 0–2b | workbench, virtual VGA monitor, 6502 + memory, debugger | ✔️ |
+| 3–4 | serial port + monitor ROM, Microsoft BASIC | ✔️ |
+| 5–6 | the video chip, keyboard + screen editor | ✔️ |
+| 6b | live Schematic tab | ✔️ |
+| 7 | the web version, polished | next |
+| 8–10 | SD card storage, a sound chip, timers/interrupts, sprites, gamepads | planned |
+| 11 | **Zork** (via a Z-machine interpreter) | planned |
+| 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |
+
+Details and design decisions: [ROADMAP.md](ROADMAP.md). The lessons: [docs/lessons/](docs/lessons/).
+
+## Repository layout
+
+```text
+rtl/              the hardware, in Verilog (system_top.v = the motherboard)
+  cpu/ glue/ io/ mem/ uart/ video/        its chips;  schematic.toml = the Schematic tab's layout
+sw/               6502 software: rom/ (kernel, monitor), basic/ (the BASIC port), include/mirage64.inc, tools/
+sim/              the lab bench: common/ (machine, panels), native/ (SDL2 app), web/ (WebAssembly), test/
+docs/lessons/     one lesson per phase
+third_party/      Dear ImGui, Microsoft BASIC source, 6502 test suite (submodules), the VGA font
+```
+
+## Credits
+
+Mirage 64 stands on the work of others:
+
+- **6502 CPU core:** Arlet Ottens, [verilog-6502](https://github.com/Arlet/verilog-6502) (`rtl/cpu/`, unmodified;
+  free to use with its copyright notice kept).
+- **UART:** Russell Merrick, [nandland](https://nandland.com) (`rtl/uart/`, unmodified).
+- **Microsoft BASIC for 6502:** the reconstructed source by Michael Steil, [mist64/msbasic](https://github.com/mist64/msbasic)
+  (submodule; our changes are a patch in `sw/basic/`). Microsoft has since released 6502 BASIC under the MIT license.
+- **6502 functional tests:** Klaus Dormann, [6502_65C02_functional_tests](https://github.com/Klaus2m5/6502_65C02_functional_tests)
+  (submodule, GPL-3.0, used for testing only).
+- **Font:** u_vga16 by Dmitry Bolkhovityanov (`third_party/fonts/`, MIT-style license).
+- **GUI:** [Dear ImGui](https://github.com/ocornut/imgui) by Omar Cornut (MIT), [SDL2](https://libsdl.org) (zlib).
+- **Tools:** Verilator, Yosys, cc65, Emscripten.
+- **Inspiration:** the Commodore 64, the Commander X16 and its VERA video chip, Ben Eater's 6502 computer.
+
+## License
+
+Not yet licensed: the project is still private. It will be released as open source when it's further along.
