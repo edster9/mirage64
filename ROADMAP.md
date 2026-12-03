@@ -186,8 +186,9 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   kernel `keyboard.s` (US layout), `console.s` (keyboard or serial in, screen + serial out), C64-style screen editor in
   `rdline.s` with a line link table in `screen.s`; cursor control codes $13/$1C-$1F. Lab bench: click the monitor panel
   to type. Kernel RAM now $0200-$02FF ($0300-$03FF free for SYS code). ~3,200 LUTs.
-- **Performance pass ✔️ (2026-12-03):** 7.3 → 11 MHz headless (44% of real time), lab bench window ~4 → ~6.6 MHz,
-  browser 5.5 → 6.65 MHz: gcc profile-guided optimization in `make sim`, and the unused falling-edge `eval()` skipped.
+- **Performance pass ✔️ (2026-12-03):** 7.3 → 11.4 MHz headless (45% of real time), lab bench window ~4 → ~10.8 MHz,
+  browser 5.5 → 6.65 MHz: profile-guided optimization in `make sim` (clang + PGO when installed, else gcc), the unused
+  falling-edge `eval()` skipped, and the lab bench drawn by the GPU under WSL (Mesa `d3d12`) instead of in software.
   Measured with the new `mirage64 --bench`; see `docs/lessons/notes-simulation-speed.md` section 8.
 
 ### Phase 6b — Schematic tab ✔️ (done 2026-12-02: `make test-schematic` PASS)

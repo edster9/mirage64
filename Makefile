@@ -101,12 +101,30 @@ NATIVE_OPT := -O3 -march=native -flto=auto
 #      speeds): the compiler records which code paths are hot
 #   2. rebuild with -fprofile-use: hot paths laid out straight, rare ones out of the way
 # Re-recorded automatically when the hardware or the simulator core changes.
-# `make sim PGO=0`: a plain build (after `make clean`: objects don't record their flags).
+# `make sim PGO=0`: a plain build.
 PGO       ?= 1
 PGO_DATA  := $(abspath $(BUILD)/pgo)
 PGO_STAMP := $(PGO_DATA)/profile.stamp
+
+# The lab bench's compiler (measured, both with PGO: clang 18 ~5-7% faster than gcc 13).
+# clang if it's installed with its linker and profile tool, else gcc. The tests always
+# use gcc. `make sim COMPILER=gcc` to choose; switching compilers rebuilds everything.
+CLANG_OK  := $(shell command -v clang++ >/dev/null && command -v ld.lld >/dev/null && \
+                     command -v llvm-profdata >/dev/null && echo 1)
+COMPILER  ?= $(if $(CLANG_OK),clang,gcc)
+ifeq ($(COMPILER),clang)
+SIM_OPT   := -O3 -march=native -flto=thin -Wno-unknown-warning-option   # (Verilator adds a gcc-only -W flag)
+SIM_LD    := -fuse-ld=lld
+SIM_CXX   := CXX=clang++ LINK=clang++
+PGO_GEN   := -fprofile-generate=$(PGO_DATA)
+PGO_USE   := -fprofile-use=$(PGO_DATA)/merged.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date
+PGO_MERGE := llvm-profdata merge -output=$(PGO_DATA)/merged.profdata $(PGO_DATA)/*.profraw
+else
+SIM_OPT   := $(NATIVE_OPT)
 PGO_GEN   := -fprofile-generate=$(PGO_DATA) -fprofile-update=single
 PGO_USE   := -fprofile-use=$(PGO_DATA) -fprofile-partial-training -Wno-missing-profile -Wno-coverage-mismatch
+PGO_MERGE := true
+endif
 ifeq ($(PGO),1)
 NATIVE_PGO := $(PGO_USE)
 endif
@@ -115,12 +133,12 @@ endif
 # (-Os, "optimize for size") AFTER our flags on our own .cpp files, and with
 # g++ the LAST -O wins. Override its OPT_* variables so everything gets -O3.
 VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) \
-                   -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
+                   -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3 $(SIM_CXX)" \
                    --Mdir $(NATIVE) -o $(EXE) \
-                   -CFLAGS "$(NATIVE_OPT) $(NATIVE_PGO) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
-                   -LDFLAGS "$(NATIVE_OPT) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
+                   -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
+                   -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: all rom examples sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -183,23 +201,34 @@ $(SCH_H): $(RTL) $(SCH_LAYOUT) sw/tools/make_schematic.py
 	python3 sw/tools/make_schematic.py $(GEN)/netlist.json $(SCH_LAYOUT) $@
 
 # ---------------------------------------------------------------- native ----
-sim: check-env rom examples $(SCH_H) $(if $(filter 1,$(PGO)),$(PGO_STAMP))
+sim: check-env rom examples $(SCH_H) $(NATIVE)/compiler.txt $(if $(filter 1,$(PGO)),$(PGO_STAMP))
 	@mkdir -p $(NATIVE)
 	verilator $(VERILATOR_FLAGS) $(VLT) $(RTL) $(NATIVE_SRC) $(IMGUI_SRC)
+	@echo "Built: $(NATIVE)/$(EXE)   (compiler: $(COMPILER), PGO=$(PGO))"
+
+# Which compiler (and PGO setting) built the objects in build/native/. When that
+# changes, the old objects can't be reused (link-time optimization ties them to
+# their compiler), so they're deleted and everything is rebuilt.
+$(NATIVE)/compiler.txt: FORCE
+	@mkdir -p $(NATIVE)
+	@if [ "$$(cat $@ 2>/dev/null)" != "$(COMPILER) PGO=$(PGO)" ]; then \
+	  echo "Lab bench compiler: $(COMPILER), PGO=$(PGO) (rebuilding everything)"; \
+	  find $(NATIVE) -name '*.o' -delete; echo "$(COMPILER) PGO=$(PGO)" > $@; fi
+FORCE:
 
 $(PGO_STAMP): NATIVE_PGO = $(PGO_GEN)        # (this step builds with the recording flags)
 # PGO step 1: an instrumented build, run once to record the profile. (Same --Mdir as
 # the real build: the profile files are named after the object files' paths.)
-$(PGO_STAMP): $(RTL) $(VLT) $(COMMON)/machine.cpp $(COMMON)/machine.h $(COMMON)/vga_monitor.cpp \
+$(PGO_STAMP): $(NATIVE)/compiler.txt $(RTL) $(VLT) $(COMMON)/machine.cpp $(COMMON)/machine.h $(COMMON)/vga_monitor.cpp \
               $(COMMON)/serial_port.h $(COMMON)/logic_analyzer.h $(SW_BUILD)/rom.hex $(SCH_H)
 	@echo "PGO: recording a speed profile (instrumented build + a short benchmark)..."
 	rm -rf $(PGO_DATA) && mkdir -p $(PGO_DATA) $(NATIVE)
 	find $(NATIVE) -name '*.o' -delete
 	verilator $(VERILATOR_FLAGS) $(VLT) $(RTL) $(NATIVE_SRC) $(IMGUI_SRC) > $(PGO_DATA)/build.log
 	./$(NATIVE)/$(EXE) --bench --short
+	$(PGO_MERGE)
 	find $(NATIVE) -name '*.o' -delete     # step 2 (make sim) recompiles everything with the profile
 	touch $@
-	@echo "Built: $(NATIVE)/$(EXE)"
 
 run: sim
 	./$(NATIVE)/$(EXE)

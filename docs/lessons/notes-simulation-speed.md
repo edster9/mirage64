@@ -165,3 +165,47 @@ timing), so the hardware behaves exactly as before.
 simulation only. Then the simulator would no longer run the exact Verilog that goes onto the FPGA, which is the whole
 point of the project, for ~10%. Not worth it. A faster PC core still is: clang (not installed) and, later, a profile of
 the video chip are the next things to try.
+
+### 8b. Do the tools slow the simulation down? An A/B test
+
+The logic analyzer, schematic, CPU panel and the rest: are they on their own thread? Partly. The **simulation thread**
+does the per-clock recording (logic analyzer sample every clock, schematic activity counters, execution history) and
+fills a snapshot for the panels 60 times a second. The **GUI thread** draws every panel. New developer switches
+`--ui-la 0` (analyzer off) and `--ui-nodraw 1` (GUI thread draws nothing) made the A/B test possible (your layout,
+CPU at power-on speed, 3 rounds of 6 s):
+
+| Configuration | Master clock |
+|---|---|
+| simulation thread only, analyzer off | 10.7 MHz |
+| simulation thread only, analyzer on | 10.2 MHz (-5%: all the recording + snapshots) |
+| Computer view drawn | 8.2 MHz (-20%) |
+| lab bench, all panels | 6.8 MHz (-17% more) |
+| lab bench, analyzer off | 6.7 MHz (no difference) |
+
+So the tools' own work was cheap. **What slowed the simulation was drawing**, on another thread, because WSL was drawing
+the window **in software** (Mesa's `llvmpipe`): painting the window 60 times a second on several CPU cores took memory
+bandwidth and turbo headroom from the simulation core.
+
+**The fix:** this laptop has an NVIDIA RTX 4050, and WSLg can hand OpenGL to Windows' DirectX (Mesa's `d3d12` driver).
+Mesa just didn't pick it by default. The lab bench now asks for it under WSL (`GALLIUM_DRIVER=d3d12`, unless you set
+`GALLIUM_DRIVER` yourself, e.g. `=llvmpipe` for software) and prints what it draws with:
+
+| | software drawing | **GPU drawing** |
+|---|---|---|
+| lab bench, all panels | 6.2 MHz | **10.1 MHz** (+63%) |
+| Computer view | 8.3 MHz | **10.3 MHz** |
+
+### 8c. clang vs gcc
+
+With clang 18 installed (`sudo apt install clang lld llvm`), three builds raced back to back (ns per master clock):
+
+| Build | CPU 3.15 MHz | CPU 25 MHz |
+|---|---|---|
+| gcc 13 + PGO | 90.5 | 100.0 |
+| clang 18, no PGO | 108.2 | 115.8 |
+| **clang 18 + PGO** | **86.2** | **93.3** (~5-7% faster than gcc + PGO) |
+
+`make sim` now uses clang + PGO when clang, `lld` and `llvm-profdata` are installed (else gcc + PGO; `COMPILER=gcc`
+to choose). The tests keep using gcc.
+
+**Where the day ended:** headless 7.3 → **11.4 MHz** (45% of real time); the lab bench window ~4 → **10.8 MHz**.

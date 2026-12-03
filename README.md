@@ -57,6 +57,7 @@ cd mirage64                      # (already cloned? run: git submodule update --
 | Verilator 5, Yosys | simulating, linting, synthesizing the Verilog | [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) (has both) |
 | cc65 (`ca65`, `ld65`) | assembling the ROMs | [cc65](https://cc65.github.io/) |
 | g++, make, Python 3, SDL2 | building the lab bench | `sudo apt install build-essential python3 libsdl2-dev` |
+| clang, lld, llvm (optional) | a ~5% faster lab bench (`make sim` uses them when present) | `sudo apt install clang lld llvm` |
 | Emscripten | the browser version only | [emsdk](https://emscripten.org/docs/getting_started/downloads.html) |
 
 (The author keeps all of these in one folder and loads them with `source ~/projects/electronics/env.sh`.)
@@ -122,8 +123,9 @@ RUN                          (Ctrl+C stops it)
 *A003R                       back to BASIC, program kept
 ```
 
-Faster CPU: `POKE 54785,3` (25 MHz). The simulator runs at roughly 25–45% of real hardware speed (window vs. headless),
-so the 3 MHz default feels like ~1 MHz; 25 MHz feels like ~7–10 MHz.
+Faster CPU: `POKE 54785,3` (25 MHz). The simulator runs at roughly 40–45% of real hardware speed, so the 3 MHz
+default feels like ~1.3 MHz; 25 MHz feels like ~10 MHz. (Under WSL the lab bench draws with the GPU through Mesa's
+`d3d12` driver; `GALLIUM_DRIVER=llvmpipe` forces software drawing, which costs the simulation ~40%.)
 
 ## Status
 
@@ -134,7 +136,7 @@ so the 3 MHz default feels like ~1 MHz; 25 MHz feels like ~7–10 MHz.
 | 5–6 | the video chip, keyboard + screen editor | ✔️ |
 | 6b | live Schematic tab | ✔️ |
 | 7 | Computer view, programs in and out, the browser on two threads | ✔️ |
-| — | performance pass: 7.3 → 11 MHz simulated (44% of real time) | ✔️ |
+| — | performance pass: 7.3 → 11.4 MHz simulated; lab bench window 4 → 10.8 MHz | ✔️ |
 | 8 | SD card storage, `LOAD` / `SAVE` | next |
 | 9–10 | a sound chip, timers/interrupts, sprites, gamepads | planned |
 | 11 | **Zork** (via a Z-machine interpreter) | planned |

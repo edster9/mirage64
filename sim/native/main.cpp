@@ -18,7 +18,7 @@
 //   SDL_VIDEODRIVER=offscreen mirage64 --ui-shot out.ppm [--ui-frames N]
 //        [--ui-tab 0..3] [--ui-break ADDR] [--ui-span N]
 //        [--ui-type TEXT] [--ui-type-frame N] [--ui-size WxH] [--ui-scale 1.5]
-//        [--ui-computer 0|1] [--ui-open FILE] [--ui-focus PANEL] [--ui-schematic 1] [--ui-keys TEXT] [--ui-keys-frame N]   (types on the KEYBOARD: real SDL key
+//        [--ui-computer 0|1] [--ui-open FILE] [--ui-la 0|1] [--ui-nodraw 1] [--ui-focus PANEL] [--ui-schematic 1] [--ui-keys TEXT] [--ui-keys-frame N]   (types on the KEYBOARD: real SDL key
 //                                                events into the focused monitor panel)   (TEXT: "\n" = Enter)
 // ============================================================================
 
@@ -108,6 +108,8 @@ int main(int argc, char** argv) {
     float ui_scale = 1.0f;
     std::string ui_focus;                  // bring this panel to the front (screenshots)
     int ui_computer = -1;                  // 1/0: start in the Computer view / lab bench
+    int ui_la = -1;                        // 0/1: logic analyzer recording off/on (speed A/B tests)
+    bool ui_nodraw = false;                // speed A/B tests: exchange with the sim thread, draw nothing
     std::string ui_open;                   // open this program file at frame --ui-type-frame
     double ui_seconds = 0;                 // > 0: quit after this long (speed measurements)
     long ui_break = -1;
@@ -129,6 +131,8 @@ int main(int argc, char** argv) {
         else if (a == "--ui-seconds") ui_seconds = std::stod(argv[++i]);
         else if (a == "--ui-focus") ui_focus = argv[++i];
         else if (a == "--ui-computer") ui_computer = std::stoi(argv[++i]);
+        else if (a == "--ui-la") ui_la = std::stoi(argv[++i]);
+        else if (a == "--ui-nodraw") ui_nodraw = std::stoi(argv[++i]) != 0;
         else if (a == "--ui-open") ui_open = argv[++i];
         else if (a == "--ui-schematic") SchematicDevFullWindow(std::stoi(argv[++i]) != 0);
     }
@@ -137,6 +141,16 @@ int main(int argc, char** argv) {
     for (size_t p; (p = ui_keys.find("\\n")) != std::string::npos;) ui_keys.replace(p, 2, "\n");
     size_t ui_keys_next = 0;
     const bool dev_shot = !ui_shot.empty();
+
+    // ---- Draw with the graphics card under WSL --------------------------------
+    // WSLg can hand OpenGL to Windows' DirectX (Mesa's "d3d12" driver), but Mesa
+    // may pick software drawing (llvmpipe) instead. Drawing the window in software
+    // takes CPU time and memory bandwidth from the simulation thread: measured
+    // 6.2 -> 10.1 MHz for the lab bench with the GPU drawing. So, under WSL, ask for
+    // d3d12 unless you chose a driver yourself (GALLIUM_DRIVER=llvmpipe: software).
+    if (std::getenv("WSL_DISTRO_NAME") && !std::getenv("GALLIUM_DRIVER") &&
+        std::filesystem::exists("/usr/lib/wsl/lib/libd3d12.so"))
+        setenv("GALLIUM_DRIVER", "d3d12", 0);
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
@@ -198,6 +212,14 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    {
+        SDL_RendererInfo info{};
+        SDL_GetRendererInfo(renderer, &info);
+        const char* gallium = std::getenv("GALLIUM_DRIVER");
+        std::fprintf(stderr, "Lab bench: drawing with SDL %s%s%s\n", info.name,
+                     gallium ? ", Mesa driver " : "", gallium ? gallium : "");
+    }
+
     // The monitor picture lives in a texture we refresh whenever a new frame arrives.
     int tex_w = 640, tex_h = 480;
     SDL_Texture* screen = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
@@ -219,6 +241,7 @@ int main(int argc, char** argv) {
     SimHost host(syms, argc, argv, /*threaded=*/true);
 
     if (ui_computer >= 0) controls.computer_view = ui_computer != 0;
+    if (ui_la >= 0) controls.la_enabled = ui_la != 0;
     if (ui_break >= 0) controls.stops.breakpoints.push_back(uint16_t(ui_break));
     if (ui_span > 0) controls.la_span = ui_span;
     if (ui_tab >= 0) SelectToolsTab(ui_tab);
@@ -311,6 +334,12 @@ int main(int argc, char** argv) {
             placement.valid = true;
         }
 
+        if (ui_nodraw) {                       // (speed A/B test: the GUI thread idles)
+            ++frame_count;
+            if (ui_seconds > 0 && Seconds(Clock::now() - session_t0).count() >= ui_seconds) quit = true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            continue;
+        }
         ApplyUiScale(controls.ui_scale);
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
