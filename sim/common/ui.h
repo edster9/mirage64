@@ -53,7 +53,7 @@ struct UiControls {
 
     // Serial terminal
     std::string serial_in;        // one-shot: typed/pasted bytes to send to the Mirage 64
-    float serial_gap_ms = 0;      // pause between sent characters (slows down pastes)
+    bool serial_flow_control = true;   // the adapter obeys the Mirage 64's RTS ("pause!") wire
 };
 
 // What the machine is doing (read by the panels).
@@ -87,6 +87,7 @@ struct UiSnapshot {
     UartView uart;                // the UART's registers and FIFOs
     uint64_t serial_sent = 0, serial_received = 0, serial_errors = 0;
     size_t serial_queued = 0;     // typed bytes the adapter hasn't sent yet
+    bool serial_paused = false;   // ... because the Mirage 64 asked it to pause (RTS)
 
     StopEvent last_stop;          // why the machine last stopped by itself
     uint64_t stop_serial = 0;     // +1 per stop (breakpoint, watchpoint, step done)

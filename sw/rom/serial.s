@@ -19,10 +19,10 @@
 
 .export chrin, chrout, chkin, crlf, prbyte, prhex, puts
 
-.segment "ZEROPAGE"
+.segment "KZP": zeropage
 str_ptr: .res 2                 ; puts: where the string is
 
-.segment "CODE"
+.segment "KERNEL"
 
 ; ----------------------------------------------------------------------------
 ; chrin: wait for a byte from the serial port; return it in A.   (X, Y kept)

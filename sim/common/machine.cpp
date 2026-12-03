@@ -236,6 +236,7 @@ CpuState Machine::Cpu() const {
 
 uint8_t Machine::Peek(uint16_t addr) const {
     if (addr >= 0xE000) return root_->system_top__DOT__rom__DOT__mem[addr - 0xE000];
+    if ((addr & 0xE000) == 0xA000) return root_->system_top__DOT__basic_rom__DOT__mem[addr - 0xA000];
     if ((addr & 0xF000) == 0xD000) {                 // I/O page: show what the CPU would read
         if ((addr & 0xFF00) == 0xD100) {             // UART (2 registers, mirrored)
             // Look inside instead of reading through the bus: a bus read of
@@ -258,6 +259,7 @@ uint8_t Machine::Peek(uint16_t addr) const {
 
 void Machine::Poke(uint16_t addr, uint8_t value) {
     if (addr >= 0xE000) root_->system_top__DOT__rom__DOT__mem[addr - 0xE000] = value;
+    else if ((addr & 0xE000) == 0xA000) root_->system_top__DOT__basic_rom__DOT__mem[addr - 0xA000] = value;
     else root_->system_top__DOT__ram__DOT__mem[addr] = value;
 }
 

@@ -5,7 +5,8 @@
 ; numbers. Its command language follows Steve Wozniak's famous 256-byte
 ; "Wozmon" from the Apple-1 (1976); this is our own implementation, with
 ; a few comforts added (backspace, lowercase, help, RTS returns to the prompt,
-; stopping a long listing).
+; stopping a long listing). The typing itself is done by the kernel's line
+; editor (rdline.s), which BASIC uses too.
 ;
 ;   0300            show the byte at $0300            0300: A9
 ;   0300.0317       show a range, 8 bytes per line
@@ -27,7 +28,7 @@
 .setcpu "6502"
 .include "mirage64.inc"
 
-.import chrin, chrout, chkin, crlf, prbyte, puts
+.import chrout, chkin, crlf, prbyte, puts, rdline
 .export monitor_cold, monitor_warm
 
 IN_MAX     = 127                ; longest line (the buffer also holds the final CR)
@@ -36,17 +37,17 @@ MODE_XAM   = 0                  ; a number means: examine that address
 MODE_BLOCK = 1                  ; after '.': show everything up to that address
 MODE_STORE = 2                  ; after ':': store the number as a byte
 
-.segment "ZEROPAGE"
+.segment "KZP": zeropage
 xam:    .res 2                  ; the "open" address: last one examined
 st:     .res 2                  ; where the next stored byte goes
 hex:    .res 2                  ; the number being read
 mode:   .res 1                  ; MODE_XAM / MODE_BLOCK / MODE_STORE
 ysav:   .res 1                  ; where in the line the number started
 
-.segment "BSS"
+.segment "KBSS"
 inbuf:  .res IN_MAX + 1         ; the line being typed ($0200)
 
-.segment "CODE"
+.segment "KERNEL"
 
 ; ----------------------------------------------------------------------------
 ; Entry points
@@ -61,53 +62,18 @@ monitor_warm:                   ; K_MONITOR, and after a program returns
         cld                     ; ... or switched on decimal mode
 
 ; ----------------------------------------------------------------------------
-; Read one line into inbuf, with echo and simple editing.
+; Read one line into inbuf (the kernel's line editor echoes and edits).
 ; ----------------------------------------------------------------------------
 prompt: jsr crlf
         lda #'*'
         jsr chrout
-        ldy #0                  ; Y = how many characters are in the line
-getch:  jsr chrin
-        cmp #CR
-        beq eol                 ; Enter: the line is complete
-        cmp #BS
-        beq rubout
-        cmp #DEL                ; many terminals send DEL for the Backspace key
-        beq rubout
-        cmp #ESC
-        beq cancel
-        cmp #' '
-        bcc getch               ; other control characters: ignore
-        cmp #DEL
-        bcs getch               ; $80-$FF: ignore
-        cmp #'a'
-        bcc @keep
-        cmp #'z' + 1
-        bcs @keep
-        and #%11011111          ; lowercase -> uppercase (they differ only in bit 5)
-@keep:  cpy #IN_MAX
-        bcs getch               ; line full: ignore more characters
-        sta inbuf,y
-        iny
-        jsr chrout              ; echo: the terminal shows what WE send, not what you type
-        jmp getch
-
-rubout: cpy #0
-        beq getch               ; nothing to erase
-        dey
-        lda #BS                 ; back up, overwrite with a space, back up again
-        jsr chrout
-        lda #' '
-        jsr chrout
-        lda #BS
-        jsr chrout
-        jmp getch
-
-cancel: lda #'\'                ; Wozmon's sign for "line cancelled"
-        jsr chrout
-        jmp prompt
-
-eol:    sta inbuf,y             ; end the line with the CR (A = CR)
+        lda #<inbuf
+        ldx #>inbuf
+        ldy #IN_MAX
+        jsr rdline              ; X = length; C = 1 if Escape cancelled it
+        bcs prompt
+        lda #CR
+        sta inbuf,x             ; end the line with a CR: the parser stops there
 
 ; ----------------------------------------------------------------------------
 ; Walk through the line, item by item.
@@ -264,10 +230,10 @@ hexdigit:
 @no:    sec
         rts
 
-.segment "RODATA"
+.segment "KDATA"
 banner:
         .byte CR, LF, "MIRAGE 64 MONITOR", CR, LF
-        .byte "? = HELP", 0
+        .byte "? = HELP   A003R = BACK TO BASIC", 0
 helptext:
         .byte CR, LF, "0300          SHOW ONE BYTE"
         .byte CR, LF, "0300.031F     SHOW A RANGE (ANY KEY STOPS)"
@@ -275,4 +241,5 @@ helptext:
         .byte CR, LF, "0300: A9 41   STORE BYTES"
         .byte CR, LF, ":8D 00 D6     CONTINUE STORING"
         .byte CR, LF, "0300R         RUN (RTS RETURNS HERE)"
+        .byte CR, LF, "A003R         BACK TO BASIC (PROGRAM KEPT)"
         .byte CR, LF, "ESC CANCELS A LINE", 0

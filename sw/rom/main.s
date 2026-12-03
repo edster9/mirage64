@@ -1,23 +1,25 @@
 ; ============================================================================
-; Mirage 64 — system ROM: reset, jump table, vectors (sw/rom/main.s)
+; Mirage 64 — kernel ROM: reset, jump table, vectors (sw/rom/main.s)
 ; ============================================================================
-; The ROM is built from several source files, linked together by ld65:
+; The kernel is built from several source files, linked together by ld65
+; (together with BASIC, see sw/mirage64.cfg):
 ;   main.s     this file: what happens at power-on, and the fixed entry points
 ;   serial.s   the serial console driver (chrin, chrout, ...)
+;   rdline.s   the line editor (used by the monitor and BASIC)
 ;   monitor.s  the machine-language monitor
 ;
 ; How the 6502 starts: on reset it reads the 16-bit address stored at
-; $FFFC/$FFFD (the "reset vector", see the VECTORS segment at the bottom)
+; $FFFC/$FFFD (the "reset vector", see the CPUVECTORS segment at the bottom)
 ; and starts executing there.
 ; ============================================================================
 
 .setcpu "6502"
 .include "mirage64.inc"
 
-.import chrin, chrout, chkin, crlf, prbyte, puts
-.import monitor_cold, monitor_warm
+.import chrin, chrout, chkin, crlf, prbyte, puts, rdline
+.import monitor_cold
 
-.segment "CODE"
+.segment "KERNEL"
 
 reset:
         sei                     ; no interrupts (we have none yet anyway)
@@ -26,8 +28,9 @@ reset:
         txs                     ; stack pointer = $01FF (top of the stack page)
         lda #0
         sta LEDS                ; all LEDs off
-        sta UART_STATUS         ; clear the UART's OVERRUN flag
-        jmp monitor_cold
+        lda #UART_OVERRUN | UART_INTR
+        sta UART_STATUS         ; clear the UART's OVERRUN and INTR flags
+        jmp BASIC_COLD          ; like a C64: power on straight into BASIC
 
 nmi:
 irq:    rti                     ; not used yet
@@ -41,7 +44,10 @@ irq:    rti                     ; not used yet
 ; that never changes; programs call THAT. (The C64 does the same: its famous
 ; CHROUT is "JSR $FFD2" on every model.)
 ; The .assert lines make the build fail if this table and mirage64.inc ever disagree.
+; New entries go BELOW the old ones, so no existing address ever changes.
 .segment "JUMPTABLE"
+.assert * = K_RDLINE,  error, "jump table out of sync with mirage64.inc"
+        jmp rdline
 .assert * = K_CHRIN,   error, "jump table out of sync with mirage64.inc"
         jmp chrin
 .assert * = K_CHROUT,  error, "jump table out of sync with mirage64.inc"
@@ -55,11 +61,11 @@ irq:    rti                     ; not used yet
 .assert * = K_PUTS,    error, "jump table out of sync with mirage64.inc"
         jmp puts
 .assert * = K_MONITOR, error, "jump table out of sync with mirage64.inc"
-        jmp monitor_warm
+        jmp monitor_cold
 
 ; The 6502's three vectors live in the last 6 bytes of memory:
 ;   $FFFA NMI, $FFFC RESET, $FFFE IRQ/BRK
-.segment "VECTORS"
+.segment "CPUVECTORS"   ; ("VECTORS" is taken: BASIC uses it for its function table)
         .word nmi
         .word reset
         .word irq

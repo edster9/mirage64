@@ -17,8 +17,9 @@
 // Scripted mode (stdin is a file or pipe) types the script one line at a time,
 // waiting until the 6502 has been quiet for a moment before the next line —
 // like a person who waits for the prompt. Typing faster than the 6502 reads
-// would overflow its 256-byte receive FIFO during long listings. It exits once
-// the script is done and the 6502 has gone quiet.
+// would overflow its 256-byte receive FIFO during long listings. It waits for
+// the computer's first output before typing (BASIC needs ~0.4 s to start), and
+// exits once the script is done and the 6502 has gone quiet.
 // ============================================================================
 #include <poll.h>
 #include <termios.h>
@@ -68,7 +69,9 @@ int RunTerminal(int argc, char** argv, bool fast) {
     constexpr uint64_t kSlice = 25'175 * 2;                  // 2 ms of hardware time per step
     const uint64_t kLineQuiet = uint64_t(kClockHz * 0.02);   // scripted: 20 ms of silence = ready
     const uint64_t kDoneQuiet = uint64_t(kClockHz * 0.5);    // scripted: 0.5 s of silence = done
+    const uint64_t kBootWait = uint64_t(kClockHz * 5);       // scripted: wait up to 5 s for the first output
     uint64_t quiet = 0;                                       // clocks since the 6502 last sent anything
+    bool heard = false;                                       // has it said anything yet? (booted)
     auto t0 = std::chrono::steady_clock::now();
     const uint64_t c0 = m.Cycles();
 
@@ -84,7 +87,7 @@ int RunTerminal(int argc, char** argv, bool fast) {
                 for (char& ch : keys) if (ch == '\n') ch = '\r';   // Enter -> CR, what terminals send
                 m.Serial().Send(keys);
             }
-        } else if (m.Serial().Queued() == 0 && quiet >= kLineQuiet) {
+        } else if (m.Serial().Queued() == 0 && quiet >= (heard ? kLineQuiet : kBootWait)) {
             if (next_line == script.size()) {
                 if (quiet >= kDoneQuiet) break;              // script done, 6502 quiet: finished
             } else {
@@ -102,6 +105,9 @@ int RunTerminal(int argc, char** argv, bool fast) {
             quiet += kSlice;
         } else {
             quiet = 0;
+            // Booted = it has printed real text. (BASIC sends a blank line the moment
+            // it starts, THEN tests the memory silently for ~0.4 s.)
+            for (char ch : out) if (ch > ' ') heard = true;
             if (!tty_out) {                                  // into a file: plain Unix line ends
                 std::string clean;
                 for (char ch : out) if (ch != '\r') clean += ch;

@@ -1,0 +1,138 @@
+# Mirage 64 port of Microsoft BASIC (mist64/msbasic). Applied at build time to a copy of
+# third_party/msbasic (which stays unmodified). Every change is guarded by .ifdef MIRAGE.
+# Regenerate: copy upstream to a/ and b/, edit b/, then: diff -ru a b > mirage.patch
+
+diff -ru a/extra.s b/extra.s
+--- a/extra.s
++++ b/extra.s
+@@ -31,3 +31,7 @@
+ .ifdef W65C816SXB
+ .include "w65c816sxb_extra.s"
+ .endif
++
++.ifdef MIRAGE
++.include "mirage_extra.s"
++.endif
+diff -ru a/header.s b/header.s
+--- a/header.s
++++ b/header.s
+@@ -1,4 +1,9 @@
+ 		.segment "HEADER"
++.ifdef MIRAGE
++; Mirage 64: BASIC's two fixed entry points, at the start of its ROM ($A000)
++        jmp     COLD_START      ; $A000: cold start (fresh BASIC, program erased)
++        jmp     RESTART         ; $A003: warm start (back to READY., program kept)
++.endif
+ .ifdef W65C816SXB
+ ; Disable emulation mode (is left on from the monitor)
+ .setcpu "65816"
+diff -ru a/init.s b/init.s
+--- a/init.s
++++ b/init.s
+@@ -203,7 +203,7 @@
+   .endif
+         ldx     #TEMPST
+         stx     TEMPPT
+-.ifndef CONFIG_CBM_ALL
++.if !(.def(CONFIG_CBM_ALL) || .def(MIRAGE))  ; Mirage 64: always measure the memory
+         lda     #<QT_MEMORY_SIZE
+         ldy     #>QT_MEMORY_SIZE
+         jsr     STROUT
+@@ -298,7 +298,7 @@
+         sty     FRETOP+1
+ .endif
+ L4106:
+-.ifndef CONFIG_CBM_ALL
++.if !(.def(CONFIG_CBM_ALL) || .def(MIRAGE))  ; Mirage 64: width is fixed (WIDTH)
+   .ifdef APPLE
+         lda     #$FF
+         jmp     L2829
+@@ -398,7 +398,7 @@
+         lda     TXTTAB
+         ldy     TXTTAB+1
+         jsr     REASON
+-.ifdef CBM2
++.if .def(CBM2) || .def(MIRAGE)
+         lda     #<QT_BASIC
+         ldy     #>QT_BASIC
+         jsr     STROUT
+@@ -481,10 +481,15 @@
+         .byte   CR,0
+   .elseif .def(APPLE)
+         .byte   0
++  .elseif .def(MIRAGE)
++        .byte   CR,LF,0         ; (the others run on into QT_BASIC; we print it first)
+   .else
+         .byte   CR,LF,CR,LF
+   .endif
+ QT_BASIC:
++  .ifdef MIRAGE
++        .byte   "MIRAGE 64 BASIC V1.0"
++  .endif
+   .ifdef OSI
+         .byte   "OSI 6502 BASIC VERSION 1.0 REV 3.2"
+   .endif
+diff -ru a/inline.s b/inline.s
+--- a/inline.s
++++ b/inline.s
+@@ -1,5 +1,19 @@
+ .segment "CODE"
+ 
++.ifdef MIRAGE
++; ----------------------------------------------------------------------------
++; Mirage 64: READ A LINE with the kernel's line editor, which echoes, handles
++; Backspace/Delete and Escape, and uppercases outside quotes. Then finish the
++; same way as the original (L29B9: put a 0 after the line, print CR LF).
++; ----------------------------------------------------------------------------
++INLIN:
++        lda     #<INPUTBUFFER
++        ldx     #>INPUTBUFFER
++        ldy     #$47            ; at most 71 characters: Microsoft's own limit
++        jsr     K_RDLINE        ; X = length
++        jmp     L29B9
++.else
++
+ .ifndef CONFIG_NO_INPUTBUFFER_ZP
+ L2420:
+   .ifdef OSI
+@@ -163,3 +177,4 @@
+ L2465:
+         rts
+ .endif
++.endif ; MIRAGE
+diff -ru a/iscntc.s b/iscntc.s
+--- a/iscntc.s
++++ b/iscntc.s
+@@ -29,4 +29,7 @@
+ .ifdef W65C816SXB
+ .include "w65c816sxb_iscntc.s"
+ .endif
++.ifdef MIRAGE
++.include "mirage_iscntc.s"
++.endif
+ ;!!! runs into "STOP"
+diff -ru a/message.s b/message.s
+--- a/message.s
++++ b/message.s
+@@ -32,7 +32,7 @@
+ .else
+  .ifndef AIM65
+ QT_OK:
+-  .ifdef CONFIG_CBM_ALL
++  .if .def(CONFIG_CBM_ALL) || .def(MIRAGE)
+ 		.byte   CR,LF,"READY.",CR,LF
+   .else
+     .ifdef APPLE
+diff -ru a/token.s b/token.s
+--- a/token.s
++++ b/token.s
+@@ -74,6 +74,9 @@
+ .ifndef CONFIG_SMALL
+ 		keyword_rts "GET", GET
+ .endif
++.ifdef MIRAGE
++		keyword_rts "SYS", SYS
++.endif
+ .ifdef KBD
+ 		keyword_rts "PRT", PRT
+ .endif

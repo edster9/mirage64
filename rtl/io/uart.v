@@ -26,6 +26,7 @@
 //     CPU can queue text faster than the wire sends it
 //   - an input synchronizer (see below)
 //   - a clean idle-high TX line, even in reset
+//   - hardware flow control (RTS), added in Phase 4: see "rts_n" below
 //
 // Registers (only address bit 0 is decoded; the rest of the page mirrors them):
 //
@@ -35,8 +36,17 @@
 //                         bit 6  TX_READY  there's room to queue a byte
 //                         bit 5  TX_IDLE   everything has been sent; line idle
 //                         bit 4  OVERRUN   bytes were lost (FIFO was full)
-//                         bits 3..0 read as 0
-//                  write: any value clears OVERRUN
+//                         bit 3  INTR      a Ctrl-C ($03) has arrived
+//                         bits 2..0 read as 0
+//                  write: "write 1 to clear": a 1 in bit 4 clears OVERRUN,
+//                         a 1 in bit 3 clears INTR (0 bits change nothing)
+//
+// INTR (added in Phase 4): BASIC checks for Ctrl-C before every statement.
+// Reading the FIFO for that would eat the keys a program wants to GET, so the
+// hardware watches the incoming bytes for $03 and raises a flag the CPU can
+// check without taking anything. (The $03 is still put in the FIFO, and the
+// flag is set even if the FIFO is full: Ctrl-C always gets through.) Unix
+// terminal drivers give Ctrl-C the same special treatment.
 //
 // Why bits 7 and 6? The 6502's BIT instruction copies bit 7 of a memory byte
 // into the N flag and bit 6 into the V flag, without touching A. So the
@@ -65,7 +75,8 @@ module uart #(
     output wire [7:0] dout,      // valid one CPU cycle after the address, like RAM
 
     input  wire       rx,        // pin: serial data IN  (from the PC)
-    output wire       tx         // pin: serial data OUT (to the PC)
+    output wire       tx,        // pin: serial data OUT (to the PC)
+    output reg        rts_n      // pin: 0 = "send me more", 1 = "stop!" (to the PC's CTS input)
 );
 
     // ========================================================================
@@ -97,6 +108,7 @@ module uart #(
 
     wire       rx_empty, rx_full;
     wire [7:0] rx_dout;
+    wire [FIFO_BITS:0] rx_count;
     wire       read_data = re & (addr == 1'b0);   // reading DATA takes a byte out
 
     fifo #(.ADDR_BITS(FIFO_BITS)) rx_fifo (
@@ -107,17 +119,44 @@ module uart #(
         .rd    (read_data),
         .dout  (rx_dout),
         .empty (rx_empty),
-        .full  (rx_full)
+        .full  (rx_full),
+        .count (rx_count)
     );
 
-    // OVERRUN: a byte arrived but the FIFO had no room, so it was dropped.
-    // Sticky until the CPU writes STATUS, so the CPU can't miss it.
-    reg overrun;
+    // ---- Hardware flow control (RTS/CTS) -------------------------------------
+    // A fast sender (a pasted BASIC program) can outrun a busy CPU: BASIC needs
+    // longer to store a line than the next line takes to arrive, and once the
+    // FIFO is full, bytes are lost. So one more wire tells the PC to pause:
+    // RTS ("request to send", active low, RS-232 tradition) goes high = STOP
+    // when the FIFO is 3/4 full. The remaining 1/4 (64 bytes) catches whatever
+    // the PC already had on its way. The PC's adapter checks this wire (its
+    // CTS, "clear to send" input) before starting each byte.
+    localparam [FIFO_BITS:0] RTS_STOP_LEVEL = (1 << FIFO_BITS) * 3 / 4;
 
     always @(posedge clk) begin
-        if (reset)                     overrun <= 1'b0;
-        else if (rx_valid & rx_full)   overrun <= 1'b1;
-        else if (we & (addr == 1'b1))  overrun <= 1'b0;
+        if (reset) rts_n <= 1'b1;
+        else       rts_n <= (rx_count >= RTS_STOP_LEVEL);
+    end
+
+    // OVERRUN: a byte arrived but the FIFO had no room, so it was dropped.
+    // INTR: a Ctrl-C arrived. Both are "sticky": they stay set until the CPU
+    // clears them by writing a 1 to their bit in STATUS, so the CPU can't miss
+    // them. (If a new event and the clear happen on the same clock, the event
+    // wins.) "Write 1 to clear" lets software clear one flag without touching
+    // the other — the usual convention for status flags in hardware.
+    wire clear_flags = we & (addr == 1'b1);
+    reg  overrun, intr;
+
+    always @(posedge clk) begin
+        if (reset)                         overrun <= 1'b0;
+        else if (rx_valid & rx_full)       overrun <= 1'b1;
+        else if (clear_flags & din[4])     overrun <= 1'b0;
+    end
+
+    always @(posedge clk) begin
+        if (reset)                         intr <= 1'b0;
+        else if (rx_valid & (rx_byte == 8'h03)) intr <= 1'b1;
+        else if (clear_flags & din[3])     intr <= 1'b0;
     end
 
     // ========================================================================
@@ -129,6 +168,7 @@ module uart #(
     wire       tx_serial;
     /* verilator lint_off UNUSEDSIGNAL */
     wire       tx_active;         // UART_TX's own "busy" output; our tx_state already knows
+    wire [FIFO_BITS:0] tx_count;  // not needed on the transmit side
     /* verilator lint_on UNUSEDSIGNAL */
 
     // A tiny state machine feeds the transmitter from the FIFO:
@@ -156,7 +196,8 @@ module uart #(
         .rd    ((tx_state == TX_IDLE) & ~tx_empty),
         .dout  (tx_dout),
         .empty (tx_empty),
-        .full  (tx_full)
+        .full  (tx_full),
+        .count (tx_count)
     );
 
     UART_TX #(.CLKS_PER_BIT(CLKS_PER_BIT)) transmitter (
@@ -182,7 +223,7 @@ module uart #(
     // CPU read path (registered, gated by the CPU clock enable like all memory)
     // ========================================================================
     wire       tx_idle = tx_empty & (tx_state == TX_IDLE);
-    wire [7:0] status  = {~rx_empty, ~tx_full, tx_idle, overrun, 4'b0000};
+    wire [7:0] status  = {~rx_empty, ~tx_full, tx_idle, overrun, intr, 3'b000};
 
     reg       sel_data_q;      // was the last CPU read aimed at DATA?
     reg [7:0] status_q;

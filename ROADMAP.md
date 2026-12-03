@@ -143,9 +143,14 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   terminal tab + `--term` console mode, monitor ROM with Wozmon syntax, kernel jump table at `$FFE0`
   (CHRIN/CHROUT/CHKIN/CRLF/PRBYTE/PUTS/MONITOR). 38 BSRAM after synthesis. The UART cost ~5–10% simulation speed.
 
-### Phase 4 — BASIC boots (first big milestone 🎉)
+### Phase 4 — BASIC boots (first big milestone 🎉) ✔️ (done 2026-12-02: `make test-serial` PASS)
 - Port MS BASIC to our memory map; send CHRIN/CHROUT to the UART.
 - ✅ `10 PRINT "HELLO" : 20 GOTO 10` then `RUN`, over serial.
+- *Done:* mist64/msbasic (`CONFIG_2C`, 9-digit floats) + `sw/basic/mirage.patch` (upstream untouched). BASIC ROM chip
+  at `$A000`; its cold-start code spills into the kernel ROM (C64-style; one ld65 link, two chips). Boots to `READY.`,
+  39935 bytes free. Kernel line editor `K_RDLINE` ($FFDD). UART: INTR flag for Ctrl-C (write-1-to-clear) and RTS/CTS
+  flow control (`uart_rts_n`) so pasted programs survive. `SYS 65522` = monitor, `A003R` = back. Fixed a zero-page
+  overlap inherited from the W65C816SXB port (made `FRE()` hang). 42 of 56 BSRAM.
 
 ### Phase 5 — Text video
 - **Design discussion first:** 40 vs 80 columns, the color scheme (C64 color RAM vs Apple II vs our own), and video memory
@@ -209,7 +214,7 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   | **Video (primary)** | Sipeed **PMOD_DVI** (HDMI socket, driven by TMDS) | **PMOD 1** | `vga_r/g/b`, `vga_hsync`, `vga_vsync` → TMDS encoder in the wrapper |
   | Video (option) | Digilent **PmodVGA** (RGB444 resistor DAC + VGA socket) | PMOD 1 + 2 (two ports) | the same pins, wired straight through |
   | Keyboard | Digilent **PmodPS2** (PS/2 socket) | **PMOD 2** | `ps2_clk`, `ps2_data` (Phase 6) |
-  | Serial console | the board's USB-C port, if its debugger chip bridges a UART to FPGA pins (*to verify*); else a 3.3 V USB-serial adapter on the header | — / 2×20 header | `uart_rx`, `uart_tx` (Phase 3) |
+  | Serial console | the board's USB-C port, if its debugger chip bridges a UART to FPGA pins (*to verify*); else a 3.3 V USB-serial adapter **with RTS/CTS** on the header (needed for pasting programs) | — / 2×20 header | `uart_rx`, `uart_tx` (Phase 3), `uart_rts_n` (Phase 4) |
   | (free) | e.g. USB, TF card | PMOD 3 | later |
   | SD card, audio, … | breakouts | 2×20 header | later |
   | Reset, switches, LEDs | dock buttons / onboard LEDs | — | `reset`, `sw`, `leds` (mapped as available) |

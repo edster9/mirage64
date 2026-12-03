@@ -4,3 +4,6 @@
 [submodule "third_party/6502_tests"]
 	path = third_party/6502_tests
 	url = https://github.com/Klaus2m5/6502_65C02_functional_tests.git
+[submodule "third_party/msbasic"]
+	path = third_party/msbasic
+	url = https://github.com/mist64/msbasic.git

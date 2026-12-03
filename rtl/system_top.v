@@ -13,18 +13,22 @@
 // Phase 1: VGA output — beam counter + test patterns, 12-bit color.
 // Phase 2: 6502 CPU + 64 KB RAM + 8 KB ROM + system registers + 8 LEDs.
 // Phase 3: serial port (UART) — the console for the monitor ROM.
+// Phase 4: BASIC ROM at $A000.
 //
-// Memory map (Phase 3):
-//   $0000-$CFFF  RAM
+// Memory map (Phase 4):
+//   $0000-$9FFF  RAM
+//   $A000-$BFFF  BASIC ROM (reads). Writes land in the RAM underneath, C64-style.
+//   $C000-$CFFF  RAM
 //   $D000-$DFFF  I/O page   ($D100-$D1FF: UART — data, status
 //                            $D600-$D6FF: sysctl — LEDs, speed, switches, ID)
-//   $E000-$FFFF  ROM (reads). Writes here land in the RAM underneath, C64-style.
+//   $E000-$FFFF  kernel ROM (reads). Writes land in the RAM underneath.
 // ============================================================================
 
 `default_nettype none
 
 module system_top #(
-    parameter ROM_FILE = "build/sw/rom.hex",  // 8 KB ROM image (made by `make rom`)
+    parameter ROM_FILE = "build/sw/rom.hex",  // 8 KB kernel ROM image at $E000 (made by `make rom`)
+    parameter BASIC_FILE = "build/sw/basic.hex", // 8 KB BASIC ROM image at $A000
     parameter RAM_FILE = "",                  // optional RAM contents at power-on (test builds)
     parameter [1:0] RESET_SPEED = 2'd0        // CPU speed after reset (0 = 3.15 MHz; tests use 3)
 ) (
@@ -44,7 +48,8 @@ module system_top #(
 
     // Serial port (to a USB-serial adapter / the lab bench's virtual one)
     input  wire       uart_rx,    // data coming IN to the Mirage 64
-    output wire       uart_tx     // data going OUT of the Mirage 64
+    output wire       uart_tx,    // data going OUT of the Mirage 64
+    output wire       uart_rts_n  // flow control: 0 = "send more", 1 = "pause" (to the adapter's CTS)
 );
 
     // ========================================================================
@@ -114,6 +119,7 @@ module system_top #(
     // Address decoder: who answers this address?
     // ========================================================================
     wire sel_rom    = (cpu_addr[15:13] == 3'b111);     // $E000-$FFFF
+    wire sel_basic  = (cpu_addr[15:13] == 3'b101);     // $A000-$BFFF
     wire sel_io     = (cpu_addr[15:12] == 4'hD);       // $D000-$DFFF
     wire sel_uart   = (cpu_addr[15:8]  == 8'hD1);      // $D100-$D1FF
     wire sel_sysctl = (cpu_addr[15:8]  == 8'hD6);      // $D600-$D6FF
@@ -137,7 +143,7 @@ module system_top #(
         .dout (ram_dout)
     );
 
-    // ---- ROM: 8 KB at $E000
+    // ---- Kernel ROM: 8 KB at $E000
     wire [7:0] rom_dout;
 
     rom #(.ADDR_BITS(13), .INIT_FILE(ROM_FILE)) rom (
@@ -145,6 +151,16 @@ module system_top #(
         .en   (cpu_ce),
         .addr (cpu_addr[12:0]),
         .dout (rom_dout)
+    );
+
+    // ---- BASIC ROM: 8 KB at $A000 (a second chip, like the C64's BASIC ROM)
+    wire [7:0] basic_dout;
+
+    rom #(.ADDR_BITS(13), .INIT_FILE(BASIC_FILE)) basic_rom (
+        .clk  (clk),
+        .en   (cpu_ce),
+        .addr (cpu_addr[12:0]),
+        .dout (basic_dout)
     );
 
     // ---- System registers at $D600
@@ -176,7 +192,8 @@ module system_top #(
         .din   (cpu_dout),
         .dout  (uart_dout),
         .rx    (uart_rx),
-        .tx    (uart_tx)
+        .tx    (uart_tx),
+        .rts_n (uart_rts_n)
     );
 
     // ---- Read data selector -------------------------------------------------
@@ -184,12 +201,14 @@ module system_top #(
     // must also remember who was addressed one CPU cycle ago — otherwise, right
     // after the address changes, we'd route the answer from the wrong chip.
     // Like the memories, it only updates when the CPU advances (cpu_ce).
-    localparam [2:0] SRC_RAM = 3'd0, SRC_ROM = 3'd1, SRC_SYS = 3'd2, SRC_UART = 3'd3, SRC_NONE = 3'd7;
+    localparam [2:0] SRC_RAM = 3'd0, SRC_ROM = 3'd1, SRC_SYS = 3'd2, SRC_UART = 3'd3, SRC_BASIC = 3'd4,
+                     SRC_NONE = 3'd7;
     reg [2:0] rd_src;
 
     always @(posedge clk) begin
         if (!cpu_ce)         rd_src <= rd_src;
         else if (sel_rom)    rd_src <= SRC_ROM;
+        else if (sel_basic)  rd_src <= SRC_BASIC;
         else if (sel_sysctl) rd_src <= SRC_SYS;
         else if (sel_uart)   rd_src <= SRC_UART;
         else if (sel_io)     rd_src <= SRC_NONE;     // unused I/O addresses
@@ -202,6 +221,7 @@ module system_top #(
             SRC_ROM:  cpu_din = rom_dout;
             SRC_SYS:  cpu_din = sysctl_dout;
             SRC_UART: cpu_din = uart_dout;
+            SRC_BASIC: cpu_din = basic_dout;
             default:  cpu_din = 8'hFF;               // nothing there: "open bus"
         endcase
     end

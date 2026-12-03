@@ -56,7 +56,7 @@ void LoadSymbols(Symbols& syms, const std::string& rom_lbl, const std::string& i
 StopEvent ApplyRequests(Machine& m, UiControls& c) {
     for (const auto& [addr, value] : c.pokes) m.Poke(addr, value);
     c.pokes.clear();
-    m.Serial().char_gap_clocks = uint64_t(double(c.serial_gap_ms) * kClockHz / 1000.0);
+    m.Serial().flow_control = c.serial_flow_control;
     if (!c.serial_in.empty()) m.Serial().Send(c.serial_in);   // sent bit by bit as the clock runs
     c.serial_in.clear();
 
@@ -103,6 +103,7 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
     s.serial_received = m.Serial().bytes_received;
     s.serial_errors = m.Serial().framing_errors;
     s.serial_queued = m.Serial().Queued();
+    s.serial_paused = m.Serial().Paused();
 
     s.mem_base = c.mem_addr & 0xFFF0;
     for (int i = 0; i < 256; ++i) s.mem[i] = m.Peek(uint16_t(s.mem_base + i));
@@ -274,7 +275,8 @@ static void DrawMemoryTab(UiControls& c, const UiSnapshot& s) {
         c.mem_addr = std::min<uint16_t>(addr, 0xFF00);
     struct Jump { const char* label; uint16_t a; };
     static const Jump jumps[] = {{"Zero page", 0x0000}, {"Stack", 0x0100}, {"$0200", 0x0200},
-                                 {"I/O $D600", 0xD600}, {"ROM $E000", 0xE000}, {"Vectors", 0xFF00}};
+                                 {"BASIC $0400", 0x0400}, {"BASIC ROM $A000", 0xA000},
+                                 {"I/O $D100", 0xD100}, {"ROM $E000", 0xE000}, {"Vectors", 0xFF00}};
     for (const Jump& j : jumps) {
         ImGui::SameLine();
         if (ImGui::SmallButton(j.label)) c.mem_addr = j.a;
@@ -592,7 +594,8 @@ static void DrawTerminalTab(const UiSnapshot& s, Terminal& term, UiControls& c) 
     }
     if (s.serial_queued) {
         ImGui::SameLine();
-        ImGui::TextColored(kGold, "sending %zu...", s.serial_queued);
+        ImGui::TextColored(kGold, s.serial_paused ? "sending %zu... (paused: Mirage 64 is busy)" : "sending %zu...",
+                           s.serial_queued);
     }
     ImGui::SameLine();
     ImGui::TextDisabled("  UART: status $%02X  rx fifo %d  tx fifo %d", s.uart.status, s.uart.rx_waiting,
@@ -611,11 +614,11 @@ static void DrawTerminalTab(const UiSnapshot& s, Terminal& term, UiControls& c) 
     ImGui::SameLine();
     if (ImGui::Button("Clear")) term.Clear();
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(170);
-    ImGui::SliderFloat("##gap", &c.serial_gap_ms, 0.0f, 20.0f, "char delay %.1f ms");
+    ImGui::Checkbox("RTS/CTS flow control", &c.serial_flow_control);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Pause between characters sent to the Mirage 64.\n"
-                          "Raise it if long pastes overrun a slow program.");
+        ImGui::SetTooltip("The Mirage 64 raises its RTS wire when its receive FIFO is 3/4 full;\n"
+                          "the adapter then pauses between bytes. Untick to see pasting a long\n"
+                          "program overrun the FIFO.");
     ImGui::SameLine();
     ImGui::TextDisabled("Ctrl+V pastes, Esc cancels a line");
 }
@@ -675,9 +678,11 @@ void DrawScreenPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, boo
     ImGui::Begin("Screens");
     auto flags = [](int tab) { return g_select_screen == tab ? ImGuiTabItemFlags_SetSelected : 0; };
     if (ImGui::BeginTabBar("screens")) {
-        // "###term" keeps the tab's identity while its label changes.
-        const char* term_label = term.HasUnseenOutput() ? "Serial terminal *###term" : "Serial terminal###term";
+        // "###term" keeps the tab's identity while its label changes. The "*" (new
+        // output) only matters while you're looking at another tab.
         static bool term_was_shown = false;
+        const char* term_label =
+            term.HasUnseenOutput() && !term_was_shown ? "Serial terminal *###term" : "Serial terminal###term";
         const bool term_shown = ImGui::BeginTabItem(term_label, nullptr, flags(0));
         if (term_shown) {
             if (!term_was_shown) term.Focus();       // switched to this tab: ready to type

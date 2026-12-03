@@ -4,7 +4,7 @@
 # First, load the shared toolchains into your shell (once per terminal):
 #     source ~/projects/electronics/env.sh
 #
-#   make rom          assemble the 6502 ROM (sw/rom/*.s -> build/sw/rom.hex)
+#   make rom          assemble kernel + BASIC (sw/rom, sw/basic -> build/sw/rom.hex, basic.hex)
 #   make              build the native simulator   (same as: make sim; builds the ROM too)
 #   make run          build + launch it (window appears via WSLg)
 #   make bench        native speed test (no window)
@@ -38,13 +38,19 @@ WEB       := $(BUILD)/web
 EXE       := mirage64
 
 # ---- 6502 software ----------------------------------------------------------
-# ca65 (assembler) -> ld65 (linker, placed by rom.cfg) -> 8 KB binary -> hex text
-# ($readmemh wants one hex byte per line: `xxd -p -c1` does exactly that).
+# ca65 (assembler) -> ld65 (linker, placed by sw/mirage64.cfg) -> two 8 KB ROM
+# images (kernel + BASIC) -> hex text ($readmemh wants one hex byte per line:
+# `xxd -p -c1` does exactly that).
 # -g + -Ln: debug info and a label file (rom.lbl) so the debugger can show names.
 SW_BUILD  := $(BUILD)/sw
 ROM_SRC   := $(wildcard sw/rom/*.s)
 ROM_OBJ   := $(patsubst sw/rom/%.s,$(SW_BUILD)/%.o,$(ROM_SRC))
 ROM_HEX   := $(abspath $(SW_BUILD)/rom.hex)
+BASIC_HEX := $(abspath $(SW_BUILD)/basic.hex)
+# Microsoft BASIC: a copy of third_party/msbasic with sw/basic/mirage.patch applied.
+BASIC_SRC := $(BUILD)/basic_src
+# The two ROM chips' contents, handed to the hardware as Verilog parameters.
+ROM_PARAMS = '-GROM_FILE="$(ROM_HEX)"' '-GBASIC_FILE="$(BASIC_HEX)"'
 
 # Dear ImGui (git submodule in third_party/imgui) — the GUI widgets,
 # with its SDL2 (input/window) + SDL_Renderer (drawing) backends.
@@ -80,7 +86,7 @@ NATIVE_OPT := -O3 -march=native -flto=auto
 # Gotcha: Verilator's generated Makefile appends its own optimization level
 # (-Os, "optimize for size") AFTER our flags on our own .cpp files, and with
 # g++ the LAST -O wins. Override its OPT_* variables so everything gets -O3.
-VERILATOR_FLAGS := --cc --exe --build -j 0 $(VERILATOR_OPTS) '-GROM_FILE="$(ROM_HEX)"' \
+VERILATOR_FLAGS := --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) \
                    -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
@@ -100,10 +106,29 @@ $(SW_BUILD)/%.o: sw/rom/%.s $(wildcard sw/include/*.inc)
 	@mkdir -p $(SW_BUILD)
 	ca65 -g -I sw/include -l $(SW_BUILD)/$*.lst -o $@ $<
 
-$(SW_BUILD)/rom.hex: $(ROM_OBJ) sw/rom/rom.cfg
-	ld65 -C sw/rom/rom.cfg -m $(SW_BUILD)/rom.map -Ln $(SW_BUILD)/rom.lbl -o $(SW_BUILD)/rom.bin $(ROM_OBJ)
+# Microsoft BASIC: copy the untouched upstream sources, apply our patch, and
+# assemble with that copy FIRST on the include path (then our own files).
+$(BASIC_SRC)/.patched: $(wildcard third_party/msbasic/*.s) sw/basic/mirage.patch
+	@test -f third_party/msbasic/msbasic.s || { echo "BASIC sources missing — run: git submodule update --init"; exit 1; }
+	rm -rf $(BASIC_SRC)
+	mkdir -p $(BASIC_SRC)
+	cp third_party/msbasic/*.s $(BASIC_SRC)/
+	patch -s -d $(BASIC_SRC) -p1 < sw/basic/mirage.patch
+	touch $@
+
+$(SW_BUILD)/basic.o: $(BASIC_SRC)/.patched $(wildcard sw/basic/*.s) $(wildcard sw/include/*.inc)
+	@mkdir -p $(SW_BUILD)
+	ca65 -g -I $(BASIC_SRC) -I sw/basic -I sw/include -l $(SW_BUILD)/basic.lst -o $@ sw/basic/basic.s
+
+# One link, two chips: the kernel ROM (rom.bin, the -o file) and the BASIC ROM
+# (basic.bin, named in sw/mirage64.cfg).
+$(SW_BUILD)/rom.hex: $(ROM_OBJ) $(SW_BUILD)/basic.o sw/mirage64.cfg
+	ld65 -C sw/mirage64.cfg -m $(SW_BUILD)/rom.map -Ln $(SW_BUILD)/rom.lbl -o $(SW_BUILD)/rom.bin \
+	     $(ROM_OBJ) $(SW_BUILD)/basic.o
 	xxd -p -c1 $(SW_BUILD)/rom.bin > $@
-	@echo "ROM: $(SW_BUILD)/rom.bin ($$(wc -c < $(SW_BUILD)/rom.bin) bytes), map in $(SW_BUILD)/rom.map"
+	xxd -p -c1 $(SW_BUILD)/basic.bin > $(SW_BUILD)/basic.hex
+	@echo "ROMs: $(SW_BUILD)/rom.bin (kernel, \$$E000) + $(SW_BUILD)/basic.bin (BASIC, \$$A000), map in $(SW_BUILD)/rom.map"
+$(SW_BUILD)/basic.hex: $(SW_BUILD)/rom.hex
 
 # ---------------------------------------------------------------- native ----
 sim: check-env rom
@@ -138,12 +163,13 @@ VL_DEFINES  := -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=
 #  Linux headers happen to pull it in indirectly, Emscripten's don't.)
 EM_FLAGS    = -O3 -flto -std=c++17 -include cstdint $(VL_DEFINES) -I$(WEB)/vobj -I$(VL_INC) -I$(VL_INC)/vltstd \
               -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends -sUSE_SDL=2 -sALLOW_MEMORY_GROWTH=1 \
-              --embed-file $(SW_BUILD)/rom.hex@/rom.hex --embed-file $(SW_BUILD)/rom.lbl@/rom.lbl \
+              --embed-file $(SW_BUILD)/rom.hex@/rom.hex --embed-file $(SW_BUILD)/basic.hex@/basic.hex \
+              --embed-file $(SW_BUILD)/rom.lbl@/rom.lbl \
               --embed-file sw/include/mirage64.inc@/mirage64.inc
 
 $(WEB)/vobj/Vsystem_top.h: $(RTL) $(VLT)
 	@mkdir -p $(WEB)/vobj
-	verilator --cc $(VERILATOR_OPTS) '-GROM_FILE="/rom.hex"' --Mdir $(WEB)/vobj $(VLT) $(RTL)
+	verilator --cc $(VERILATOR_OPTS) '-GROM_FILE="/rom.hex"' '-GBASIC_FILE="/basic.hex"' --Mdir $(WEB)/vobj $(VLT) $(RTL)
 
 web: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h
 	em++ $(EM_FLAGS) $(WEB)/vobj/*.cpp $(VL_INC)/verilated.cpp $(VL_INC)/verilated_threads.cpp sim/web/wasm_stubs.cpp \
@@ -181,11 +207,18 @@ $(TEST)/dormann_rom.hex: $(DORMANN_BIN)
 	printf '\000\004' | dd of=$(TEST)/dormann_rom.bin bs=1 seek=$$((0x1FFC)) conv=notrunc status=none
 	xxd -p -c1 $(TEST)/dormann_rom.bin > $@
 
-test-cpu: check-env $(TEST)/dormann_ram.hex $(TEST)/dormann_rom.hex
+# ... and the BASIC ROM chip gets the image's $A000-$BFFF, so the CPU sees the image unchanged there too.
+$(TEST)/dormann_basic.hex: $(DORMANN_BIN)
+	@mkdir -p $(TEST)
+	dd if=$< of=$(TEST)/dormann_basic.bin bs=1 skip=$$((0xA000)) count=$$((0x2000)) status=none
+	xxd -p -c1 $(TEST)/dormann_basic.bin > $@
+
+test-cpu: check-env $(TEST)/dormann_ram.hex $(TEST)/dormann_rom.hex $(TEST)/dormann_basic.hex
 	@mkdir -p $(TEST)/obj
 	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
 	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
 	  '-GROM_FILE="$(abspath $(TEST)/dormann_rom.hex)"' '-GRAM_FILE="$(abspath $(TEST)/dormann_ram.hex)"' \
+	  '-GBASIC_FILE="$(abspath $(TEST)/dormann_basic.hex)"' \
 	  "-GRESET_SPEED=2'd3" --Mdir $(TEST)/obj -o cpu_test \
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
 	  $(VLT) $(RTL) $(abspath sim/test/cpu_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
@@ -196,7 +229,7 @@ test-cpu: check-env $(TEST)/dormann_ram.hex $(TEST)/dormann_rom.hex
 test-serial: check-env rom
 	@mkdir -p $(TEST)/serial_obj
 	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" '-GROM_FILE="$(ROM_HEX)"' \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
 	  --Mdir $(TEST)/serial_obj -o serial_test \
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
 	  $(VLT) $(RTL) $(abspath sim/test/serial_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
@@ -217,7 +250,7 @@ WAVE_ARGS ?= --from-reset --clocks 20000
 $(WAVE)/obj/mirage64-wave: $(RTL) $(VLT) $(COMMON)/machine.cpp $(COMMON)/machine.h sim/tools/wave_main.cpp $(SW_BUILD)/rom.hex
 	@mkdir -p $(WAVE)/obj
 	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) --trace-fst --timescale 1ns/1ps \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" '-GROM_FILE="$(ROM_HEX)"' \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
 	  --Mdir $(WAVE)/obj -o mirage64-wave \
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT) -llz4 -lz" \
 	  $(VLT) $(RTL) $(abspath sim/tools/wave_main.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)

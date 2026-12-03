@@ -57,6 +57,7 @@ TOP.system_top.cpu_speed[1:0]
 @28
 TOP.system_top.uart_rx
 TOP.system_top.uart_tx
+TOP.system_top.uart_rts_n
 TOP.system_top.uart.rx_valid
 @22
 TOP.system_top.uart.rx_byte[7:0]

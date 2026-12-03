@@ -8,6 +8,7 @@
 //      ─────────────────────────────────        ────────────────────────────────
 //      Send("HELLO")  ──▶ queue ──▶ bits ──▶    uart_rx pin   (into the Mirage 64)
 //      TakeReceived() ◀── bytes ◀── bits ◀──    uart_tx pin   (out of the Mirage 64)
+//      (pauses between bytes) ◀──────────────    uart_rts_n pin (flow control: "stop!")
 //
 // It works ONLY through the pins, bit by bit, with its own baud-rate clock —
 // exactly like the real chip. In particular it has its own idea of how long a
@@ -47,23 +48,34 @@ public:
     // terminal program's "character delay" for pasting into slow computers.
     uint64_t char_gap_clocks = 0;
 
+    // Hardware flow control: before starting each byte, look at our CTS input
+    // (wired to the Mirage 64's uart_rts_n) and wait while it says "stop".
+    // Real adapters have the same setting ("RTS/CTS"); turn it off to see
+    // what happens without it (OVERRUN when pasting long programs).
+    bool flow_control = true;
+    uint64_t flow_pauses = 0;     // clocks spent waiting for CTS (statistics)
+
     // Statistics (for the panel)
     uint64_t bytes_sent = 0, bytes_received = 0, framing_errors = 0;
 
     // ---- Pin side: call once per master clock -----------------------------------
-    // `computer_tx` = level of the Mirage 64's uart_tx pin right now.
+    // `computer_tx` = level of the Mirage 64's uart_tx pin right now;
+    // `clear_to_send` = its uart_rts_n pin says "send more" (pin low).
     // Returns the level to drive onto its uart_rx pin.
-    inline bool Clock(bool computer_tx) {
+    inline bool Clock(bool computer_tx, bool clear_to_send = true) {
         Receive(computer_tx);
-        return Transmit();
+        return Transmit(clear_to_send);
     }
+    bool Paused() const { return paused_; }   // waiting for CTS right now?
 
 private:
     // Our transmitter (PC -> Mirage 64): start bit, 8 data bits LSB first, stop bit.
-    inline bool Transmit() {
+    inline bool Transmit(bool cts) {
         if (tx_bit_ < 0) {                                // idle
             if (gap_ > 0) { --gap_; return true; }
             if (out_.empty()) return true;
+            paused_ = flow_control && !cts;               // only checked BETWEEN bytes
+            if (paused_) { ++flow_pauses; return true; }
             tx_byte_ = out_.front();
             out_.pop_front();
             tx_bit_ = 0;
@@ -117,6 +129,7 @@ private:
     uint64_t bit_ = 0;            // one bit time, in 1/65536 clocks
 
     std::deque<uint8_t> out_;     // waiting to be sent
+    bool paused_ = false;
     int tx_bit_ = -1;             // -1 = idle
     uint8_t tx_byte_ = 0;
     uint64_t tx_t_ = 0, gap_ = 0;

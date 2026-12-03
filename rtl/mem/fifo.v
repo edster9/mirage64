@@ -32,7 +32,8 @@ module fifo #(
     input  wire                 rd,         // take the front byte (ignored when empty)
     output reg  [7:0]           dout,       // ...which appears here one clock later
     output wire                 empty,
-    output wire                 full
+    output wire                 full,
+    output wire [ADDR_BITS:0]   count       // bytes waiting, 0 .. 2^ADDR_BITS
 );
 
     reg [7:0]         mem [0:(1 << ADDR_BITS) - 1];
@@ -40,6 +41,7 @@ module fifo #(
 
     // Bytes waiting = wptr - rptr (0 .. 2^ADDR_BITS); full when that is 2^ADDR_BITS,
     // i.e. the RAM-slot bits are equal but the extra top bit differs.
+    assign count = wptr - rptr;
     assign empty = (wptr == rptr);
     assign full  = (wptr == {~rptr[ADDR_BITS], rptr[ADDR_BITS-1:0]});
 

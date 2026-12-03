@@ -126,7 +126,7 @@ public:
         Dump();
         if (cpu_moves) CpuStepped(bus_addr, bus_we, bus_dout);
         // The virtual USB-serial adapter watches uart_tx and drives uart_rx.
-        top_->uart_rx = serial_.Clock(top_->uart_tx);
+        top_->uart_rx = serial_.Clock(top_->uart_tx, !top_->uart_rts_n);
         if (la_.enabled) RecordLogicAnalyzer();
         monitor_.Sample(top_->vga_hsync, top_->vga_vsync,
                         top_->vga_r, top_->vga_g, top_->vga_b);
@@ -184,7 +184,7 @@ public:
     // What the CPU would read at `addr`, without side effects: ROM, RAM, and the
     // I/O registers' current values ($FF where nothing answers — "open bus").
     uint8_t Peek(uint16_t addr) const;
-    // Debug back door: change a byte of RAM (or of the ROM chip's contents).
+    // Debug back door: change a byte of RAM (or of a ROM chip's contents).
     // Like a hardware debugger writing memory behind the CPU's back. Writes to
     // the I/O page go to the RAM underneath, not to the registers.
     void Poke(uint16_t addr, uint8_t value);

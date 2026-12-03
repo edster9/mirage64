@@ -1,5 +1,10 @@
 # Lesson 3 — A Serial Console and a Machine-Language Monitor
 
+> **Changed in Phase 4:** the machine now powers on into BASIC; type `SYS 65522` to reach the monitor (`A003R` goes
+> back). STATUS gained bit 3 (INTR, Ctrl-C received) and became "write 1 to clear"; the UART gained an RTS flow-control
+> pin, which replaced the terminal's "char delay" slider. The monitor's line input moved into the kernel (`K_RDLINE`).
+> See [Lesson 4](phase-04-basic.md).
+
 **Goal of this phase:** give the Mirage 64 a way to talk to a person. We add a serial port (UART) to the hardware, plug a
 virtual USB-serial adapter and terminal into its pins, and write the first real system software: a console driver and a
 monitor program that lets you look at memory, change it, and run code by typing hex.
