@@ -93,3 +93,25 @@ The ROMs cost nothing per clock; logic that does something on every clock does. 
 it on every clock. Still, at 43% the 3 MHz 6502 runs at ~1.35 MHz effective, faster than a C64. If it starts to hurt,
 candidates are: skipping the test-pattern math when it isn't shown, and Verilator's `--output-split`/profile-guided
 options.
+
+## 7. Phase 6: the keyboard controller, and a trend to act on
+
+Measured back to back on the same machine (its absolute speed drifts ±15% over a session):
+
+| Build | Master clock |
+|---|---|
+| Phase 5 | ~8.7 MHz |
+| Phase 6 hardware without the keyboard controller | ~8.1 MHz |
+| Phase 6 | **~7.1 MHz** (~30% of real time) |
+
+A small block, ~10%: Verilator evaluates every `always @(posedge clk)` block on every clock, busy or idle. Storing the
+256 key-state bits as 32 bytes instead of one 256-bit register was tried (no measurable difference) and kept, as it
+reads more naturally.
+
+**What to do about the trend (a performance pass, planned before sound/sprites):**
+- Profile which modules cost what (Verilator `--prof-cfuncs` + gprof, or `perf` once installed).
+- Let rarely-active blocks run on a slower clock enable where the hardware allows it.
+- Check Verilator options (`--x-assign`, `-O3` variants, `--threads` for the larger designs to come).
+
+**Free today:** the CPU's logic is evaluated every clock regardless of its speed, so `POKE 54785,3` (CPU at 25 MHz) makes
+the 6502 ~8x faster in the lab bench at almost no extra simulation cost.

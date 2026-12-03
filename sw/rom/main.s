@@ -4,9 +4,11 @@
 ; The kernel is built from several source files, linked together by ld65
 ; (together with BASIC, see sw/mirage64.cfg):
 ;   main.s     this file: what happens at power-on, and the fixed entry points
-;   serial.s   the serial console driver (chrin, chrout, ...)
-;   rdline.s   the line editor (used by the monitor and BASIC)
+;   console.s  chrin/chkin/chrout: keyboard or serial in, screen and serial out
+;   serial.s   the serial port driver, and printing helpers (crlf, prbyte, puts)
+;   keyboard.s the keyboard driver (key events -> characters)
 ;   screen.s   the screen driver (the video chip's text screen)
+;   rdline.s   the line editor = a C64-style screen editor (monitor and BASIC)
 ;   monitor.s  the machine-language monitor
 ;
 ; How the 6502 starts: on reset it reads the 16-bit address stored at

@@ -172,7 +172,7 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   show-ahead). Fixed BASIC `TAB()` (CONFIG_NULL). Lab bench: Tools > Video chip tab. 53/56 BSRAM with an 8 KB VRAM
   stand-in (49 once VRAM is in SDRAM), ~2,200 LUTs. Sim ~10.8 MHz.
 
-### Phase 6 — Keyboard
+### Phase 6 — Keyboard ✔️ (done 2026-12-02: `make test-keyboard` PASS)
 - **Decided 2026-12-02: a USB keyboard** on the Primer 25K dock's USB-A port (USB 1.1 host in the FPGA, using an
   open-source USB HID host core wrapped like the UART and CPU). Frees a PMOD; mouse/gamepad possible later.
 - The 6502 sees a **keyboard controller** at `$D2xx` (key-event FIFO + modifier state), independent of USB or PS/2.
@@ -181,6 +181,12 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - Kernel: scan code → ASCII, key buffer, a screen editor like the C64's (move the cursor anywhere and press Enter on a line).
 - Optional: an on-screen virtual keyboard in the web version.
 - ✅ Type programs directly on the computer; serial is now optional.
+- *Done:* `rtl/io/keyboard.v` at $D200 (event FIFO with per-event modifiers, typematic, Ctrl+C flag, 256 key-state bits;
+  reads have no side effects), key pins `key_valid/key_code/key_down` driven from SDL scancodes (= USB HID usages);
+  kernel `keyboard.s` (US layout), `console.s` (keyboard or serial in, screen + serial out), C64-style screen editor in
+  `rdline.s` with a line link table in `screen.s`; cursor control codes $13/$1C-$1F. Lab bench: click the monitor panel
+  to type. Kernel RAM now $0200-$02FF ($0300-$03FF free for SYS code). ~3,200 LUTs.
+- **Simulation speed is now ~30% of real time:** plan a performance pass before Phase 9 (sound) / Phase 10 (sprites).
 
 ### Phase 7 — Full web version
 - Build the full harness to WASM: canvas display, keyboard capture, ROM and disk images bundled or uploaded.
@@ -235,9 +241,9 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   | Video memory + banked RAM | Sipeed **SDRAM module** (2 × 32 MB, 16-bit) | **2×20 header** | `sdram_*` (decided 2026-12-02) |
   | Keyboard | **USB keyboard** | dock **USB-A** port (to verify: wired to FPGA pins) | `usb_dp`, `usb_dn` (Phase 6) |
   | SD card | Sipeed **PMOD_TF-CARD** | **PMOD 2** | `sd_*` (Phase 8) |
-  | Sound | over **HDMI** (PMOD_DVI) | PMOD 1 | (Phase 9) |
+  | Sound | over **HDMI** (PMOD_DVI) — PMOD 3 now goes to the gamepads | PMOD 1 | (Phase 9) |
   | Serial console | the board's USB-C port, if its debugger chip bridges a UART to FPGA pins (*to verify*); else a 3.3 V USB-serial adapter **with RTS/CTS** on PMOD 3 (needed for pasting programs) | — / PMOD 3 | `uart_rx`, `uart_tx` (Phase 3), `uart_rts_n` (Phase 4) |
-  | (free) | optional analog sound board, or a USB-serial adapter with RTS/CTS | PMOD 3 | later |
+  | **Gamepads** (decided 2026-12-02) | the user's Sipeed dual-gamepad PMOD + 2 retro gamepads (from the Tang Nano kit) | **PMOD 3** | details: discussion after Phase 6 |
   | Reset, switches, LEDs | dock buttons / onboard LEDs | — | `reset`, `sw`, `leds` (mapped as available) |
 
 - **Keep the design open for both video options:** `system_top` always produces board-neutral VGA-style signals (pixel

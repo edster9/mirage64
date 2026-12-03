@@ -17,6 +17,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -127,6 +128,9 @@ public:
         if (cpu_moves) CpuStepped(bus_addr, bus_we, bus_dout);
         // The virtual USB-serial adapter watches uart_tx and drives uart_rx.
         top_->uart_rx = serial_.Clock(top_->uart_tx, !top_->uart_rts_n);
+        // Key events onto the keyboard pins: a one-clock pulse each, a little apart.
+        if (top_->key_valid) top_->key_valid = 0;
+        else if (!keys_.empty() && ++key_gap_ >= kKeyGap) PresentKey();
         if (la_.enabled) RecordLogicAnalyzer();
         monitor_.Sample(top_->vga_hsync, top_->vga_vsync,
                         top_->vga_r, top_->vga_g, top_->vga_b);
@@ -168,6 +172,10 @@ public:
     uint8_t Leds() const { return top_->leds; }
     uint64_t Cycles() const { return cycles_; }
     const VgaMonitor& Monitor() const { return monitor_; }
+    // The keyboard: queue key events (USB HID codes: 4 = A ... 40 = Enter; SDL's
+    // scancodes are the same numbers). They reach the pins one at a time.
+    void Key(uint8_t code, bool down) { keys_.push_back({code, down}); }
+    size_t KeysQueued() const { return keys_.size(); }
     // The USB-serial adapter plugged into the UART pins (type to it, read from it).
     SerialPort& Serial() { return serial_; }
     const SerialPort& Serial() const { return serial_; }
@@ -225,6 +233,18 @@ private:
     Vsystem_top___024root* root_;
     VgaMonitor monitor_{kClockHz};
     SerialPort serial_{kClockHz, kSerialBaud};
+
+    struct KeyEvent { uint8_t code; bool down; };
+    std::deque<KeyEvent> keys_;
+    int key_gap_ = 0;
+    static constexpr int kKeyGap = 256;            // clocks between events (~10 us)
+    void PresentKey() {
+        top_->key_code = keys_.front().code;
+        top_->key_down = keys_.front().down;
+        top_->key_valid = 1;
+        keys_.pop_front();
+        key_gap_ = 0;
+    }
     LogicAnalyzer la_;
 
     uint64_t cycles_ = 0;
@@ -267,6 +287,11 @@ UartView ReadUart(const Machine& m);
 // side effects; and a byte of its video memory (17-bit address: map, font, palette).
 uint8_t ReadVideoRegister(const Machine& m, int reg);
 uint8_t PeekVram(const Machine& m, uint32_t addr);
+// Which key types this ASCII character on a US keyboard: USB HID code, and
+// whether Shift is needed ('\n' = Enter). False if no key types it.
+bool AsciiToKey(char ch, uint8_t& code, bool& shift);
+// The keyboard controller's register `reg` (0..63) as the CPU would read it.
+uint8_t ReadKeyboardRegister(const Machine& m, int reg);
 // The text on the screen right now, read from video memory (30 rows; 80 or 40
 // columns, following MODE and SCROLL). Non-ASCII characters become '.'.
 std::vector<std::string> ScreenText(const Machine& m);

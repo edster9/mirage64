@@ -58,6 +58,10 @@ struct UiControls {
     bool fit_monitor_request = false;   // one-shot: size the monitor panel to the picture
     bool reset_layout = false;          // one-shot: View > Reset layout
 
+    // Keyboard: while the VGA monitor panel has focus, your keys are the Mirage 64's
+    bool keyboard_capture = false;                         // set by the monitor panel each frame
+    std::vector<std::pair<uint8_t, bool>> key_events;      // one-shot: (USB HID code, pressed)
+
     // Serial terminal
     std::string serial_in;        // one-shot: typed/pasted bytes to send to the Mirage 64
     bool serial_flow_control = true;   // the adapter obeys the Mirage 64's RTS ("pause!") wire
@@ -124,6 +128,13 @@ void SelectToolsTab(int tab);
 // The VGA monitor: `texture` holds the picture (w x h), drawn at c.video_scale.
 // When paused with "show frame in progress", a crosshair marks the beam.
 void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bool paused_live, UiControls& c);
+// Your PC's keyboard -> the Mirage 64's keyboard pins. Call for every SDL event:
+// while the monitor panel has focus (c.keyboard_capture), key presses/releases
+// become key events (SDL scancodes are USB HID codes). When it loses focus,
+// keys still held are released, so none gets stuck.
+void ForwardKeyEvent(const union SDL_Event& ev, UiControls& c);
+// Give the monitor panel keyboard focus on the next frame (developer option --ui-keys).
+void FocusMonitorPanel();
 // The serial terminal: talks to the UART; what you type goes into c.serial_in.
 void DrawTerminalPanel(const UiSnapshot& s, Terminal& term, UiControls& c);
 

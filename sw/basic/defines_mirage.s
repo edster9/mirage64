@@ -46,6 +46,6 @@ WIDTH2          := 56       ; last PRINT "," zone start (zones are 14 columns wi
 ; ---- Memory --------------------------------------------------------------------
 ; BASIC programs start at $0400. At power-on, BASIC measures how much RAM there
 ; is by writing and reading back each byte upward from here; it stops at $A000,
-; where its own ROM answers instead of RAM. ($0280-$03FF stays free for
-; machine code called with SYS.)
+; where its own ROM answers instead of RAM. ($0300-$03FF stays free for
+; machine code called with SYS; $0200-$02FF belongs to the kernel.)
 RAMSTART2       := $0400

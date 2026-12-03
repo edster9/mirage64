@@ -1,5 +1,8 @@
 # Lesson 4 — Microsoft BASIC Boots
 
+> **Changed in Phase 6:** the kernel now uses `$0200–$02FF` (the screen editor's line links joined the monitor's
+> input line), so `$0300–$03FF` is the free area for machine code called with `SYS`.
+
 **Goal of this phase:** turn on the Mirage 64 and land in BASIC, like a C64 or an Apple II, talking over the serial
 console for now. The screen comes in Phase 5 and the keyboard in Phase 6.
 

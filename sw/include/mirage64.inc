@@ -62,6 +62,23 @@ UART_TX_IDLE  = %00100000   ; all queued bytes have been sent
 UART_OVERRUN  = %00010000   ; received bytes were lost
 UART_INTR     = %00001000   ; a Ctrl-C ($03) arrived (it is ALSO in the FIFO)
 
+; ---- Keyboard controller ($D200) ------------------------------------------
+; Key events (USB HID key codes). Reading never changes anything; writing
+; KBD_EVENT removes the oldest event.
+KBD_STATUS  = $D200 ; R    bit 7 EVENT waiting, bit 4 OVERRUN, bit 3 INTR (Ctrl+C)
+                    ; W    a 1 in bit 4 / 3 clears OVERRUN / INTR
+KBD_CODE    = $D201 ; R    the oldest event's key code (4 = A ... 40 = Enter)
+KBD_EVENT   = $D202 ; R    bit 0 = pressed (0 = released), bit 1 = typematic repeat
+                    ; W    any value: remove the oldest event
+KBD_MODS    = $D203 ; R    modifiers held: bit 0 L-Ctrl 1 L-Shift 2 L-Alt 3 L-GUI 4-7 the right ones
+KBD_REPEAT  = $D204 ; R/W  bit 0 = typematic on (held keys repeat)
+KBD_EVMODS  = $D205 ; R    the modifiers held when the oldest event happened
+KBD_KEYS    = $D210 ; R    32 bytes: key N held = bit (N & 7) of KBD_KEYS + N/8
+KBD_EVENT_WAITING = %10000000
+KBD_INTR    = %00001000
+KMOD_CTRL   = %00010001 ; either Ctrl
+KMOD_SHIFT  = %00100010 ; either Shift
+
 ; ---- System control registers ($D600) ------------------------------------
 LEDS      = $D600   ; R/W  8 LEDs, 1 = on
 SPEED     = $D601   ; R/W  CPU speed: 0=3.15 MHz 1=6.29 MHz 2=12.6 MHz 3=25.2 MHz
@@ -98,13 +115,19 @@ FF  = $0C           ; form feed: clear the screen
 ESC = $1B           ; escape
 DEL = $7F           ; delete (what many terminals send for Backspace)
 CTRL_C = $03        ; "stop!"
+; Cursor movement (from the keyboard's arrow keys; PRINT them to move the cursor)
+CH_HOME  = $13      ; cursor to the top left (Shift+Home = FF: clear screen)
+CH_LEFT  = $1C
+CH_RIGHT = $1D
+CH_UP    = $1E
+CH_DOWN  = $1F
 
 ; ---- Memory map -------------------------------------------------------------
 ; $0000-$00DF  zero page: BASIC's variables (free for programs when BASIC isn't used)
 ; $00E0-$00FE  zero page: kernel and monitor        $00FF  SCR_COLOR (text color)
 ; $0100-$01FF  stack
-; $0200-$027F  monitor input line
-; $0280-$03FF  free for machine code (call it with SYS)
+; $0200-$02FF  kernel variables (monitor input line, the screen's line links)
+; $0300-$03FF  free for machine code (call it with SYS)
 ; $0400-$9FFF  BASIC program and variables
 ; $A000-$BFFF  BASIC ROM (writes go to the RAM underneath)
 ; $C000-$CFFF  RAM (video memory is NOT here: it's inside the video chip, via VID_DATA)

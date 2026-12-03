@@ -18,6 +18,7 @@ Machine::Machine(int argc, char** argv) {
     top_->reset = 0;
     top_->sw = 0;
     top_->uart_rx = 1;               // an idle serial line is high
+    top_->key_valid = 0;
 }
 
 Machine::~Machine() {
@@ -239,6 +240,7 @@ uint8_t Machine::Peek(uint16_t addr) const {
     if ((addr & 0xE000) == 0xA000) return root_->system_top__DOT__basic_rom__DOT__mem[addr - 0xA000];
     if ((addr & 0xF000) == 0xD000) {                 // I/O page: show what the CPU would read
         if ((addr & 0xFF00) == 0xD000) return ReadVideoRegister(*this, addr & 0x1F);
+        if ((addr & 0xFF00) == 0xD200) return ReadKeyboardRegister(*this, addr & 0x3F);
         if ((addr & 0xFF00) == 0xD100) {             // UART (2 registers, mirrored)
             // Look inside instead of reading through the bus: a bus read of
             // DATA would remove the byte from the FIFO.
@@ -317,6 +319,40 @@ std::vector<std::string> ScreenText(const Machine& m) {
         rows.push_back(line);
     }
     return rows;
+}
+
+bool AsciiToKey(char ch, uint8_t& code, bool& shift) {
+    static const std::string plain = "-=[]\\#;'`,./", shifted = "_+{}|~:\"~<>?", digits_shifted = ")!@#$%^&*(";
+    shift = false;
+    if (ch >= 'a' && ch <= 'z') { code = uint8_t(0x04 + ch - 'a'); return true; }
+    if (ch >= 'A' && ch <= 'Z') { code = uint8_t(0x04 + ch - 'A'); shift = true; return true; }
+    if (ch >= '1' && ch <= '9') { code = uint8_t(0x1E + ch - '1'); return true; }
+    if (ch == '0') { code = 0x27; return true; }
+    if (ch == ' ') { code = 0x2C; return true; }
+    if (ch == '\n') { code = 0x28; return true; }
+    size_t i = digits_shifted.find(ch);
+    if (i != std::string::npos) { code = uint8_t(i == 0 ? 0x27 : 0x1E + i - 1); shift = true; return true; }
+    if ((i = plain.find(ch)) != std::string::npos) { code = uint8_t(0x2D + i); return true; }
+    if ((i = shifted.find(ch)) != std::string::npos) { code = uint8_t(0x2D + i); shift = true; return true; }
+    return false;
+}
+
+uint8_t ReadKeyboardRegister(const Machine& m, int reg) {
+    const Vsystem_top___024root* r = m.Root();
+    auto held_byte = [&](int i) { return uint8_t(r->system_top__DOT__keyboard__DOT__held[i & 31]); };
+    const unsigned w = r->system_top__DOT__keyboard__DOT__wptr, rd = r->system_top__DOT__keyboard__DOT__rptr;
+    const unsigned front = r->system_top__DOT__keyboard__DOT__fifo[rd & 15];
+    if (reg >= 0x10 && reg < 0x30) return held_byte(reg - 0x10);
+    switch (reg) {
+        case 0: return uint8_t((w != rd) << 7 | r->system_top__DOT__keyboard__DOT__overrun << 4 |
+                               r->system_top__DOT__keyboard__DOT__intr << 3);
+        case 1: return uint8_t(front);
+        case 2: return uint8_t(front >> 16 & 3);
+        case 3: return held_byte(0xE0 / 8);
+        case 4: return r->system_top__DOT__keyboard__DOT__repeat_on;
+        case 5: return uint8_t(front >> 8);
+        default: return 0;
+    }
 }
 
 UartView ReadUart(const Machine& m) {

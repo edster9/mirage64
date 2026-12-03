@@ -65,6 +65,14 @@ TOP.system_top.uart.status[7:0]
 @28
 TOP.system_top.uart.tx_state[1:0]
 @200
+-Keyboard
+@28
+TOP.system_top.key_valid
+TOP.system_top.key_down
+@22
+TOP.system_top.key_code[7:0]
+TOP.system_top.keyboard.mods[7:0]
+@200
 -Video chip
 @28
 TOP.system_top.sel_video

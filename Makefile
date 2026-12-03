@@ -98,7 +98,7 @@ VERILATOR_FLAGS := --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) \
                    -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(NATIVE_OPT) $(SDL_LIBS) -pthread"
 
-.PHONY: all rom sim run bench screenshots web web-bench serve test test-cpu test-serial test-video wave schematic lint synth clean check-env check-emcc
+.PHONY: all rom sim run bench screenshots web web-bench serve test test-cpu test-serial test-video test-keyboard wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -259,8 +259,19 @@ test-video: check-env rom
 	  $(VLT) $(RTL) $(abspath sim/test/video_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
 	./$(TEST)/video_obj/video_test
 
+# The keyboard controller + kernel keyboard driver + screen editor, typing
+# through the keyboard pins like the lab bench does.
+test-keyboard: check-env rom
+	@mkdir -p $(TEST)/keyboard_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/keyboard_obj -o keyboard_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/keyboard_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
+	./$(TEST)/keyboard_obj/keyboard_test
+
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video
+test: test-cpu test-serial test-video test-keyboard
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing

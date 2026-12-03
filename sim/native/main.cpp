@@ -29,7 +29,9 @@
 // Developer option (runs the real GUI, saves the whole window as a picture):
 //   SDL_VIDEODRIVER=offscreen mirage64 --ui-shot out.ppm [--ui-frames N]
 //        [--ui-tab 0..3] [--ui-break ADDR] [--ui-span N]
-//        [--ui-type TEXT] [--ui-type-frame N] [--ui-size WxH] [--ui-scale 1.5]   (TEXT: "\n" = Enter)
+//        [--ui-type TEXT] [--ui-type-frame N] [--ui-size WxH] [--ui-scale 1.5]
+//        [--ui-keys TEXT] [--ui-keys-frame N]   (types on the KEYBOARD: real SDL key
+//                                                events into the focused monitor panel)   (TEXT: "\n" = Enter)
 // ============================================================================
 
 #include <SDL.h>
@@ -96,6 +98,7 @@ static void SimThread(Shared& sh, const Symbols& syms, int argc, char** argv) {
             sh.serial_out += m.Serial().TakeReceived();   // the Mirage 64 said something
             c = sh.controls;
             sh.controls.serial_in.clear();
+            sh.controls.key_events.clear();
             sh.controls.reset_pressed = false;
             sh.controls.step_clocks = 0;
             sh.controls.step_cpu = sh.controls.step_instr = sh.controls.step_over = sh.controls.step_out = 0;
@@ -222,7 +225,8 @@ int main(int argc, char** argv) {
     int ui_frames = 60, ui_tab = -1, ui_span = 0, ui_type_frame = 0, ui_w = 1600, ui_h = 1000;
     float ui_scale = 1.0f;
     long ui_break = -1;
-    std::string ui_type;
+    std::string ui_type, ui_keys;
+    int ui_keys_frame = 0;
     for (int i = 1; i + 1 < argc; ++i) {
         std::string a = argv[i];
         if (a == "--ui-shot") ui_shot = argv[++i];
@@ -233,10 +237,14 @@ int main(int argc, char** argv) {
         else if (a == "--ui-type") ui_type = argv[++i];
         else if (a == "--ui-type-frame") ui_type_frame = std::stoi(argv[++i]);
         else if (a == "--ui-size") std::sscanf(argv[++i], "%dx%d", &ui_w, &ui_h);
+        else if (a == "--ui-keys") ui_keys = argv[++i];
+        else if (a == "--ui-keys-frame") ui_keys_frame = std::stoi(argv[++i]);
         else if (a == "--ui-scale") ui_scale = std::stof(argv[++i]);
     }
     // "\n" typed on a shell command line arrives as backslash + n: make it Enter.
     for (size_t p; (p = ui_type.find("\\n")) != std::string::npos;) ui_type.replace(p, 2, "\n");
+    for (size_t p; (p = ui_keys.find("\\n")) != std::string::npos;) ui_keys.replace(p, 2, "\n");
+    size_t ui_keys_next = 0;
     const bool dev_shot = !ui_shot.empty();
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
@@ -332,7 +340,29 @@ int main(int argc, char** argv) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             ImGui_ImplSDL2_ProcessEvent(&ev);
+            ForwardKeyEvent(ev, controls);         // monitor panel focused: keys -> the Mirage 64
             if (ev.type == SDL_QUIT) quit = true;
+        }
+        { SDL_Event none{}; ForwardKeyEvent(none, controls); }   // focus gone: release held keys
+
+        // Developer option: type --ui-keys on the keyboard: focus the monitor panel, then
+        // push real SDL key events (one character per frame), as if someone typed.
+        if (!ui_keys.empty() && frame_count == ui_keys_frame) FocusMonitorPanel();
+        if (!ui_keys.empty() && frame_count > ui_keys_frame + 2 && ui_keys_next < ui_keys.size()) {
+            uint8_t code;
+            bool shift;
+            if (AsciiToKey(ui_keys[ui_keys_next++], code, shift)) {
+                auto push = [](int sc, bool down) {
+                    SDL_Event e{};
+                    e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+                    e.key.keysym.scancode = SDL_Scancode(sc);
+                    SDL_PushEvent(&e);
+                };
+                if (shift) push(SDL_SCANCODE_LSHIFT, true);
+                push(code, true);
+                push(code, false);
+                if (shift) push(SDL_SCANCODE_LSHIFT, false);
+            }
         }
 
         // Developer option: "type" the --ui-type text at GUI frame N.
@@ -358,6 +388,8 @@ int main(int argc, char** argv) {
             const bool rst = s.reset_pressed || controls.reset_pressed;
             auto pokes = s.pokes;
             pokes.insert(pokes.end(), controls.pokes.begin(), controls.pokes.end());
+            auto keys = s.key_events;
+            keys.insert(keys.end(), controls.key_events.begin(), controls.key_events.end());
             std::string serial_in = s.serial_in + controls.serial_in;
             s = controls;
             s.step_clocks = clocks;
@@ -365,7 +397,9 @@ int main(int argc, char** argv) {
             s.reset_pressed = rst;
             s.pokes = std::move(pokes);
             s.serial_in = std::move(serial_in);
+            s.key_events = std::move(keys);
             controls.serial_in.clear();
+            controls.key_events.clear();
             received.swap(sh.serial_out);
             controls.step_clocks = 0;
             controls.step_cpu = controls.step_instr = controls.step_over = controls.step_out = 0;

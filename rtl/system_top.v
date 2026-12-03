@@ -15,6 +15,7 @@
 // Phase 3: serial port (UART) — the console for the monitor ROM.
 // Phase 4: BASIC ROM at $A000.
 // Phase 5: the video chip at $D000 (VERA-style, its own 128 KB video memory).
+// Phase 6: the keyboard controller at $D200 (key events from a USB keyboard).
 //
 // Memory map (Phase 4):
 //   $0000-$9FFF  RAM
@@ -22,6 +23,7 @@
 //   $C000-$CFFF  RAM
 //   $D000-$DFFF  I/O page   ($D000-$D0FF: video chip — ports into video memory
 //                            $D100-$D1FF: UART — data, status
+//                            $D200-$D2FF: keyboard — key events, key state
 //                            $D600-$D6FF: sysctl — LEDs, speed, switches, ID)
 //   $E000-$FFFF  kernel ROM (reads). Writes land in the RAM underneath.
 // ============================================================================
@@ -55,7 +57,14 @@ module system_top #(
     // Serial port (to a USB-serial adapter / the lab bench's virtual one)
     input  wire       uart_rx,    // data coming IN to the Mirage 64
     output wire       uart_tx,    // data going OUT of the Mirage 64
-    output wire       uart_rts_n  // flow control: 0 = "send more", 1 = "pause" (to the adapter's CTS)
+    output wire       uart_rts_n, // flow control: 0 = "send more", 1 = "pause" (to the adapter's CTS)
+
+    // Keyboard: key events (USB HID key codes). The simulator drives these from
+    // your PC's keyboard; on the board, a USB keyboard host core in the board
+    // wrapper does. (Board-neutral: this computer doesn't care where keys come from.)
+    input  wire       key_valid,  // one-clock pulse: an event
+    input  wire [7:0] key_code,   // which key (USB HID usage ID)
+    input  wire       key_down    // 1 = pressed, 0 = released
 );
 
     // ========================================================================
@@ -129,6 +138,7 @@ module system_top #(
     wire sel_io     = (cpu_addr[15:12] == 4'hD);       // $D000-$DFFF
     wire sel_video  = (cpu_addr[15:8]  == 8'hD0);      // $D000-$D0FF
     wire sel_uart   = (cpu_addr[15:8]  == 8'hD1);      // $D100-$D1FF
+    wire sel_kbd    = (cpu_addr[15:8]  == 8'hD2);      // $D200-$D2FF
     wire sel_sysctl = (cpu_addr[15:8]  == 8'hD6);      // $D600-$D6FF
 
     // A write happens at the END of a CPU cycle: only on an enabled clock.
@@ -232,13 +242,29 @@ module system_top #(
     // The video chip's read data (the chip itself is at the end of this file).
     wire [7:0] video_dout;
 
+    // ---- Keyboard controller at $D200
+    wire [7:0] kbd_dout;
+
+    keyboard keyboard (
+        .clk       (clk),
+        .reset     (reset),
+        .en        (cpu_ce),
+        .addr      (cpu_addr[5:0]),
+        .we        (bus_write & sel_kbd),
+        .din       (cpu_dout),
+        .dout      (kbd_dout),
+        .key_valid (key_valid),
+        .key_code  (key_code),
+        .key_down  (key_down)
+    );
+
     // ---- Read data selector -------------------------------------------------
     // Memories answer ONE CPU CYCLE after they see the address. So the selector
     // must also remember who was addressed one CPU cycle ago — otherwise, right
     // after the address changes, we'd route the answer from the wrong chip.
     // Like the memories, it only updates when the CPU advances (cpu_ce).
     localparam [2:0] SRC_RAM = 3'd0, SRC_ROM = 3'd1, SRC_SYS = 3'd2, SRC_UART = 3'd3, SRC_BASIC = 3'd4,
-                     SRC_VIDEO = 3'd5, SRC_NONE = 3'd7;
+                     SRC_VIDEO = 3'd5, SRC_KBD = 3'd6, SRC_NONE = 3'd7;
     reg [2:0] rd_src;
 
     always @(posedge clk) begin
@@ -248,6 +274,7 @@ module system_top #(
         else if (sel_sysctl) rd_src <= SRC_SYS;
         else if (sel_uart)   rd_src <= SRC_UART;
         else if (sel_video)  rd_src <= SRC_VIDEO;
+        else if (sel_kbd)    rd_src <= SRC_KBD;
         else if (sel_io)     rd_src <= SRC_NONE;     // unused I/O addresses
         else                 rd_src <= SRC_RAM;
     end
@@ -260,6 +287,7 @@ module system_top #(
             SRC_UART: cpu_din = uart_dout;
             SRC_BASIC: cpu_din = basic_dout;
             SRC_VIDEO: cpu_din = video_dout;
+            SRC_KBD:   cpu_din = kbd_dout;
             default:  cpu_din = 8'hFF;               // nothing there: "open bus"
         endcase
     end

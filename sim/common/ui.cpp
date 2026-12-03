@@ -5,6 +5,9 @@
 
 #include "imgui_internal.h"   // docking internals: DockBuilder, dock nodes (to size docked panels)
 
+#include <SDL.h>
+#include <set>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -259,7 +262,25 @@ void LoadSymbols(Symbols& syms, const std::string& rom_lbl, const std::string& i
     if (!syms.LoadIncludeEquates(inc_file)) std::fprintf(stderr, "note: no include file %s\n", inc_file.c_str());
 }
 
+void ForwardKeyEvent(const SDL_Event& ev, UiControls& c) {
+    static std::set<uint8_t> held;
+    if (!c.keyboard_capture) {             // lost focus: let go of everything
+        for (uint8_t k : held) c.key_events.emplace_back(k, false);
+        held.clear();
+        return;
+    }
+    if ((ev.type != SDL_KEYDOWN && ev.type != SDL_KEYUP) || ev.key.repeat) return;   // (the chip repeats)
+    const int code = ev.key.keysym.scancode;   // SDL scancode = USB HID usage ID
+    if (code <= 0 || code > 255) return;
+    const bool down = ev.type == SDL_KEYDOWN;
+    if (down) held.insert(uint8_t(code));
+    else held.erase(uint8_t(code));
+    c.key_events.emplace_back(uint8_t(code), down);
+}
+
 StopEvent ApplyRequests(Machine& m, UiControls& c) {
+    for (const auto& [code, down] : c.key_events) m.Key(code, down);
+    c.key_events.clear();
     for (const auto& [addr, value] : c.pokes) m.Poke(addr, value);
     c.pokes.clear();
     m.Serial().flow_control = c.serial_flow_control;
@@ -922,14 +943,22 @@ static void DrawTerminalBody(const UiSnapshot& s, Terminal& term, UiControls& c)
 // pixel columns would be 1 screen pixel wide and others 2: uneven letters.
 // "Fit" picks the biggest whole number that fits the panel (or shrinks
 // smoothly if even 1x doesn't fit).
+static bool g_focus_monitor = false;
+void FocusMonitorPanel() { g_focus_monitor = true; }
+
 void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bool paused_live, UiControls& c) {
     if (!c.show_monitor) return;
+    if (g_focus_monitor) {
+        ImGui::SetNextWindowFocus();
+        g_focus_monitor = false;
+    }
     ImGui::SetNextWindowSize(ImVec2(Px(680), Px(560)), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(kMonitorWin, &c.show_monitor, ImGuiWindowFlags_NoScrollbar)) {
         ImGui::End();
         return;
     }
     ImGuiWindow* win = ImGui::GetCurrentWindow();
+    c.keyboard_capture = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     const ImVec2 start_avail = ImGui::GetContentRegionAvail();
     const ImVec2 decoration(win->Size.x - start_avail.x, win->Size.y - start_avail.y);   // borders, padding
     const MonitorStatus& st = s.monitor;
@@ -944,6 +973,9 @@ void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bo
             c.fit_monitor_request = (k != 0);
         }
     }
+    ImGui::SameLine(0, Px(20));
+    if (c.keyboard_capture) ImGui::TextColored(kGreen, "KEYBOARD: your keys go to the Mirage 64");
+    else ImGui::TextDisabled("(click the screen to type on it)");
     ImGui::SameLine(0, Px(20));
     if (paused_live && st.state == MonitorStatus::Locked) {
         const bool visible = s.beam_x >= 0 && s.beam_x < w && s.beam_y >= 0 && s.beam_y < h;
@@ -989,6 +1021,8 @@ void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bo
                     IM_COL32(80, 160, 255, 255));
         dl->AddText(ImVec2(m.x - ts.x * 0.5f, m.y - ts.y * 0.5f), IM_COL32(80, 160, 255, 255), msg);
     }
+    if (c.keyboard_capture)                                           // a green frame: keys go here
+        dl->AddRect(ImVec2(pos.x - 2, pos.y - 2), ImVec2(end.x + 2, end.y + 2), IM_COL32(80, 220, 110, 255), 0.0f, 0, 2.0f);
     ImGui::Dummy(ImVec2(std::max(size.x, avail.x - 1), size.y));     // tells the scroll area how big we are
     ImGui::EndChild();
 

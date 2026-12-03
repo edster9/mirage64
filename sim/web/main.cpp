@@ -61,7 +61,11 @@ static void Frame(void* arg) {
     Machine& m = *a.machine;
 
     SDL_Event ev;
-    while (SDL_PollEvent(&ev)) ImGui_ImplSDL2_ProcessEvent(&ev);
+    while (SDL_PollEvent(&ev)) {
+        ImGui_ImplSDL2_ProcessEvent(&ev);
+        ForwardKeyEvent(ev, a.controls);           // monitor panel focused: keys -> the Mirage 64
+    }
+    { SDL_Event none{}; ForwardKeyEvent(none, a.controls); }   // focus gone: release held keys
 
     // The canvas fills the browser window (CSS in shell.html): follow its size.
     double css_w = 0, css_h = 0;

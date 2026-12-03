@@ -16,13 +16,26 @@
 ;
 ;   scr_init   set up the chip and clear the screen (power-on)
 ;   scr_out    print the character in A                    (A, X, Y kept)
+;              also understands CH_LEFT/RIGHT/UP/DOWN ($1C-$1F) and CH_HOME ($13)
 ;   scr_clear  clear the screen, cursor home                (A, X, Y lost)
+;   scr_point  point port 1 at screen row A, column X, stepping 2 bytes:
+;              then each read of VID_DATA1 gives the next CHARACTER on that
+;              row (the screen editor reads lines back this way)
+;   scr_linked A = screen row -> A = nonzero if that row CONTINUES the row
+;              above (a long line that wrapped)                  (X lost)
+;   scr_row, scr_col, scr_cols, scr_scroll: cursor, screen width, scroll
+;
+; Line links (the C64 has the same table): a line longer than the screen is
+; wide wraps onto the next row. One flag per map row remembers "this row is
+; the continuation of the one above", so the screen editor can read the whole
+; line back. Indexed by MAP row, so hardware scrolling doesn't disturb it.
 ; ============================================================================
 
 .setcpu "6502"
 .include "mirage64.inc"
 
-.export scr_init, scr_out, scr_clear
+.export scr_init, scr_out, scr_clear, scr_point, scr_linked
+.exportzp scr_row, scr_col, scr_cols, scr_scroll
 
 .segment "KZP": zeropage
 scr_col:    .res 1              ; cursor column (= scr_cols: waiting to wrap)
@@ -30,6 +43,9 @@ scr_row:    .res 1              ; cursor row on the screen, 0..29
 scr_scroll: .res 1              ; our copy of the chip's SCROLL register
 scr_cols:   .res 1              ; 80 or 40 (follows the chip's MODE register)
 scr_char:   .res 1              ; the character being printed
+
+.segment "KBSS"
+scr_links:  .res 32             ; per map row: $FF = continues the row above, 0 = starts a line
 
 .segment "KERNEL"
 
@@ -62,9 +78,11 @@ scr_clear:
         sta scr_col
         jmp set_cursor
 
-; Fill map row X (0..31) with spaces in the current color.          (X kept)
+; Fill map row X (0..31) with spaces in the current color; a fresh row starts
+; a new line (link cleared).                                       (X kept)
 clear_maprow:
         lda #0
+        sta scr_links,x
         sta VID_ADDR1_L
         stx VID_ADDR1_M          ; row X: video address X*256
         lda #VID_INCR_1
@@ -104,7 +122,9 @@ put:    lda VID_MODE            ; 80 or 40 columns? (a program may have switched
 @w:     sta scr_cols
 
         lda scr_char
-        cmp #CR
+        cmp #' '
+        bcs @printable
+        cmp #CR                 ; ---- control characters ----
         beq @cr
         cmp #LF
         beq @lf
@@ -112,16 +132,24 @@ put:    lda VID_MODE            ; 80 or 40 columns? (a program may have switched
         beq @bs
         cmp #FF
         beq @ff
-        cmp #' '
-        bcc @done               ; other control characters: ignore
+        cmp #CH_HOME
+        beq @home
+        cmp #CH_LEFT
+        bcc @ret                ; other control characters: ignore
+        jmp @move               ; $1C-$1F: cursor keys
+@ret:   rts
+@printable:
         cmp #DEL
-        beq @done
+        beq @ret
 
         ; ---- A printable character (32-126 and 128-255: the whole font) ----
         lda scr_col
         cmp scr_cols
         bcc @here
-        jsr newline             ; the previous character filled the line: wrap now
+        jsr newline             ; the previous character filled the line: wrap now,
+        jsr cursor_maprow       ; and mark the new row as that line's continuation
+        lda #$FF
+        sta scr_links,x
 @here:  jsr point_at_cursor
         lda scr_char
         sta VID_DATA1
@@ -140,6 +168,42 @@ put:    lda VID_MODE            ; 80 or 40 columns? (a program may have switched
         dec scr_col
         jmp set_cursor
 @ff:    jmp scr_clear
+@home:  lda #0
+        sta scr_row
+        sta scr_col
+        jmp set_cursor
+@move:  cmp #CH_RIGHT
+        bcc @left
+        beq @right
+        cmp #CH_UP
+        beq @up
+        ; ---- down: at the bottom, scroll (keeping the column) ----
+        lda scr_row
+        cmp #SCREEN_ROWS - 1
+        bcc @down1
+        lda scr_col
+        pha
+        jsr newline
+        pla
+        sta scr_col
+        jmp set_cursor
+@down1: inc scr_row
+        jmp set_cursor
+@up:    lda scr_row
+        beq @done
+        dec scr_row
+        jmp set_cursor
+@left:  lda scr_col
+        beq @done
+        dec scr_col
+        jmp set_cursor
+@right: ldx scr_cols
+        dex
+        cpx scr_col
+        beq @done
+        bcc @done
+        inc scr_col
+        jmp set_cursor
 @done:  rts
 
 ; Why "wrap pending"? After a character in the last column we DON'T move to
@@ -158,6 +222,9 @@ newline:
         cmp #SCREEN_ROWS - 1
         bcs @scroll
         inc scr_row
+        jsr cursor_maprow       ; a new line starts here (until a wrap says otherwise)
+        lda #0
+        sta scr_links,x
         rts
 @scroll:                        ; first clear the map row just below the screen
         lda scr_scroll          ; (hidden: the map has 32 rows, the screen shows 30) ...
@@ -172,6 +239,37 @@ newline:
         and #31
         sta scr_scroll
         sta VID_SCROLL
+        rts
+
+; X = the map row the cursor's screen row is shown from.
+cursor_maprow:
+        lda scr_row
+        clc
+        adc scr_scroll
+        and #31
+        tax
+        rts
+
+; scr_linked: A = screen row -> A = the row's link flag ($FF: continues above).
+scr_linked:
+        clc
+        adc scr_scroll
+        and #31
+        tax
+        lda scr_links,x
+        rts
+
+; scr_point: port 1 -> screen row A, column X, step 2 (characters only).
+scr_point:
+        clc
+        adc scr_scroll          ; screen row -> map row
+        and #31
+        sta VID_ADDR1_M
+        txa
+        asl
+        sta VID_ADDR1_L
+        lda #VID_INCR_2         ; skip the color bytes
+        sta VID_ADDR1_H
         rts
 
 ; ADDR = the cell under the cursor, stepping 1 byte at a time.

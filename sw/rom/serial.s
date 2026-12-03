@@ -17,8 +17,8 @@
 .setcpu "6502"
 .include "mirage64.inc"
 
-.export chrin, chrout, chkin, crlf, prbyte, prhex, puts, ser_out
-.import scr_out
+.export ser_chkin, ser_out, crlf, prbyte, prhex, puts
+.import chrout                  ; the console's (screen + serial): see console.s
 
 .segment "KZP": zeropage
 str_ptr: .res 2                 ; puts: where the string is
@@ -26,31 +26,17 @@ str_ptr: .res 2                 ; puts: where the string is
 .segment "KERNEL"
 
 ; ----------------------------------------------------------------------------
-; chrin: wait for a byte from the serial port; return it in A.   (X, Y kept)
+; ser_chkin: is a byte waiting at the serial port? If so C = 1 and A = the
+; byte (taken out of the FIFO); if not C = 0. Never waits.        (X, Y kept)
+; (Phase 6: the console, console.s, combines this with the keyboard.)
 ; ----------------------------------------------------------------------------
-chrin:  bit UART_STATUS         ; N = bit 7 = RX_READY
-        bpl chrin               ; N = 0: nothing yet, ask again
-        lda UART_DATA           ; take the byte (this removes it from the FIFO)
-        rts
-
-; ----------------------------------------------------------------------------
-; chkin: is a byte waiting? If so C = 1 and A = the byte; if not C = 0.
-; Never waits — for "press any key to stop" checks.               (X, Y kept)
-; ----------------------------------------------------------------------------
-chkin:  clc
+ser_chkin:
+        clc
         bit UART_STATUS
         bpl @none
         lda UART_DATA
         sec
 @none:  rts
-
-; ----------------------------------------------------------------------------
-; chrout: print the byte in A on the console = the serial port AND the screen
-; (Phase 5). Everything the kernel, the monitor and BASIC print comes here.
-;                                                               (A, X, Y kept)
-; ----------------------------------------------------------------------------
-chrout: jsr ser_out
-        jmp scr_out
 
 ; ----------------------------------------------------------------------------
 ; ser_out: send the byte in A to the serial port only.          (A, X, Y kept)

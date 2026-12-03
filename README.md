@@ -17,6 +17,7 @@ make synth                             # would it fit/build on a Gowin FPGA?
 make test                              # all PASS/FAIL tests: the three below
 make test-cpu                          # Klaus Dormann's 6502 functional test
 make test-video                        # the video chip: every pixel vs. a reference renderer
+make test-keyboard                     # keyboard controller, kernel driver, screen editor
 make test-serial                       # BASIC, monitor, serial port: FIFO, flow control, baud tolerance
 make wave                              # record every signal -> build/wave/capture.fst (gtkwave)
 make schematic MODULE=sysctl           # draw a module's circuit -> build/schematics/*.svg
@@ -39,7 +40,8 @@ After cloning, fetch the GUI library: `git submodule update --init`.
 ## It boots into Microsoft BASIC, on its own screen
 
 The VGA monitor panel shows the Mirage 64's screen: 80×30 text from its VERA-style video chip (40 columns: `POKE 53256,1`).
-Everything also goes to the serial terminal, where you type (until the keyboard arrives in Phase 6).
+**Click the screen to type on it:** your PC keyboard becomes the Mirage 64's keyboard, with a C64-style screen editor
+(cursor up into a LIST, change a line, press Enter). The serial terminal still works too.
 
 ```
 MIRAGE 64 BASIC V1.0
