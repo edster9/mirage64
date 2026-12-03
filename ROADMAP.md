@@ -22,7 +22,7 @@ interpreter port.
  │  system_top.v  — "the motherboard"                                        │
  │   6502 CPU · RAM/ROM · address decode · video · keyboard · sound · SPI ·  │
  │   UART · timers                                                           │
- └──────── pins: clk, reset, vga_r/g/b/hs/vs, ps2_clk/data, spi_*, uart, ────┘
+ └──────── pins: clk, reset, vga_r/g/b/hs/vs, usb d+/d-, sdram_*, spi_*, uart ┘
            audio_pwm/pcm, leds
                                   │
  ┌──────────────── C++ harness ("the lab bench"), not hardware ─────────────┐
@@ -62,9 +62,13 @@ the same place.
   the CPU runs on a clock-enable set by the software SPEED register `$D601`: 0 = 3.15 MHz (power-on), 1 = 6.29, 2 = 12.6,
   3 = 25.2 MHz. Power-of-two dividers keep a whole number of CPU cycles per character cell and per scanline.
 - **Video:** split into two layers:
-  1. **Video generator** (*what* is drawn): how video memory, characters and colors become a stream of pixels. Column count
-     (40 like the C64, or 80), the color-attribute scheme (C64-style color RAM, Apple II-style, or our own), and bitmap modes
-     are **a big discussion for Phase 5**.
+  1. **Video generator** (*what* is drawn). **Decided 2026-12-02 (Phase 5 discussion):** a **VERA-style video chip**
+     (like the Commander X16's) with its **own 128 KB of video memory behind registers** in the I/O page (ADDRESS +
+     auto-incrementing DATA ports), so video costs the 6502 no address space. A 256-entry palette, each entry any of 4,096
+     colors (RGB444). Text first: **80×30** with an 8×16 font (power-on), **40×30** switchable. Later (Phase 10): bitmap
+     and tile layers, two layers, sprites, smooth scrolling, raster interrupts. On hardware the video memory lives in the
+     **SDRAM module**; the video chip fetches each scanline ahead into a line buffer, so it never needs instant memory.
+     In simulation the memory behind that interface is idealized; the real SDRAM controller comes with the hardware phase.
   2. **Output encoder** (*how the signal leaves the chip*): **VGA timing first** (640×480@60; retro resolutions such as 320×200
      are pixel-doubled inside it). It is the easiest signal to decode in software, it matches modern monitors, and the same
      timing drives HDMI/DVI on the Tang Nano 20K. A **composite (NTSC) encoder** is an optional later module whose signal the
@@ -78,14 +82,15 @@ the same place.
 | `$0100–$01FF` | 256 B | Stack |
 | `$0200–$9FFF` | ~39.5K | RAM (BASIC program space) |
 | `$A000–$BFFF` | 8K | BASIC ROM, *switchable to RAM underneath* |
-| `$C000–$CFFF` | 4K | Video RAM window (layout decided in Phase 5) |
-| `$D000–$DFFF` | 4K | I/O: `$D0xx` video regs · `$D1xx` UART · `$D2xx` keyboard · `$D3xx` timers/IRQ · `$D4xx` sound · `$D5xx` SPI/SD · `$D6xx` banking/system |
+| `$C000–$CFFF` | 4K | RAM (video memory is NOT here: it's behind the video chip's ports) |
+| `$D000–$DFFF` | 4K | I/O: `$D0xx` video chip · `$D1xx` UART · `$D2xx` keyboard controller · `$D3xx` timers/IRQ · `$D4xx` sound · `$D5xx` SPI/SD · `$D6xx` banking/system |
 | `$E000–$FFFF` | 8K | Kernel ROM (I/O routines, screen editor, vectors), *switchable to RAM* |
 
   There is 64K of physical RAM, and the ROMs overlay it, as on the C64. Turning off the BASIC and kernel ROMs frees roughly 48K of
   contiguous RAM for the Zork interpreter.
-- **FPGA budget:** 64K RAM + 16K ROM + 4K VRAM + a 4K font is about 88 KB (~700 Kbit) of block RAM. It should fit on the
-  Nano 20K and Primer 25K. The Nano 9K would need its PSRAM. We'll confirm with yosys as we go.
+- **FPGA budget:** the Primer 25K has 56 block RAMs (~126 KB). After Phase 4, 42 are used (64K RAM, two 8K ROMs, UART
+  FIFOs). Video memory (128 KB) and banked RAM therefore live in the **SDRAM module** (decided: the user will buy it);
+  block RAM keeps the fonts, line buffers, palette and sprite tables.
   *Measured in Phase 2:* 64K RAM + 8K ROM = 36 of the Nano 20K's 46 block RAMs, so 10 remain for video and fonts.
 
 ## Software sources (all freely licensed)
@@ -153,15 +158,20 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   overlap inherited from the W65C816SXB port (made `FRE()` hang). 42 of 56 BSRAM.
 
 ### Phase 5 — Text video
-- **Design discussion first:** 40 vs 80 columns, the color scheme (C64 color RAM vs Apple II vs our own), and video memory
-  layout and size.
-- Dual-port text VRAM, font ROM, colors, hardware cursor.
+- *Discussion done (2026-12-02):* VERA-style video chip, 128 KB video memory behind ports, 256-color palette from 4,096,
+  80×30 text (8×16 font) at power-on, 40×30 switchable. See the overview above.
+- Video chip registers at `$D0xx`, text layer (character + color byte per cell), redefinable font, palette, border,
+  hardware cursor, hardware scrolling.
 - Kernel screen driver: print, scroll, cursor movement, clear screen.
 - Send BASIC output to the screen.
 - ✅ BASIC banner and `READY.` on the virtual VGA monitor.
 
 ### Phase 6 — Keyboard
-- PS/2 receiver in Verilog. The harness turns host key presses into real PS/2 serial frames on `ps2_clk` and `ps2_data`.
+- **Decided 2026-12-02: a USB keyboard** on the Primer 25K dock's USB-A port (USB 1.1 host in the FPGA, using an
+  open-source USB HID host core wrapped like the UART and CPU). Frees a PMOD; mouse/gamepad possible later.
+- The 6502 sees a **keyboard controller** at `$D2xx` (key-event FIFO + modifier state), independent of USB or PS/2.
+- USB needs its own exact 12 MHz clock domain: decide in this phase how to simulate it without slowing the lab bench
+  (likely: the USB wire protocol tested in its own test bench).
 - Kernel: scan code → ASCII, key buffer, a screen editor like the C64's (move the cursor anywhere and press Enter on a line).
 - Optional: an on-screen virtual keyboard in the web version.
 - ✅ Type programs directly on the computer; serial is now optional.
@@ -177,7 +187,7 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - Kernel: block read/write, then a simple filesystem (start custom or raw; maybe FAT16 later).
 - BASIC `LOAD` / `SAVE` / `DIR`.
 - ✅ Save a BASIC program, reset, load it back.
-- (The Tang Nano 20K has a microSD slot, so this carries straight over to hardware.)
+- On hardware: Sipeed **PMOD_TF-CARD** on PMOD 2 (the Primer 25K dock has no SD slot).
 
 ### Phase 9 — Sound chip
 - It must be a **real sound chip in Verilog** (it produces samples on output pins), so the FPGA version makes real sound.
@@ -188,12 +198,15 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   - Choice: write our own SID-like chip (best for learning) or study and adapt an existing open one (e.g., Dag Lem's
     reDIP-SID project; check its license).
   - Alternatives: an AY-3-8910/YM2149-style programmable sound generator, used in many arcade boards, the ZX Spectrum and MSX.
-- Simulator → SDL audio / WebAudio. On FPGA → PWM or I2S.
+- Simulator → SDL audio / WebAudio. On FPGA → **audio over HDMI** (PMOD_DVI carries picture and sound), so no separate
+  sound board is needed; PMOD 3 stays available for an optional analog sound board.
 - ✅ Plays a tune, ideally a real C64/arcade-era track.
 
 ### Phase 10 — Timers, interrupts, graphics
 - Timer with IRQ (a clock that ticks 60 times a second), vsync interrupt.
-- Bitmap graphics mode, color palette, maybe a few hardware sprites.
+- Video chip, part 2 (VERA-style): bitmap and tile layers, two layers, hardware sprites, smooth scrolling, raster
+  interrupts.
+- Banked RAM from the SDRAM module (X16-style window), e.g. for Zork story files.
 - ✅ A small game or demo in BASIC or assembly.
 
 ### Phase 11 — Zork
@@ -212,11 +225,13 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   | Function | Module | Connector on the dock | `system_top` pins |
   |---|---|---|---|
   | **Video (primary)** | Sipeed **PMOD_DVI** (HDMI socket, driven by TMDS) | **PMOD 1** | `vga_r/g/b`, `vga_hsync`, `vga_vsync` → TMDS encoder in the wrapper |
-  | Video (option) | Digilent **PmodVGA** (RGB444 resistor DAC + VGA socket) | PMOD 1 + 2 (two ports) | the same pins, wired straight through |
-  | Keyboard | Digilent **PmodPS2** (PS/2 socket) | **PMOD 2** | `ps2_clk`, `ps2_data` (Phase 6) |
-  | Serial console | the board's USB-C port, if its debugger chip bridges a UART to FPGA pins (*to verify*); else a 3.3 V USB-serial adapter **with RTS/CTS** on the header (needed for pasting programs) | — / 2×20 header | `uart_rx`, `uart_tx` (Phase 3), `uart_rts_n` (Phase 4) |
-  | (free) | e.g. USB, TF card | PMOD 3 | later |
-  | SD card, audio, … | breakouts | 2×20 header | later |
+  | Video (option) | Digilent **PmodVGA** (RGB444 resistor DAC + VGA socket) | PMOD 1 + 2 (two ports; would displace the SD card) | the same pins, wired straight through |
+  | Video memory + banked RAM | Sipeed **SDRAM module** (2 × 32 MB, 16-bit) | **2×20 header** | `sdram_*` (decided 2026-12-02) |
+  | Keyboard | **USB keyboard** | dock **USB-A** port (to verify: wired to FPGA pins) | `usb_dp`, `usb_dn` (Phase 6) |
+  | SD card | Sipeed **PMOD_TF-CARD** | **PMOD 2** | `sd_*` (Phase 8) |
+  | Sound | over **HDMI** (PMOD_DVI) | PMOD 1 | (Phase 9) |
+  | Serial console | the board's USB-C port, if its debugger chip bridges a UART to FPGA pins (*to verify*); else a 3.3 V USB-serial adapter **with RTS/CTS** on PMOD 3 (needed for pasting programs) | — / PMOD 3 | `uart_rx`, `uart_tx` (Phase 3), `uart_rts_n` (Phase 4) |
+  | (free) | optional analog sound board, or a USB-serial adapter with RTS/CTS | PMOD 3 | later |
   | Reset, switches, LEDs | dock buttons / onboard LEDs | — | `reset`, `sw`, `leds` (mapped as available) |
 
 - **Keep the design open for both video options:** `system_top` always produces board-neutral VGA-style signals (pixel
@@ -227,8 +242,9 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   - Each has its own `.cst` pin file. `system_top.v` never changes.
   - To verify when we get there: open-source toolchain (nextpnr-himbaechel/gowin_pack) support for the GW5A's
     serializer (OSER10) and LVDS output buffers needed by DVI.
-- Check before buying/plugging: PS/2 keyboard supply voltage (PmodPS2 runs from the board's 3.3 V or an external supply;
-  some older keyboards need 5 V); PmodVGA pin order if used (Digilent revisions differ).
+- Check before buying/plugging: the SDRAM module's pinout against the dock (Sipeed notes it is not MiSTer-SDRAM
+  compatible); a plain "boot protocol" USB keyboard (some gaming keyboards / built-in hubs are fussy); PmodVGA pin order
+  if used (Digilent revisions differ).
 - Other FPGA boards maybe later. Each would just be another wrapper in `boards/`.
 - ✅ The same computer runs Zork on a real monitor with a real keyboard.
 
