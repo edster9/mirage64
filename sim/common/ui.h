@@ -51,6 +51,13 @@ struct UiControls {
     // Video
     bool show_live_frame = true;  // when paused: show the half-drawn frame + beam
 
+    // Lab bench layout (remembered in the layout file)
+    int video_scale = 2;          // VGA monitor: 1, 2, 3 = whole-number scale; 0 = fit the panel
+    float ui_scale = 1.0f;        // interface size (text and widgets): 1.0 = 100%
+    bool show_monitor = true, show_terminal = true, show_board = true, show_cpu = true, show_tools = true;
+    bool fit_monitor_request = false;   // one-shot: size the monitor panel to the picture
+    bool reset_layout = false;          // one-shot: View > Reset layout
+
     // Serial terminal
     std::string serial_in;        // one-shot: typed/pasted bytes to send to the Mirage 64
     bool serial_flow_control = true;   // the adapter obeys the Mirage 64's RTS ("pause!") wire
@@ -111,15 +118,29 @@ void DrawCpuPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms);
 void DrawToolsPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms);   // tabs
 // Select a Tools tab from code (0 Memory, 1 History, 2 Logic analyzer, 3 Breakpoints).
 void SelectToolsTab(int tab);
-// The "screens" the Mirage 64 is plugged into, as tabs:
-//   Serial terminal — talks to the UART; what you type goes into c.serial_in
-//   VGA monitor     — `texture` holds the picture (w x h), shown scaled to fit, 4:3.
-//                     When paused with "show frame in progress", a crosshair marks the beam.
-void DrawScreenPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bool paused_live, Terminal& term,
-                     UiControls& c);
-// Select a screen tab from code (0 Serial terminal, 1 VGA monitor).
-void SelectScreenTab(int tab);
+// The VGA monitor: `texture` holds the picture (w x h), drawn at c.video_scale.
+// When paused with "show frame in progress", a crosshair marks the beam.
+void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bool paused_live, UiControls& c);
+// The serial terminal: talks to the UART; what you type goes into c.serial_in.
+void DrawTerminalPanel(const UiSnapshot& s, Terminal& term, UiControls& c);
 
-// Recommended window size, and panel arrangement for it.
-constexpr int kWindowW = 1400, kWindowH = 900;
-void SetDefaultLayout(float window_w, float window_h);
+// ---- Window, layout and settings --------------------------------------------------
+// Where the main (SDL) window was, so the next start can put it back.
+struct WindowPlacement {
+    bool valid = false;            // false = nothing saved yet
+    int x = 0, y = 0, w = 0, h = 0;
+    bool maximized = false;
+};
+// Docking on, dark style, the two fonts. Call once after ImGui::CreateContext().
+void InitUiStyle();
+// Interface size (1.0 = 100%). Call every frame before NewFrame (cheap if unchanged).
+void ApplyUiScale(float scale);
+// A first guess for the interface size from the screen height (1080 lines = 100%).
+float SuggestedUiScale(int display_h);
+// Save/load our settings (video scale, interface size, window placement, ...)
+// as a [Mirage64][Settings] section of Dear ImGui's layout file.
+void InstallSettingsHandler(UiControls* c, WindowPlacement* w);
+// The menu bar (View, Video) and the dock space all panels live in; builds the
+// default arrangement on first run and on View > Reset layout. Call each frame
+// after NewFrame, before the panels.
+void DrawMainMenuAndDockspace(UiControls& c);

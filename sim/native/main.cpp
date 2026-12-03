@@ -29,14 +29,17 @@
 // Developer option (runs the real GUI, saves the whole window as a picture):
 //   SDL_VIDEODRIVER=offscreen mirage64 --ui-shot out.ppm [--ui-frames N]
 //        [--ui-tab 0..3] [--ui-break ADDR] [--ui-span N]
-//        [--ui-screen 0..1] [--ui-type TEXT] [--ui-type-frame N]   (TEXT: "\n" = Enter)
+//        [--ui-type TEXT] [--ui-type-frame N] [--ui-size WxH] [--ui-scale 1.5]   (TEXT: "\n" = Enter)
 // ============================================================================
 
 #include <SDL.h>
 
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -213,7 +216,8 @@ int main(int argc, char** argv) {
     if (handled) return rc;
 
     std::string ui_shot;
-    int ui_frames = 60, ui_tab = -1, ui_span = 0, ui_screen = -1, ui_type_frame = 0;
+    int ui_frames = 60, ui_tab = -1, ui_span = 0, ui_type_frame = 0, ui_w = 1600, ui_h = 1000;
+    float ui_scale = 1.0f;
     long ui_break = -1;
     std::string ui_type;
     for (int i = 1; i + 1 < argc; ++i) {
@@ -223,23 +227,68 @@ int main(int argc, char** argv) {
         else if (a == "--ui-tab") ui_tab = std::stoi(argv[++i]);
         else if (a == "--ui-break") ui_break = std::stol(argv[++i], nullptr, 16);
         else if (a == "--ui-span") ui_span = std::stoi(argv[++i]);
-        else if (a == "--ui-screen") ui_screen = std::stoi(argv[++i]);
         else if (a == "--ui-type") ui_type = argv[++i];
         else if (a == "--ui-type-frame") ui_type_frame = std::stoi(argv[++i]);
+        else if (a == "--ui-size") std::sscanf(argv[++i], "%dx%d", &ui_w, &ui_h);
+        else if (a == "--ui-scale") ui_scale = std::stof(argv[++i]);
     }
     // "\n" typed on a shell command line arrives as backslash + n: make it Enter.
     for (size_t p; (p = ui_type.find("\\n")) != std::string::npos;) ui_type.replace(p, 2, "\n");
+    const bool dev_shot = !ui_shot.empty();
 
-    // ---- Window + renderer (WSLg shows it as a normal Windows window) ------
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+
+    // ---- Settings: Dear ImGui's layout file + our own section in it -------------
+    // ~/.config/mirage64/layout.ini (per user, outside the project). Screenshots
+    // made with --ui-shot use the defaults instead, so they come out the same every time.
+    UiControls controls;
+    WindowPlacement placement;
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    InitUiStyle();
+    InstallSettingsHandler(&controls, &placement);
+    static std::string ini_path;
+    if (!dev_shot) {
+        const char* xdg = std::getenv("XDG_CONFIG_HOME");
+        const char* home = std::getenv("HOME");
+        const std::string dir = (xdg && *xdg) ? std::string(xdg) + "/mirage64"
+                                              : std::string(home ? home : ".") + "/.config/mirage64";
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        ini_path = dir + "/layout.ini";
+        ImGui::LoadIniSettingsFromDisk(ini_path.c_str());   // fills `controls` and `placement` too
+        ImGui::GetIO().IniFilename = ini_path.c_str();      // saved a few seconds after changes, and at exit
+    } else {
+        ImGui::GetIO().IniFilename = nullptr;
+    }
+
+    // ---- Window + renderer (WSLg shows it as a normal Windows window) ------
+    // First run: 90% of the screen, interface size guessed from the screen height.
+    // After that: wherever (and however big) you left it.
+    SDL_Rect usable{0, 0, 1600, 1000};
+    SDL_GetDisplayUsableBounds(0, &usable);
+    int win_x = SDL_WINDOWPOS_CENTERED, win_y = SDL_WINDOWPOS_CENTERED, win_w, win_h;
+    Uint32 win_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+    if (dev_shot) {
+        win_w = ui_w;
+        win_h = ui_h;
+        controls.ui_scale = ui_scale;
+    } else if (placement.valid) {
+        win_x = placement.x;
+        win_y = placement.y;
+        win_w = std::min(placement.w, usable.w);
+        win_h = std::min(placement.h, usable.h);
+        if (placement.maximized) win_flags |= SDL_WINDOW_MAXIMIZED;
+    } else {
+        win_w = usable.w * 9 / 10;
+        win_h = usable.h * 9 / 10;
+        controls.ui_scale = SuggestedUiScale(usable.h);
+    }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");   // crisp, blocky pixels when scaled
-    const int win_w = kWindowW, win_h = kWindowH;
-    SDL_Window* window = SDL_CreateWindow("Mirage 64 — lab bench", SDL_WINDOWPOS_CENTERED,
-                                          SDL_WINDOWPOS_CENTERED, win_w, win_h,
-                                          SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    SDL_Window* window = SDL_CreateWindow("Mirage 64 — lab bench", win_x, win_y, win_w, win_h, win_flags);
     SDL_Renderer* renderer =
         SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!window || !renderer) {
@@ -252,13 +301,8 @@ int main(int argc, char** argv) {
     SDL_Texture* screen = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
                                             SDL_TEXTUREACCESS_STREAMING, tex_w, tex_h);
 
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGui::GetIO().IniFilename = nullptr;
-    ImGui::StyleColorsDark();
     ImGui_ImplSDL2_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer2_Init(renderer);
-    SetDefaultLayout(float(win_w), float(win_h));
 
     // Names for the debugger (labels from the linker + hardware registers).
     Symbols syms;
@@ -268,11 +312,9 @@ int main(int argc, char** argv) {
     Shared sh;
     std::thread sim(SimThread, std::ref(sh), std::cref(syms), argc, argv);
 
-    UiControls controls;
     if (ui_break >= 0) controls.stops.breakpoints.push_back(uint16_t(ui_break));
     if (ui_span > 0) controls.la_span = ui_span;
     if (ui_tab >= 0) SelectToolsTab(ui_tab);
-    if (ui_screen >= 0) SelectScreenTab(ui_screen);
     Terminal term;
     int frame_count = 0;
     UiSnapshot snap;
@@ -362,11 +404,23 @@ int main(int argc, char** argv) {
             SDL_UpdateTexture(screen, nullptr, frame.data(), tex_w * 4);
         }
 
+        // Remember where the window is (saved with the layout).
+        const Uint32 wflags = SDL_GetWindowFlags(window);
+        placement.maximized = (wflags & SDL_WINDOW_MAXIMIZED) != 0;
+        if (!placement.maximized && !(wflags & SDL_WINDOW_MINIMIZED)) {
+            SDL_GetWindowPosition(window, &placement.x, &placement.y);
+            SDL_GetWindowSize(window, &placement.w, &placement.h);
+            placement.valid = true;
+        }
+
+        ApplyUiScale(controls.ui_scale);
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
-        DrawScreenPanel(ImTextureID(intptr_t(screen)), tex_w, tex_h, snap,
-                        !controls.running && controls.show_live_frame, term, controls);
+        DrawMainMenuAndDockspace(controls);
+        DrawMonitorPanel(ImTextureID(intptr_t(screen)), tex_w, tex_h, snap,
+                         !controls.running && controls.show_live_frame, controls);
+        DrawTerminalPanel(snap, term, controls);
         DrawBoardPanel(controls, snap);
         DrawCpuPanel(controls, snap, &syms);
         DrawToolsPanel(controls, snap, &syms);
@@ -377,7 +431,9 @@ int main(int argc, char** argv) {
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer);
         ++frame_count;
         if (!ui_shot.empty() && frame_count >= ui_frames) {
-            SaveWindowShot(renderer, win_w, win_h, ui_shot);
+            int out_w = 0, out_h = 0;
+            SDL_GetRendererOutputSize(renderer, &out_w, &out_h);
+            SaveWindowShot(renderer, out_w, out_h, ui_shot);
             quit = true;
         }
         SDL_RenderPresent(renderer);   // waits for the display refresh (vsync)

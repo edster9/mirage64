@@ -163,6 +163,7 @@ VL_DEFINES  := -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=
 #  Linux headers happen to pull it in indirectly, Emscripten's don't.)
 EM_FLAGS    = -O3 -flto -std=c++17 -include cstdint $(VL_DEFINES) -I$(WEB)/vobj -I$(VL_INC) -I$(VL_INC)/vltstd \
               -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends -sUSE_SDL=2 -sALLOW_MEMORY_GROWTH=1 \
+              '-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$$stringToNewUTF8,$$UTF8ToString' \
               --embed-file $(SW_BUILD)/rom.hex@/rom.hex --embed-file $(SW_BUILD)/basic.hex@/basic.hex \
               --embed-file $(SW_BUILD)/rom.lbl@/rom.lbl \
               --embed-file sw/include/mirage64.inc@/mirage64.inc

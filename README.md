@@ -24,6 +24,17 @@ make web && make serve                 # browser version at http://localhost:806
 
 After cloning, fetch the GUI library: `git submodule update --init`.
 
+## The lab bench window
+
+- **Panels:** VGA monitor, Serial terminal, Mirage 64 board, 6502 CPU, Tools. Drag a panel's tab to rearrange: dock it beside
+  another, stack it as a tab, or let it float. Close one with its ×, bring it back from **View**.
+- **Video scale:** 1x / 2x / 3x / Fit (in the monitor's toolbar or the **Video** menu). Whole-number scales keep every VGA pixel
+  a crisp square; picking one resizes the monitor panel to fit the picture.
+- **View > Interface size:** 100%–250% (text and widgets). On first start it's guessed from your screen height.
+- **Everything is remembered:** layout, window size/position, scales, settings in `~/.config/mirage64/layout.ini`
+  (the browser version: in the browser's localStorage). **View > Reset layout** brings back the default arrangement;
+  deleting the file resets everything.
+
 ## It boots into Microsoft BASIC
 
 ```

@@ -15,6 +15,7 @@
 
 #include <SDL.h>
 #include <emscripten.h>
+#include <emscripten/html5.h>
 
 #include <algorithm>
 #include <chrono>
@@ -28,6 +29,14 @@
 using Clock = std::chrono::steady_clock;
 using Seconds = std::chrono::duration<double>;
 
+// The layout (panel arrangement + our settings) lives in the browser's
+// localStorage, the web's equivalent of ~/.config/mirage64/layout.ini.
+EM_JS(char*, LoadLayoutJs, (), {
+    var s = localStorage.getItem("mirage64.layout");
+    return s ? stringToNewUTF8(s) : 0;
+});
+EM_JS(void, SaveLayoutJs, (const char* s), { localStorage.setItem("mirage64.layout", UTF8ToString(s)); });
+
 struct App {
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
@@ -38,6 +47,8 @@ struct App {
     UiControls controls;
     UiSnapshot snap;
     Terminal term;
+    WindowPlacement placement;    // (unused in the browser: the page decides the size)
+    int canvas_w = 0, canvas_h = 0;
     uint64_t shown_serial = ~0ull;
     uint64_t shown_live_at = ~0ull;
     Clock::time_point last_frame = Clock::now();
@@ -51,6 +62,15 @@ static void Frame(void* arg) {
 
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) ImGui_ImplSDL2_ProcessEvent(&ev);
+
+    // The canvas fills the browser window (CSS in shell.html): follow its size.
+    double css_w = 0, css_h = 0;
+    emscripten_get_element_css_size("#canvas", &css_w, &css_h);
+    if (int(css_w) != a.canvas_w || int(css_h) != a.canvas_h) {
+        a.canvas_w = int(css_w);
+        a.canvas_h = int(css_h);
+        SDL_SetWindowSize(a.window, a.canvas_w, a.canvas_h);
+    }
 
     // ---- Apply the user's controls -----------------------------------------
     m.SetSwitches(uint8_t(a.controls.switches));
@@ -109,10 +129,13 @@ static void Frame(void* arg) {
     }
 
     // ---- Draw -----------------------------------------------------------------
+    ApplyUiScale(a.controls.ui_scale);
     ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
-    DrawScreenPanel(ImTextureID(intptr_t(a.screen)), a.tex_w, a.tex_h, a.snap, live, a.term, a.controls);
+    DrawMainMenuAndDockspace(a.controls);
+    DrawMonitorPanel(ImTextureID(intptr_t(a.screen)), a.tex_w, a.tex_h, a.snap, live, a.controls);
+    DrawTerminalPanel(a.snap, a.term, a.controls);
     DrawBoardPanel(a.controls, a.snap);
     DrawCpuPanel(a.controls, a.snap, &a.syms);
     DrawToolsPanel(a.controls, a.snap, &a.syms);
@@ -121,6 +144,12 @@ static void Frame(void* arg) {
     SDL_RenderClear(a.renderer);
     ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), a.renderer);
     SDL_RenderPresent(a.renderer);
+
+    // Dear ImGui says when the layout changed (a few seconds later): store it.
+    if (ImGui::GetIO().WantSaveIniSettings) {
+        SaveLayoutJs(ImGui::SaveIniSettingsToMemory());
+        ImGui::GetIO().WantSaveIniSettings = false;
+    }
 }
 
 int main(int argc, char** argv) {
@@ -128,20 +157,23 @@ int main(int argc, char** argv) {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
 
     static App app;
-    const int win_w = kWindowW, win_h = kWindowH;
     app.window = SDL_CreateWindow("Mirage 64", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                  win_w, win_h, 0);
+                                  1400, 900, SDL_WINDOW_RESIZABLE);
     app.renderer = SDL_CreateRenderer(app.window, -1, SDL_RENDERER_ACCELERATED);
     app.screen = SDL_CreateTexture(app.renderer, SDL_PIXELFORMAT_ARGB8888,
                                    SDL_TEXTUREACCESS_STREAMING, app.tex_w, app.tex_h);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGui::GetIO().IniFilename = nullptr;
-    ImGui::StyleColorsDark();
+    InitUiStyle();
+    InstallSettingsHandler(&app.controls, &app.placement);
+    ImGui::GetIO().IniFilename = nullptr;               // no files in a browser: localStorage instead
+    if (char* saved = LoadLayoutJs()) {
+        ImGui::LoadIniSettingsFromMemory(saved);
+        free(saved);
+    }
     ImGui_ImplSDL2_InitForSDLRenderer(app.window, app.renderer);
     ImGui_ImplSDLRenderer2_Init(app.renderer);
-    SetDefaultLayout(float(win_w), float(win_h));
 
     LoadSymbols(app.syms, "/rom.lbl", "/mirage64.inc");   // files embedded in the page
     app.machine = new Machine(argc, argv);

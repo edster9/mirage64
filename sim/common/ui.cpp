@@ -3,7 +3,10 @@
 // ============================================================================
 #include "ui.h"
 
+#include "imgui_internal.h"   // docking internals: DockBuilder, dock nodes (to size docked panels)
+
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -16,24 +19,227 @@ static const char* kPatternNames[8] = {
 static const ImVec4 kGreen(0.3f, 1.0f, 0.4f, 1), kGold(1.0f, 0.8f, 0.3f, 1), kCyan(0.4f, 0.85f, 1.0f, 1),
     kRed(1.0f, 0.4f, 0.35f, 1);
 
-// ---- Layout (for the default 1400 x 900 window) ------------------------------
-static ImVec2 g_mon_pos, g_mon_size, g_board_pos, g_board_size, g_cpu_pos, g_cpu_size,
-              g_tools_pos, g_tools_size;
+// Sizes in this file are written for 100% interface size; Px() scales them
+// with the current font size (View > Interface size).
+static float Px(float v) { return v * ImGui::GetFontSize() / 13.0f; }
 
-void SetDefaultLayout(float w, float h) {
-    const float top_h = std::min(530.0f, h * 0.6f);
-    g_mon_pos = ImVec2(10, 10);           g_mon_size = ImVec2(w - 720, top_h);
-    g_board_pos = ImVec2(w - 700, 10);    g_board_size = ImVec2(340, top_h);
-    g_cpu_pos = ImVec2(w - 350, 10);      g_cpu_size = ImVec2(340, h - 20);   // full height
-    g_tools_pos = ImVec2(10, top_h + 20); g_tools_size = ImVec2(w - 370, h - top_h - 30);
+// Panel names. They are also the keys under which the layout file remembers
+// each panel's place, so renaming one forgets where it was.
+static const char* const kMonitorWin = "VGA monitor";
+static const char* const kTerminalWin = "Serial terminal";
+static const char* const kBoardWin = "Mirage 64 board";
+static const char* const kCpuWin = "6502 CPU";
+static const char* const kToolsWin = "Tools";
+
+// ===========================================================================
+// Look and size: fonts, style, interface scale
+// ===========================================================================
+static ImFont* g_font_bitmap = nullptr;   // ProggyClean: pixel-perfect at exactly 13 px (100%)
+static ImFont* g_font_vector = nullptr;   // ProggyForever: its scalable twin, crisp at any size
+static ImGuiStyle g_base_style;           // the style at 100%, before scaling
+static float g_applied_scale = 0;
+
+void InitUiStyle() {
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;   // panels can snap together and fill the window
+    ImGui::StyleColorsDark();
+    g_base_style = ImGui::GetStyle();
+    g_font_bitmap = io.Fonts->AddFontDefaultBitmap();
+    g_font_vector = io.Fonts->AddFontDefaultVector();
 }
 
-static void PlaceWindow(ImVec2 pos, ImVec2 size) {
-    ImGui::SetNextWindowPos(pos, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(size, ImGuiCond_FirstUseEver);
+void ApplyUiScale(float scale) {
+    if (scale == g_applied_scale) return;
+    g_applied_scale = scale;
+    ImGuiStyle& st = ImGui::GetStyle();
+    st = g_base_style;
+    st.ScaleAllSizes(scale);              // paddings, spacing, scrollbar width ...
+    st.FontScaleMain = scale;             // ... and text, rasterized at the new size (no blur)
+    ImGui::GetIO().FontDefault = (scale == 1.0f) ? g_font_bitmap : g_font_vector;
+}
+
+float SuggestedUiScale(int display_h) {
+    // 1080-line screens: 100%. Taller (high-resolution laptop) screens: bigger, in 25% steps.
+    const float s = std::round(float(display_h) / 1080.0f * 4.0f) / 4.0f;
+    return std::clamp(s, 1.0f, 2.5f);
+}
+
+// ===========================================================================
+// Remembering settings: an extra section in Dear ImGui's layout file
+// ===========================================================================
+// Dear ImGui already saves where every panel is (and how they're docked) in
+// its .ini file. We add a [Mirage64][Settings] section with our own choices.
+static UiControls* g_set_controls = nullptr;
+static WindowPlacement* g_set_window = nullptr;
+
+static void* SettingsReadOpen(ImGuiContext*, ImGuiSettingsHandler*, const char* name) {
+    return std::strcmp(name, "Settings") == 0 ? g_set_controls : nullptr;
+}
+
+static void SettingsReadLine(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
+    UiControls& c = *g_set_controls;
+    WindowPlacement& w = *g_set_window;
+    int i = 0;
+    float f = 0;
+    if (std::sscanf(line, "VideoScale=%d", &i) == 1) c.video_scale = std::clamp(i, 0, 3);
+    else if (std::sscanf(line, "UiScale=%f", &f) == 1) c.ui_scale = std::clamp(f, 0.75f, 3.0f);
+    else if (std::sscanf(line, "Throttle=%d", &i) == 1) c.throttle = i != 0;
+    else if (std::sscanf(line, "ShowLiveFrame=%d", &i) == 1) c.show_live_frame = i != 0;
+    else if (std::sscanf(line, "FlowControl=%d", &i) == 1) c.serial_flow_control = i != 0;
+    else if (std::sscanf(line, "LaSpan=%d", &i) == 1) c.la_span = std::clamp(i, 16, 16384);
+    else if (std::sscanf(line, "ShowMonitor=%d", &i) == 1) c.show_monitor = i != 0;
+    else if (std::sscanf(line, "ShowTerminal=%d", &i) == 1) c.show_terminal = i != 0;
+    else if (std::sscanf(line, "ShowBoard=%d", &i) == 1) c.show_board = i != 0;
+    else if (std::sscanf(line, "ShowCpu=%d", &i) == 1) c.show_cpu = i != 0;
+    else if (std::sscanf(line, "ShowTools=%d", &i) == 1) c.show_tools = i != 0;
+    else if (std::sscanf(line, "WindowX=%d", &i) == 1) w.x = i;
+    else if (std::sscanf(line, "WindowY=%d", &i) == 1) w.y = i;
+    else if (std::sscanf(line, "WindowW=%d", &i) == 1) { w.w = i; w.valid = true; }
+    else if (std::sscanf(line, "WindowH=%d", &i) == 1) w.h = i;
+    else if (std::sscanf(line, "WindowMaximized=%d", &i) == 1) w.maximized = i != 0;
+}
+
+static void SettingsWriteAll(ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBuffer* buf) {
+    const UiControls& c = *g_set_controls;
+    const WindowPlacement& w = *g_set_window;
+    buf->appendf("[%s][Settings]\n", h->TypeName);
+    buf->appendf("VideoScale=%d\nUiScale=%.2f\nThrottle=%d\nShowLiveFrame=%d\nFlowControl=%d\nLaSpan=%d\n",
+                 c.video_scale, c.ui_scale, c.throttle, c.show_live_frame, c.serial_flow_control, c.la_span);
+    buf->appendf("ShowMonitor=%d\nShowTerminal=%d\nShowBoard=%d\nShowCpu=%d\nShowTools=%d\n", c.show_monitor,
+                 c.show_terminal, c.show_board, c.show_cpu, c.show_tools);
+    if (w.valid)
+        buf->appendf("WindowX=%d\nWindowY=%d\nWindowW=%d\nWindowH=%d\nWindowMaximized=%d\n", w.x, w.y, w.w, w.h,
+                     w.maximized);
+    buf->append("\n");
+}
+
+void InstallSettingsHandler(UiControls* c, WindowPlacement* w) {
+    g_set_controls = c;
+    g_set_window = w;
+    ImGuiSettingsHandler h;
+    h.TypeName = "Mirage64";
+    h.TypeHash = ImHashStr("Mirage64");
+    h.ReadOpenFn = SettingsReadOpen;
+    h.ReadLineFn = SettingsReadLine;
+    h.WriteAllFn = SettingsWriteAll;
+    ImGui::AddSettingsHandler(&h);
+}
+
+// Dear ImGui notices when a panel moves and saves a few seconds later. It can't
+// see our own settings change, so compare them each frame and tell it.
+static void NoteSettingsChanges(const UiControls& c) {
+    static std::string last;
+    const WindowPlacement& w = *g_set_window;
+    char now[160];
+    std::snprintf(now, sizeof now, "%d %.2f %d %d %d %d %d%d%d%d%d %d %d %d %d %d", c.video_scale, c.ui_scale, c.throttle,
+                  c.show_live_frame, c.serial_flow_control, c.la_span, c.show_monitor, c.show_terminal, c.show_board,
+                  c.show_cpu, c.show_tools, w.x, w.y, w.w, w.h, w.maximized);
+    if (last != now) {
+        if (!last.empty()) ImGui::MarkIniSettingsDirty();
+        last = now;
+    }
+}
+
+// ===========================================================================
+// Main menu + the dock space (the panels' arrangement inside the window)
+// ===========================================================================
+static void BuildDefaultLayout(ImGuiID dock_id) {
+    // ┌──────────────────────────┬─────────────────────┐
+    // │ VGA monitor              │ Serial terminal     │
+    // │ (sized to the picture)   │                     │
+    // │                          ├─────────────────────┤
+    // ├──────────────────────────┤ 6502 CPU | Board    │  (tabs)
+    // │ Tools                    │                     │
+    // └──────────────────────────┴─────────────────────┘
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::DockBuilderRemoveNode(dock_id);
+    ImGui::DockBuilderAddNode(dock_id, ImGuiDockNodeFlags_DockSpace);
+    ImGui::DockBuilderSetNodeSize(dock_id, vp->WorkSize);
+    ImGuiID left, right, monitor, tools, terminal, lower_right;
+    ImGui::DockBuilderSplitNode(dock_id, ImGuiDir_Left, 0.56f, &left, &right);
+    ImGui::DockBuilderSplitNode(left, ImGuiDir_Up, 0.72f, &monitor, &tools);
+    ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.50f, &terminal, &lower_right);
+    ImGui::DockBuilderDockWindow(kMonitorWin, monitor);
+    ImGui::DockBuilderDockWindow(kToolsWin, tools);
+    ImGui::DockBuilderDockWindow(kTerminalWin, terminal);
+    ImGui::DockBuilderDockWindow(kCpuWin, lower_right);
+    ImGui::DockBuilderDockWindow(kBoardWin, lower_right);
+    ImGui::DockBuilderFinish(dock_id);
+}
+
+static const char* const kScaleNames[4] = {"Fit", "1x", "2x", "3x"};
+
+void DrawMainMenuAndDockspace(UiControls& c) {
+    if (ImGui::BeginMainMenuBar()) {
+        if (ImGui::BeginMenu("View")) {
+            ImGui::MenuItem(kMonitorWin, nullptr, &c.show_monitor);
+            ImGui::MenuItem(kTerminalWin, nullptr, &c.show_terminal);
+            ImGui::MenuItem(kBoardWin, nullptr, &c.show_board);
+            ImGui::MenuItem(kCpuWin, nullptr, &c.show_cpu);
+            ImGui::MenuItem(kToolsWin, nullptr, &c.show_tools);
+            ImGui::Separator();
+            if (ImGui::BeginMenu("Interface size")) {
+                for (float sz : {1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f}) {
+                    char label[16];
+                    std::snprintf(label, sizeof label, "%.0f%%", sz * 100);
+                    if (ImGui::MenuItem(label, nullptr, c.ui_scale == sz)) c.ui_scale = sz;
+                }
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Reset layout")) c.reset_layout = true;
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Video")) {
+            for (int k : {1, 2, 3, 0}) {
+                if (ImGui::MenuItem(kScaleNames[k], nullptr, c.video_scale == k)) {
+                    c.video_scale = k;
+                    c.fit_monitor_request = (k != 0);
+                }
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::EndMainMenuBar();
+    }
+
+    // The dock space covers the whole window below the menu. First run (nothing
+    // saved yet) or View > Reset layout: build the default arrangement.
+    const ImGuiID dock_id = ImGui::GetID("Mirage64Dock");
+    if (c.reset_layout || ImGui::DockBuilderGetNode(dock_id) == nullptr) {
+        BuildDefaultLayout(dock_id);
+        c.show_monitor = c.show_terminal = c.show_board = c.show_cpu = c.show_tools = true;
+        c.reset_layout = false;
+        c.fit_monitor_request = c.video_scale != 0;
+    }
+    ImGui::DockSpaceOverViewport(dock_id, ImGui::GetMainViewport());
+    NoteSettingsChanges(c);
+}
+
+// Make a panel a given size. Floating: just resize it. Docked: its size is set
+// by the splitters of the dock tree, so ask each level up the tree to give
+// this branch the wanted size along that level's split direction (once; the
+// user can drag the splitters afterwards as usual).
+static void ResizePanel(ImGuiWindow* win, ImVec2 want) {
+    ImGuiDockNode* node = win->DockNode;
+    if (!node) {
+        ImGui::SetWindowSize(win, want);
+        return;
+    }
+    want.x += node->Size.x - win->Size.x;          // + the node's tab bar
+    want.y += node->Size.y - win->Size.y;
+    for (ImGuiDockNode* n = node; n->ParentNode; n = n->ParentNode) {
+        ImGuiDockNode* parent = n->ParentNode;
+        const int axis = parent->SplitAxis;        // 0 = side by side, 1 = stacked
+        n->Size[axis] = n->SizeRef[axis] = want[axis];
+        n->WantLockSizeOnce = true;
+        ImVec2 next = parent->Size;                // the parent must match us across the split
+        next[1 - axis] = want[1 - axis];
+        want = next;
+    }
 }
 
 static void DrawLedDot(bool on, ImU32 lit = IM_COL32(255, 60, 40, 255), float r = 9.0f) {
+    r = Px(r);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImVec2 c(p.x + r + 2, p.y + r + 2);
@@ -134,8 +340,12 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
 // Board panel
 // ===========================================================================
 void DrawBoardPanel(UiControls& c, const UiSnapshot& s) {
-    PlaceWindow(g_board_pos, g_board_size);
-    ImGui::Begin("Mirage 64 board");
+    if (!c.show_board) return;
+    ImGui::SetNextWindowSize(ImVec2(Px(340), Px(440)), ImGuiCond_FirstUseEver);   // (when floating)
+    if (!ImGui::Begin(kBoardWin, &c.show_board)) {
+        ImGui::End();
+        return;
+    }
 
     ImGui::SeparatorText("LEDs");
     DrawLedDot(s.led);
@@ -200,8 +410,12 @@ static void ToggleBreakpoint(UiControls& c, uint16_t a) {
 }
 
 void DrawCpuPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms) {
-    PlaceWindow(g_cpu_pos, g_cpu_size);
-    ImGui::Begin("6502 CPU");
+    if (!c.show_cpu) return;
+    ImGui::SetNextWindowSize(ImVec2(Px(340), Px(700)), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(kCpuWin, &c.show_cpu)) {
+        ImGui::End();
+        return;
+    }
     const CpuState& r = s.cpu;
 
     ImGui::SeparatorText("Registers");
@@ -269,7 +483,7 @@ void DrawCpuPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms) {
 static void DrawMemoryTab(UiControls& c, const UiSnapshot& s) {
     uint16_t addr = c.mem_addr;
     const uint16_t step = 16, step_fast = 256;
-    ImGui::SetNextItemWidth(110);
+    ImGui::SetNextItemWidth(Px(110));
     if (ImGui::InputScalar("##addr", ImGuiDataType_U16, &addr, &step, &step_fast, "%04X",
                            ImGuiInputTextFlags_CharsHexadecimal))
         c.mem_addr = std::min<uint16_t>(addr, 0xFF00);
@@ -320,7 +534,7 @@ static void DrawMemoryTab(UiControls& c, const UiSnapshot& s) {
 
     if (ImGui::BeginPopup("poke")) {
         ImGui::Text("Write to $%04X%s", edit_addr, edit_addr >= 0xE000 ? "  (patches the ROM chip!)" : "");
-        ImGui::SetNextItemWidth(60);
+        ImGui::SetNextItemWidth(Px(60));
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         if (ImGui::InputScalar("##val", ImGuiDataType_U8, &edit_value, nullptr, nullptr, "%02X",
                                ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_EnterReturnsTrue)) {
@@ -363,11 +577,11 @@ static void DrawHistoryTab(const UiSnapshot& s) {
 static void DrawLogicAnalyzerTab(UiControls& c, const UiSnapshot& s) {
     ImGui::Checkbox("Record", &c.la_enabled);
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(220);
+    ImGui::SetNextItemWidth(Px(220));
     ImGui::SliderInt("##zoom", &c.la_span, 16, 16384, "zoom: %d clocks", ImGuiSliderFlags_Logarithmic);
     ImGui::SameLine();
     const int max_offset = int(s.la_stored > size_t(c.la_span) ? s.la_stored - size_t(c.la_span) : 0);
-    ImGui::SetNextItemWidth(220);
+    ImGui::SetNextItemWidth(Px(220));
     ImGui::SliderInt("##back", &c.la_offset, 0, std::max(max_offset, 0), "back: %d clocks");
     c.la_offset = std::clamp(c.la_offset, 0, std::max(max_offset, 0));
     ImGui::SameLine();
@@ -395,10 +609,10 @@ static void DrawLogicAnalyzerTab(UiControls& c, const UiSnapshot& s) {
         {"uart_rx", DIGITAL, LA_UART_RX},
     };
     constexpr size_t kRows = sizeof rows / sizeof rows[0];
-    const float label_w = 80, row_h = 18;
+    const float label_w = Px(80), row_h = Px(18), pad = Px(3);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    const float width = std::max(100.0f, ImGui::GetContentRegionAvail().x - label_w - 8);
+    const float width = std::max(Px(100), ImGui::GetContentRegionAvail().x - label_w - Px(8));
     const float x0 = origin.x + label_w;
     const float px = width / float(n);              // pixels per sample
     auto X = [&](size_t i) { return x0 + float(i) * px; };
@@ -418,7 +632,7 @@ static void DrawLogicAnalyzerTab(UiControls& c, const UiSnapshot& s) {
 
     for (size_t ri = 0; ri < kRows; ++ri) {
         const Row& r = rows[ri];
-        const float y = origin.y + float(ri) * row_h, yt = y + 3, yb = y + row_h - 3;
+        const float y = origin.y + float(ri) * row_h, yt = y + pad, yb = y + row_h - pad;
         dl->AddText(ImVec2(origin.x, y + 1), col_text, r.name);
         dl->AddLine(ImVec2(x0, y + row_h), ImVec2(x0 + width, y + row_h), col_grid);
 
@@ -499,7 +713,7 @@ static void DrawBreakpointsTab(UiControls& c, const UiSnapshot& s, const Symbols
             ImGui::PopID();
         }
         static uint16_t new_bp = 0xE000;
-        ImGui::SetNextItemWidth(60);
+        ImGui::SetNextItemWidth(Px(60));
         ImGui::InputScalar("##newbp", ImGuiDataType_U16, &new_bp, nullptr, nullptr, "%04X",
                            ImGuiInputTextFlags_CharsHexadecimal);
         ImGui::SameLine();
@@ -531,13 +745,13 @@ static void DrawBreakpointsTab(UiControls& c, const UiSnapshot& s, const Symbols
             ImGui::SameLine();
             ImGui::Checkbox("##en", &w.enabled);
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(50);
+            ImGui::SetNextItemWidth(Px(50));
             ImGui::InputScalar("##lo", ImGuiDataType_U16, &w.lo, nullptr, nullptr, "%04X",
                                ImGuiInputTextFlags_CharsHexadecimal);
             ImGui::SameLine();
             ImGui::TextUnformatted("to");
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(50);
+            ImGui::SetNextItemWidth(Px(50));
             ImGui::InputScalar("##hi", ImGuiDataType_U16, &w.hi, nullptr, nullptr, "%04X",
                                ImGuiInputTextFlags_CharsHexadecimal);
             if (w.hi < w.lo) w.hi = w.lo;
@@ -565,8 +779,12 @@ static int g_select_tab = -1;
 void SelectToolsTab(int tab) { g_select_tab = tab; }
 
 void DrawToolsPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms) {
-    PlaceWindow(g_tools_pos, g_tools_size);
-    ImGui::Begin("Tools");
+    if (!c.show_tools) return;
+    ImGui::SetNextWindowSize(ImVec2(Px(900), Px(350)), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(kToolsWin, &c.show_tools)) {
+        ImGui::End();
+        return;
+    }
     auto flags = [](int tab) { return g_select_tab == tab ? ImGuiTabItemFlags_SetSelected : 0; };
     if (ImGui::BeginTabBar("tools")) {
         if (ImGui::BeginTabItem("Memory", nullptr, flags(0))) { DrawMemoryTab(c, s); ImGui::EndTabItem(); }
@@ -584,7 +802,7 @@ void DrawToolsPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms) {
 // ===========================================================================
 // Screens: serial terminal | VGA monitor
 // ===========================================================================
-static void DrawTerminalTab(const UiSnapshot& s, Terminal& term, UiControls& c) {
+static void DrawTerminalBody(const UiSnapshot& s, Terminal& term, UiControls& c) {
     // Status line: the link settings, the adapter's counters, the UART's insides.
     ImGui::TextDisabled("%.0f baud 8N1   sent %llu   received %llu", kSerialBaud,
                         (unsigned long long)s.serial_sent, (unsigned long long)s.serial_received);
@@ -623,43 +841,35 @@ static void DrawTerminalTab(const UiSnapshot& s, Terminal& term, UiControls& c) 
     ImGui::TextDisabled("Ctrl+V pastes, Esc cancels a line");
 }
 
-static void DrawVgaTab(ImTextureID texture, int w, int h, const UiSnapshot& s, bool paused_live) {
+// ---- VGA monitor ------------------------------------------------------------
+// The picture is drawn at a WHOLE-number scale (1x, 2x, 3x): every VGA pixel
+// becomes exactly a 1x1, 2x2 or 3x3 block, so text stays crisp. At 1.7x some
+// pixel columns would be 1 screen pixel wide and others 2: uneven letters.
+// "Fit" picks the biggest whole number that fits the panel (or shrinks
+// smoothly if even 1x doesn't fit).
+void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bool paused_live, UiControls& c) {
+    if (!c.show_monitor) return;
+    ImGui::SetNextWindowSize(ImVec2(Px(680), Px(560)), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(kMonitorWin, &c.show_monitor, ImGuiWindowFlags_NoScrollbar)) {
+        ImGui::End();
+        return;
+    }
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    const ImVec2 start_avail = ImGui::GetContentRegionAvail();
+    const ImVec2 decoration(win->Size.x - start_avail.x, win->Size.y - start_avail.y);   // borders, padding
     const MonitorStatus& st = s.monitor;
 
-    // Fit a 4:3 picture into the available space, centered.
-    ImVec2 avail = ImGui::GetContentRegionAvail();
-    avail.y -= ImGui::GetTextLineHeightWithSpacing();   // leave room for the status line
-    float scale = std::min(avail.x / w, avail.y / h);
-    ImVec2 size(w * scale, h * scale);
-    ImVec2 pos = ImGui::GetCursorScreenPos();
-    pos.x += (avail.x - size.x) * 0.5f;
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 end(pos.x + size.x, pos.y + size.y);
-    if (st.state == MonitorStatus::Locked) {
-        dl->AddImage(texture, pos, end);
-        if (paused_live && s.beam_x != -1) {
-            // Crosshair at the beam. Clamp to the picture edge while in the porches.
-            const float bx = pos.x + std::clamp(float(s.beam_x), 0.0f, float(w - 1)) * scale;
-            const float by = pos.y + std::clamp(float(s.beam_y), 0.0f, float(h - 1)) * scale;
-            const ImU32 col = IM_COL32(255, 230, 0, 230);
-            dl->AddLine(ImVec2(bx, pos.y), ImVec2(bx, end.y), IM_COL32(255, 230, 0, 80));
-            dl->AddLine(ImVec2(pos.x, by), ImVec2(end.x, by), IM_COL32(255, 230, 0, 80));
-            dl->AddCircle(ImVec2(bx, by), 6, col, 0, 2);
+    // ---- Toolbar: scale buttons + what the monitor says ----------------------
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Scale");
+    for (int k : {1, 2, 3, 0}) {
+        ImGui::SameLine();
+        if (ImGui::RadioButton(kScaleNames[k], c.video_scale == k)) {
+            c.video_scale = k;
+            c.fit_monitor_request = (k != 0);
         }
-    } else {
-        // Like a real monitor: black screen with a message box.
-        dl->AddRectFilled(pos, end, IM_COL32(0, 0, 0, 255));
-        const char* msg = st.state == MonitorStatus::NoSignal   ? "NO SIGNAL"
-                          : st.state == MonitorStatus::Syncing  ? "Syncing..."
-                                                                 : "OUT OF RANGE";
-        ImVec2 ts = ImGui::CalcTextSize(msg);
-        ImVec2 c((pos.x + end.x) * 0.5f, (pos.y + end.y) * 0.5f);
-        dl->AddRect(ImVec2(c.x - ts.x, c.y - ts.y * 1.5f), ImVec2(c.x + ts.x, c.y + ts.y * 1.5f),
-                    IM_COL32(80, 160, 255, 255));
-        dl->AddText(ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), IM_COL32(80, 160, 255, 255), msg);
     }
-    ImGui::Dummy(ImVec2(avail.x, size.y));
+    ImGui::SameLine(0, Px(20));
     if (paused_live && st.state == MonitorStatus::Locked) {
         const bool visible = s.beam_x >= 0 && s.beam_x < w && s.beam_y >= 0 && s.beam_y < h;
         ImGui::TextDisabled("PAUSED: frame in progress, beam at x=%d y=%d%s", s.beam_x, s.beam_y,
@@ -667,35 +877,64 @@ static void DrawVgaTab(ImTextureID texture, int w, int h, const UiSnapshot& s, b
     } else {
         ImGui::TextDisabled("%s", st.Describe().c_str());
     }
+    const float toolbar_h = ImGui::GetCursorPosY() - ImGui::GetCursorStartPos().y;
+
+    // ---- The picture, in a scrolling area (in case it's bigger than the panel) ----
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    float scale = float(c.video_scale);
+    if (c.video_scale == 0) {
+        const float f = std::min(avail.x / float(w), avail.y / float(h));
+        scale = f >= 1.0f ? std::floor(f) : std::max(f, 0.1f);
+    }
+    const ImVec2 size(float(w) * scale, float(h) * scale);
+    ImGui::BeginChild("##screen", avail, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+    ImVec2 pos = ImGui::GetCursorScreenPos();
+    pos.x += std::max(0.0f, (avail.x - size.x) * 0.5f);              // centered when smaller
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 end(pos.x + size.x, pos.y + size.y);
+    if (st.state == MonitorStatus::Locked) {
+        dl->AddImage(texture, pos, end);
+        if (paused_live && s.beam_x != -1) {
+            // Crosshair at the beam. Clamp to the picture edge while in the porches.
+            const float bx = pos.x + std::clamp(float(s.beam_x), 0.0f, float(w - 1)) * scale;
+            const float by = pos.y + std::clamp(float(s.beam_y), 0.0f, float(h - 1)) * scale;
+            dl->AddLine(ImVec2(bx, pos.y), ImVec2(bx, end.y), IM_COL32(255, 230, 0, 80));
+            dl->AddLine(ImVec2(pos.x, by), ImVec2(end.x, by), IM_COL32(255, 230, 0, 80));
+            dl->AddCircle(ImVec2(bx, by), Px(6), IM_COL32(255, 230, 0, 230), 0, Px(2));
+        }
+    } else {
+        // Like a real monitor: black screen with a message box.
+        dl->AddRectFilled(pos, end, IM_COL32(0, 0, 0, 255));
+        const char* msg = st.state == MonitorStatus::NoSignal   ? "NO SIGNAL"
+                          : st.state == MonitorStatus::Syncing  ? "Syncing..."
+                                                                 : "OUT OF RANGE";
+        const ImVec2 ts = ImGui::CalcTextSize(msg);
+        const ImVec2 m((pos.x + end.x) * 0.5f, (pos.y + end.y) * 0.5f);
+        dl->AddRect(ImVec2(m.x - ts.x, m.y - ts.y * 1.5f), ImVec2(m.x + ts.x, m.y + ts.y * 1.5f),
+                    IM_COL32(80, 160, 255, 255));
+        dl->AddText(ImVec2(m.x - ts.x * 0.5f, m.y - ts.y * 0.5f), IM_COL32(80, 160, 255, 255), msg);
+    }
+    ImGui::Dummy(ImVec2(std::max(size.x, avail.x - 1), size.y));     // tells the scroll area how big we are
+    ImGui::EndChild();
+
+    // ---- A scale was picked: make the panel exactly the picture's size ----------
+    // (Waits until the panel has really been laid out: not on the very first frames.)
+    if (c.fit_monitor_request && ImGui::GetFrameCount() > 2) {
+        if (c.video_scale != 0)
+            ResizePanel(win, ImVec2(decoration.x + float(w) * scale, decoration.y + toolbar_h + float(h) * scale));
+        c.fit_monitor_request = false;
+    }
+    ImGui::End();
 }
 
-static int g_select_screen = -1;
-void SelectScreenTab(int tab) { g_select_screen = tab; }
-
-void DrawScreenPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bool paused_live, Terminal& term,
-                     UiControls& c) {
-    PlaceWindow(g_mon_pos, g_mon_size);
-    ImGui::Begin("Screens");
-    auto flags = [](int tab) { return g_select_screen == tab ? ImGuiTabItemFlags_SetSelected : 0; };
-    if (ImGui::BeginTabBar("screens")) {
-        // "###term" keeps the tab's identity while its label changes. The "*" (new
-        // output) only matters while you're looking at another tab.
-        static bool term_was_shown = false;
-        const char* term_label =
-            term.HasUnseenOutput() && !term_was_shown ? "Serial terminal *###term" : "Serial terminal###term";
-        const bool term_shown = ImGui::BeginTabItem(term_label, nullptr, flags(0));
-        if (term_shown) {
-            if (!term_was_shown) term.Focus();       // switched to this tab: ready to type
-            DrawTerminalTab(s, term, c);
-            ImGui::EndTabItem();
-        }
-        term_was_shown = term_shown;
-        if (ImGui::BeginTabItem("VGA monitor", nullptr, flags(1))) {
-            DrawVgaTab(texture, w, h, s, paused_live);
-            ImGui::EndTabItem();
-        }
-        g_select_screen = -1;
-        ImGui::EndTabBar();
+// ---- Serial terminal ------------------------------------------------------------
+void DrawTerminalPanel(const UiSnapshot& s, Terminal& term, UiControls& c) {
+    if (!c.show_terminal) return;
+    ImGui::SetNextWindowSize(ImVec2(Px(620), Px(480)), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(kTerminalWin, &c.show_terminal)) {
+        ImGui::End();
+        return;
     }
+    DrawTerminalBody(s, term, c);
     ImGui::End();
 }
