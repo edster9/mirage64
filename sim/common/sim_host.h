@@ -59,6 +59,8 @@ public:
     // measured speeds filled in), the picture if a new one is ready (returns
     // true), and the bytes the Mirage 64 sent over serial.
     bool Exchange(UiControls& controls, UiSnapshot& snap, Picture& pic, std::string& received);
+    // GUI side: the sound samples from the audio pins since the last call.
+    void TakeAudio(std::vector<int16_t>& out);
 
     // Single-threaded mode: simulate for up to `budget` seconds of wall time.
     void Pump(double budget_seconds);
@@ -91,6 +93,8 @@ private:
     Picture picture_;                 // sim writes, GUI reads
     uint64_t picture_serial_ = 0;
     std::string serial_out_;          // sim writes (received from the Mirage 64), GUI takes
+    std::vector<int16_t> audio_box_;  // sim writes (the audio pins' samples), GUI takes
+    std::vector<int16_t> audio_tmp_;
     std::atomic<bool> quit_{false};
 
     // ---- Simulation side (sim thread / Pump only) ---------------------------

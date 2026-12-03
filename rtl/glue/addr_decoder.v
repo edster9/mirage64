@@ -8,8 +8,14 @@
 //   $0000-$9FFF  RAM          $D000-$D0FF  video chip
 //   $A000-$BFFF  BASIC ROM    $D100-$D1FF  UART
 //   $C000-$CFFF  RAM          $D200-$D2FF  keyboard controller
-//   $E000-$FFFF  kernel ROM   $D500-$D5FF  SPI (SD card)
+//   $E000-$FFFF  kernel ROM   $D400-$D4FF  sound chip (SID)
+//                             $D500-$D5FF  SPI (SD card)
 //                             $D600-$D6FF  sysctl
+//                             $DC00-$DCFF  timer (like the C64's CIA)
+//
+// Phase 9: either ROM can be switched off (sysctl's BANK register, like the
+// C64's $01): then RAM answers there instead. A C64 tune that lives at $A000
+// or $E000 needs it, and so will Zork.
 //
 // Outputs:
 //   *_we   write strobes: "write the data bus into you NOW" (only on a clock
@@ -46,22 +52,29 @@ module addr_decoder (
     output wire        kbd_we,
     output wire        sysctl_we,
     output wire        spi_we,
+    output wire        sid_we,
+    output wire        timer_we,
+    input  wire        basic_off,   // sysctl BANK: RAM instead of the BASIC ROM ...
+    input  wire        kernal_off,  // ... instead of the kernel ROM
 
     output reg  [3:0]  src,         // who answers a read (codes: data_mux.v)
 
     output wire        video_re,    // commit a read of video register re_addr
     output wire        uart_re,     // commit a read of UART register re_addr
+    output wire        timer_re,    // commit a read of timer register re_addr
     output wire [4:0]  re_addr      // ... of this register (address bits 4..0)
 );
 
     // ---- Chip selects -------------------------------------------------------
-    wire sel_rom    = (addr[15:13] == 3'b111);     // $E000-$FFFF
-    wire sel_basic  = (addr[15:13] == 3'b101);     // $A000-$BFFF
+    wire sel_rom    = (addr[15:13] == 3'b111) & ~kernal_off;   // $E000-$FFFF
+    wire sel_basic  = (addr[15:13] == 3'b101) & ~basic_off;    // $A000-$BFFF
     wire sel_io     = (addr[15:12] == 4'hD);       // $D000-$DFFF
     wire sel_video  = (addr[15:8]  == 8'hD0);      // $D000-$D0FF
     wire sel_uart   = (addr[15:8]  == 8'hD1);      // $D100-$D1FF
     wire sel_kbd    = (addr[15:8]  == 8'hD2);      // $D200-$D2FF
+    wire sel_sid    = (addr[15:8]  == 8'hD4);      // $D400-$D4FF
     wire sel_spi    = (addr[15:8]  == 8'hD5);      // $D500-$D5FF
+    wire sel_timer  = (addr[15:8]  == 8'hDC);      // $DC00-$DCFF
     wire sel_sysctl = (addr[15:8]  == 8'hD6);      // $D600-$D6FF
 
     // ---- Write strobes: a write happens at the END of a CPU cycle -----------
@@ -72,11 +85,14 @@ module addr_decoder (
     assign kbd_we    = bus_write & sel_kbd;
     assign sysctl_we = bus_write & sel_sysctl;
     assign spi_we    = bus_write & sel_spi;
+    assign sid_we    = bus_write & sel_sid;
+    assign timer_we  = bus_write & sel_timer;
 
     // ---- Who answers a read -------------------------------------------------
     // (The same codes as data_mux.v's inputs.)
     localparam [3:0] SRC_RAM = 4'd0, SRC_ROM = 4'd1, SRC_SYS = 4'd2, SRC_UART = 4'd3, SRC_BASIC = 4'd4,
-                     SRC_VIDEO = 4'd5, SRC_KBD = 4'd6, SRC_NONE = 4'd7, SRC_SPI = 4'd8;
+                     SRC_VIDEO = 4'd5, SRC_KBD = 4'd6, SRC_NONE = 4'd7, SRC_SPI = 4'd8,
+                     SRC_SID = 4'd9, SRC_TIMER = 4'd10;
     always @(*) begin
         if      (sel_rom)    src = SRC_ROM;
         else if (sel_basic)  src = SRC_BASIC;
@@ -85,6 +101,8 @@ module addr_decoder (
         else if (sel_video)  src = SRC_VIDEO;
         else if (sel_kbd)    src = SRC_KBD;
         else if (sel_spi)    src = SRC_SPI;
+        else if (sel_sid)    src = SRC_SID;
+        else if (sel_timer)  src = SRC_TIMER;
         else if (sel_io)     src = SRC_NONE;       // unused I/O addresses
         else                 src = SRC_RAM;
     end
@@ -92,7 +110,7 @@ module addr_decoder (
     // ---- Read commits (dummy-read protection) -------------------------------
     reg        rd_pending;                         // last CPU cycle read a side-effect register
     reg [15:0] pend_addr;                          // ... at this address
-    wire side_effect_read = ~we & (sel_uart | sel_video);
+    wire side_effect_read = ~we & (sel_uart | sel_video | sel_timer);
 
     always @(posedge clk) begin
         if (reset)    rd_pending <= 1'b0;
@@ -105,6 +123,7 @@ module addr_decoder (
     wire read_commit = ce & rd_pending & ~(we & (addr == pend_addr));
     assign uart_re  = read_commit & (pend_addr[15:8] == 8'hD1);
     assign video_re = read_commit & (pend_addr[15:8] == 8'hD0);
+    assign timer_re = read_commit & (pend_addr[15:8] == 8'hDC);
     assign re_addr  = pend_addr[4:0];
 
 endmodule

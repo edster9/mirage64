@@ -84,7 +84,10 @@ int main(int argc, char** argv) {
     // ---- 2. Every CPU cycle: the selected chip is the one the drawing says --------
     std::printf("Address ranges on the schematic vs. the address decoder:\n");
     const int addr_net = NetIndex("cpu_addr"), src_net = NetIndex("rd_src");
-    m.Serial().Send("PRINT PEEK(54785);PEEK(53760);PEEK(53512);PEEK(54529):FOR I=1 TO 20:PRINT I;:NEXT\r");
+    // (Two lines: BASIC's input line holds ~70 characters. The UART is read at 53513 = $D109,
+    // its STATUS: reading DATA would take the next line's first character out of its FIFO.)
+    m.Serial().Send("PRINT PEEK(54785);PEEK(53760);PEEK(53513);PEEK(54529);PEEK(54299)\r");
+    m.Serial().Send("PRINT PEEK(56324):FOR I=1 TO 20:PRINT I;:NEXT\r");
     int mismatches = 0, cycles = 0;
     bool seen[16] = {};
     std::string first_bad;

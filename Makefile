@@ -140,7 +140,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -199,7 +199,23 @@ $(LINK_STUBS_H): sw/link/put.s sw/link/get.s sw/link/stub.cfg sw/include/mirage6
 EX_BUILD  := $(BUILD)/examples
 EX_PRGS   := $(patsubst sw/examples/%.s,$(EX_BUILD)/%.prg,$(wildcard sw/examples/*.s))
 
-examples: $(EX_PRGS)
+# Tools (sw/apps: SIDPLAY, at $0320) and music (sw/music: .sid files, PSID format).
+APPS_BUILD  := $(BUILD)/apps
+APP_PRGS    := $(patsubst sw/apps/%.s,$(APPS_BUILD)/%.prg,$(wildcard sw/apps/*.s))
+MUSIC_BUILD := $(BUILD)/music
+MUSIC_SIDS  := $(patsubst sw/music/%.s,$(MUSIC_BUILD)/%.sid,$(wildcard sw/music/*.s))
+
+examples: $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS)
+
+$(APPS_BUILD)/%.prg: sw/apps/%.s sw/apps/apps.cfg sw/include/mirage64.inc
+	@mkdir -p $(APPS_BUILD)
+	ca65 -g -I sw/include -l $(APPS_BUILD)/$*.lst -o $(APPS_BUILD)/$*.o $<
+	ld65 -C sw/apps/apps.cfg -Ln $(APPS_BUILD)/$*.lbl -o $@ $(APPS_BUILD)/$*.o
+
+$(MUSIC_BUILD)/%.sid: sw/music/%.s sw/music/psid.cfg
+	@mkdir -p $(MUSIC_BUILD)
+	ca65 -g -l $(MUSIC_BUILD)/$*.lst -o $(MUSIC_BUILD)/$*.o $<
+	ld65 -C sw/music/psid.cfg -Ln $(MUSIC_BUILD)/$*.lbl -o $@ $(MUSIC_BUILD)/$*.o
 
 $(EX_BUILD)/%.prg: sw/examples/%.s sw/examples/prg.cfg sw/include/mirage64.inc
 	@mkdir -p $(EX_BUILD)
@@ -303,6 +319,8 @@ WEB_SRC     = $(WEB)/vobj/*.cpp $(VL_INC)/verilated.cpp $(VL_INC)/verilated_thre
               $(COMMON_SRC) sim/web/main.cpp $(IMGUI_SRC)
 EM_APP      = $(foreach f,$(wildcard sw/examples/*.bas),--embed-file $(f)@/examples/$(notdir $(f))) \
               $(foreach f,$(EX_PRGS),--embed-file $(f)@/examples/$(notdir $(f))) \
+              $(foreach f,$(APP_PRGS),--embed-file $(f)@/apps/$(notdir $(f))) \
+              $(foreach f,$(MUSIC_SIDS),--embed-file $(f)@/music/$(notdir $(f))) \
               -sSTACK_SIZE=1MB -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8 \
               -sEXPORTED_FUNCTIONS=_main,_mirage_open_file,_mirage_paste,_mirage_status,_mirage_threads,_mirage_keyboard_captured,_mirage_serial_log,_mirage_speed_hz,_mirage_computer_view,_mirage_sd_put
 EM_THREADS  = -pthread -DMIRAGE_THREADS -sPTHREAD_POOL_SIZE=1 -sDEFAULT_PTHREAD_STACK_SIZE=1MB
@@ -312,10 +330,10 @@ web: check-env check-emcc rom examples $(SCH_H) $(WEB)/vobj/Vsystem_top.h
 	cp sim/web/index.html sim/web/serve.py $(WEB)/
 	@echo "Built: $(WEB)/index.html   (run: make serve)"
 
-$(WEB)/mirage64-st.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS)
+$(WEB)/mirage64-st.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS)
 	em++ $(EM_FLAGS) $(EM_APP) $(WEB_SRC) -o $@
 
-$(WEB)/mirage64-mt.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS)
+$(WEB)/mirage64-mt.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS)
 	em++ $(EM_FLAGS) $(EM_THREADS) $(EM_APP) $(WEB_SRC) -o $@
 
 web-bench: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h
@@ -367,6 +385,9 @@ win: check-env rom examples $(SCH_H)
 	cp $(SW_BUILD)/rom.hex $(SW_BUILD)/basic.hex $(SW_BUILD)/rom.lbl $(WIN_DIR)/build/sw/
 	cp $(VIDEO_BUILD)/*.hex $(WIN_DIR)/build/video/
 	cp $(EX_PRGS) $(WIN_DIR)/build/examples/
+	mkdir -p $(WIN_DIR)/build/apps $(WIN_DIR)/build/music
+	cp $(APP_PRGS) $(WIN_DIR)/build/apps/
+	cp $(MUSIC_SIDS) $(WIN_DIR)/build/music/
 	cp sw/include/mirage64.inc $(WIN_DIR)/sw/include/
 	cp sw/examples/*.bas $(WIN_DIR)/sw/examples/
 	cd /mnt/c && $(WIN_MSYS) -c 'export MSYSTEM=MINGW64; source /etc/profile >/dev/null 2>&1; \
@@ -496,8 +517,20 @@ test-link: check-env rom examples
 	                          $(COMMON)/sd_card.cpp $(COMMON)/fat32.cpp $(COMMON)/link_client.cpp)
 	./$(TEST)/link_obj/link_test
 
+# The sound chip (pitch, waveforms, envelopes, filter, volume), the timer, ROMs off:
+# BASIC programs them through the serial port; the test listens at the audio pins.
+test-sound: check-env rom examples
+	@mkdir -p $(TEST)/sound_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/sound_obj -o sound_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/sound_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
+	                          $(COMMON)/fat32.cpp)
+	./$(TEST)/sound_obj/sound_test
+
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link
+test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing

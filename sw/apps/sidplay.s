@@ -1,0 +1,542 @@
+; ============================================================================
+; Mirage 64 — SIDPLAY: Commodore 64 music on the Mirage 64 (sw/apps/sidplay.s, at $0320)
+; ============================================================================
+;   RUN "SIDPLAY"      then type a file name: COMMANDO (.SID is added)
+;   keys while playing: N next song, P previous song, Q (or Esc, Ctrl+C) quit
+;
+; A .sid file (the High Voltage SID Collection's format) holds a C64 tune's own
+; 6502 code and a header that says where it goes, which routine starts it
+; (INIT) and which one plays it (PLAY, 50 times a second). This program:
+;
+;   1. reads the header, loads the code where it belongs (the DOS: K_OPEN, K_READ)
+;   2. programs the timer at $DC00 (the C64 CIA's): 50 beats a second, or what
+;      the tune asks for, and the sound chip's model and clock (PAL/NTSC)
+;   3. calls INIT, then PLAY on every beat
+;
+; Two things make a C64 tune at home here:
+;   - Zero page: tunes use it freely, and so does our kernel ($E0-$FF). So
+;     around every call the kernel's part is SWAPPED with the tune's own copy
+;     ($0300-$031F). (The rest, BASIC's, is the tune's: BASIC isn't running.)
+;   - ROMs: a tune may live at $A000-$BFFF or $E000-$FFFF, where the C64 has RAM
+;     and we have ROMs. During its calls those ROMs are switched off (BANK).
+;
+; Not playable (yet): RSID tunes (they need a whole C64: raster interrupts,
+; the CIA's other parts) and tunes without a PLAY routine (they install an
+; interrupt: Phase 10), and tunes that overlap $9B00-$9FFF (our DOS) or I/O.
+; ============================================================================
+.setcpu "6502"
+.include "mirage64.inc"
+
+ZPBUF     = $0300               ; the tune's $E0-$FF while the kernel's are in place
+HDR       = LINK_BUF            ; the header, read here ($0200: free once the file is open)
+
+ptr       = $02                 ; our zero page (BASIC's: free, BASIC isn't running)
+
+.segment "LOADADDR"
+        .word start
+
+.segment "CODE"
+start:  lda #<banner
+        ldx #>banner
+        jsr K_PUTS
+ask:    lda #<prompt
+        ldx #>prompt
+        jsr K_PUTS
+        lda #<LINK_BUF
+        ldx #>LINK_BUF
+        ldy #40
+        jsr K_RDLINE            ; -> X = length
+        bcs @quit
+        cpx #0
+        bne @name
+@quit:  jmp leave
+@name:  lda #0
+        sta LINK_BUF,x
+        jsr K_CRLF
+        ldy #0                  ; no dot in the name? add ".SID"
+@dot:   lda LINK_BUF,y
+        beq @add
+        cmp #'.'
+        beq @open
+        iny
+        bne @dot
+@add:   ldx #0
+@ext:   lda dot_sid,x
+        sta LINK_BUF,y
+        iny
+        inx
+        cpx #5
+        bne @ext
+@open:  lda #<LINK_BUF
+        ldx #>LINK_BUF
+        ldy #0
+        jsr K_OPEN
+        bcc load
+        jmp dos_error
+
+; ---- Read the header ---------------------------------------------------------
+load:   ldy #0
+@hdr:   jsr getc                ; the fixed part first (to $76: v1 headers end there)
+        sta HDR,y
+        iny
+        cpy #$76
+        bne @hdr
+        lda HDR+6               ; data offset > $76: a v2 header (flags at $76)
+        bne @bad
+        lda HDR+7
+        cmp #$76
+        beq @v1
+@more:  jsr getc
+        sta HDR,y
+        iny
+        cpy HDR+7
+        bne @more
+        jmp @checked
+@v1:    lda #0
+        sta HDR+$77             ; (no flags: PAL, 6581)
+@checked:
+        lda HDR                 ; "PSID"?
+        cmp #'P'
+        beq @psid
+        cmp #'R'
+        bne @bad
+        lda #<msg_rsid
+        ldx #>msg_rsid
+        jmp fail
+@bad:   lda #<msg_bad
+        ldx #>msg_bad
+        jmp fail
+@psid:  lda HDR+12              ; PLAY = 0: the tune wants an interrupt
+        ora HDR+13
+        bne @play
+        lda #<msg_irq
+        ldx #>msg_irq
+        jmp fail
+@play:  lda HDR+9               ; the load address (0: the first 2 data bytes)
+        sta ptr
+        lda HDR+8
+        sta ptr+1
+        ora ptr
+        bne @addr
+        jsr getc
+        sta ptr
+        jsr getc
+        sta ptr+1
+@addr:  lda ptr
+        sta load_at
+        lda ptr+1
+        sta load_at+1
+        cmp #$08                ; below $0800: our own memory
+        bcc @nofit
+
+; ---- Load the code where it belongs -------------------------------------------
+        ldy #0
+@byte:  jsr K_READ
+        bcc @ok
+        cmp #0                  ; the end of the file (A = 0), or an error
+        beq @end
+        jmp dos_error
+@ok:
+        ldx ptr+1               ; not into the DOS's memory or the I/O page
+        cpx #$9B
+        bcc @store
+        cpx #$A0
+        bcc @nofit
+        cpx #$D0
+        bcc @store
+        cpx #$E0
+        bcc @nofit
+@store: sta (ptr),y             ; (into ROM areas: lands in the RAM underneath)
+        inc ptr
+        bne @byte
+        inc ptr+1
+        bne @byte
+        jmp @end
+@nofit: lda #<msg_fit
+        ldx #>msg_fit
+        jmp fail
+@end:   jsr K_CLOSE
+
+        ; ROMs to switch off while the tune runs: bit 0 BASIC ($A000), bit 1 kernel ($E000)
+        lda #0
+        sta banks
+        lda load_at+1           ; (switching one off that isn't needed does no harm)
+        cmp #$C0
+        bcs @nobasic
+        lda ptr+1
+        cmp #$A0
+        bcc @nobasic
+        lda #1
+        sta banks
+@nobasic:
+        lda ptr+1
+        cmp #$E0
+        bcc @nokern
+        lda banks
+        ora #2
+        sta banks
+@nokern:
+        lda HDR+$77             ; flags: clock (bits 2-3) 10 = NTSC; model (bits 4-5) 10 = 8580
+        and #$0C
+        cmp #$08
+        bne @pal
+        lda #$80
+        ora banks
+        sta banks
+@pal:   lda HDR+$77
+        and #$30
+        cmp #$20
+        bne @m6581
+        lda #1
+        .byte $2C
+@m6581: lda #0
+        sta model
+
+        ; Show what it is
+        jsr show_info
+        lda HDR+17              ; the first song (1..)
+        sec
+        sbc #1
+        sta song
+        ldx #$E0                ; the tune's $E0-$FF start as a copy of ours
+@zp:    lda $00,x
+        sta ZPBUF-$E0,x
+        inx
+        bne @zp
+
+; ---- Start a song -------------------------------------------------------------
+start_song:
+        jsr silence
+        lda model
+        sta SID_MODEL
+        lda banks               ; (only the NTSC bit now; the ROMs go off during calls)
+        and #$80
+        sta BANK
+        jsr speed_bit           ; the song's speed: VBI (the screen: 50 Hz) or the CIA timer
+        bcs @cia
+        lda banks
+        bmi @ntsc
+        lda #<19655             ; PAL: a frame = 312 lines x 63 clocks = 19656 C64 clocks
+        ldx #>19655
+        bne @set
+@ntsc:  lda #<17094             ; NTSC: 263 x 65 = 17095
+        ldx #>17094
+        bne @set
+@cia:   lda #$25                ; the C64's default CIA timer: $4025 (the tune may change it)
+        ldx #$40
+@set:   sta TIMER_LO
+        stx TIMER_HI
+        lda #$11                ; START, LOAD the counter now
+        sta TIMER_CRA
+        lda #<init_via
+        ldx #>init_via
+        jsr call_tune
+        lda TIMER_ICR           ; (forget a beat that came during INIT)
+        jsr show_song
+        lda VID_FRAME
+        sta last_frame
+        lda #0
+        sta frames
+        sta seconds
+        sta minutes
+
+; ---- Play: PLAY on every beat; keys; the time --------------------------------------
+loop:   lda TIMER_ICR           ; a beat? (reading clears the flag)
+        and #1
+        beq @keys
+        lda #<play_via
+        ldx #>play_via
+        jsr call_tune
+@keys:  jsr K_CHKIN
+        bcc @time
+        and #$DF                ; (upper case)
+        cmp #'N'
+        beq next
+        cmp #'P'
+        beq prev
+        cmp #'Q'
+        beq quit
+        cmp #ESC & $DF
+        beq quit
+        cmp #CTRL_C
+        beq quit
+@time:  lda VID_FRAME           ; 60 video frames = a second
+        cmp last_frame
+        beq loop
+        sta last_frame
+        inc frames
+        lda frames
+        cmp #60
+        bcc loop
+        lda #0
+        sta frames
+        inc seconds
+        lda seconds
+        cmp #60
+        bcc @show
+        lda #0
+        sta seconds
+        inc minutes
+@show:  jsr show_time
+        jmp loop
+
+next:   ldx song
+        inx
+        cpx HDR+15              ; songs (up to 255)
+        bcs loop
+        stx song
+        jmp start_song
+prev:   ldx song
+        beq loop
+        dex
+        stx song
+        jmp start_song
+quit:   jmp leave
+
+; ---- Calling the tune ----------------------------------------------------------
+; A/X = the routine to call (init_via / play_via). Swaps in the tune's zero page,
+; switches the ROMs it needs off, A = the song number.
+call_tune:
+        sta jmp_to+1
+        stx jmp_to+2
+        jsr swap_zp
+        lda banks
+        sta BANK
+        lda song
+        ldx #0
+        ldy #0
+        jsr jmp_to
+        lda banks               ; ROMs on again (the NTSC bit stays)
+        and #$80
+        sta BANK
+        cld                     ; (in case the tune left decimal mode on)
+        jmp swap_zp
+jmp_to: jmp $FFFF               ; (the address is filled in above)
+
+init_via: jmp (init_addr)
+play_via: jmp (play_addr)
+
+swap_zp:                        ; exchange $E0-$FF with ZPBUF (only A, X, Y used)
+        ldx #$E0
+@loop:  lda $00,x
+        ldy ZPBUF-$E0,x
+        sta ZPBUF-$E0,x
+        tya
+        sta $00,x
+        inx
+        bne @loop
+        rts
+
+; C = 1 if the current song uses the CIA timer (speed bit: song 0 = bit 0 of the
+; last byte of the 32-bit big-endian SPEED field; songs 32+ use bit 31)
+speed_bit:
+        lda song
+        cmp #31
+        bcc @lo
+        lda #31
+@lo:    tax
+        and #7
+        tay
+        txa
+        lsr
+        lsr
+        lsr                     ; which byte, from the end
+        eor #3
+        tax
+        lda HDR+18,x
+@shift: dey
+        bmi @bit
+        lsr
+        jmp @shift
+@bit:   lsr                     ; -> C
+        rts
+
+silence:
+        ldx #$18
+        lda #0
+@loop:  sta SID,x
+        dex
+        bpl @loop
+        rts
+
+; ---- Messages ------------------------------------------------------------------
+show_info:
+        lda HDR+11              ; INIT and PLAY addresses, from the header
+        sta init_addr
+        lda HDR+10
+        sta init_addr+1
+        ora init_addr           ; (INIT = 0 means: at the load address)
+        bne @init
+        lda load_at
+        sta init_addr
+        lda load_at+1
+        sta init_addr+1
+@init:
+        lda HDR+13
+        sta play_addr
+        lda HDR+12
+        sta play_addr+1
+        jsr K_CRLF
+        ldx #22                 ; name, author, released: 32 characters each
+        jsr field
+        ldx #54
+        jsr field
+        ldx #86
+        jsr field
+        lda #<msg_load
+        ldx #>msg_load
+        jsr K_PUTS
+        lda load_at+1
+        jsr K_PRBYTE
+        lda load_at
+        jsr K_PRBYTE
+        lda #'-'
+        jsr K_CHROUT
+        lda #'$'
+        jsr K_CHROUT
+        lda ptr+1
+        jsr K_PRBYTE
+        lda ptr
+        jsr K_PRBYTE
+        lda #<msg_model
+        ldx #>msg_model
+        ldy model
+        beq @m
+        lda #<msg_8580
+        ldx #>msg_8580
+@m:     jsr K_PUTS
+        lda #<msg_keys
+        ldx #>msg_keys
+        jmp K_PUTS
+
+field:  ldy #32                 ; print HDR+X: up to 32 characters or a 0
+        lda #' '
+        jsr K_CHROUT
+        jsr K_CHROUT
+@loop:  lda HDR,x
+        beq @end
+        jsr K_CHROUT
+        inx
+        dey
+        bne @loop
+@end:   jmp K_CRLF
+
+show_song:
+        lda #<msg_song
+        ldx #>msg_song
+        jsr K_PUTS
+        ldx song
+        inx
+        txa
+        jsr decimal
+        lda #'/'
+        jsr K_CHROUT
+        lda HDR+15
+        jsr decimal
+        jsr speed_bit
+        lda #<msg_vbi
+        ldx #>msg_vbi
+        bcc @p
+        lda #<msg_cia
+        ldx #>msg_cia
+@p:     jmp K_PUTS
+
+show_time:
+        lda #CR
+        jsr K_CHROUT
+        lda #<msg_time
+        ldx #>msg_time
+        jsr K_PUTS
+        lda minutes
+        jsr decimal
+        lda #':'
+        jsr K_CHROUT
+        lda seconds
+        cmp #10
+        bcs @two
+        lda #'0'
+        jsr K_CHROUT
+        lda seconds
+@two:   jmp decimal
+
+decimal:                        ; print A (0-255) in decimal
+        ldx #0
+@h:     cmp #100
+        bcc @t
+        sbc #100
+        inx
+        bne @h
+@t:     pha
+        txa
+        beq @tens
+        ora #'0'
+        jsr K_CHROUT
+        ldx #$FF                ; (hundreds printed: print the tens even if 0)
+@tens:  pla
+        ldy #0
+@t2:    cmp #10
+        bcc @u
+        sbc #10
+        iny
+        bne @t2
+@u:     pha
+        tya
+        bne @digit
+        cpx #$FF
+        bne @unit
+@digit: ora #'0'
+        jsr K_CHROUT
+@unit:  pla
+        ora #'0'
+        jmp K_CHROUT
+
+getc:   jsr K_READ              ; a header byte; the end of the file here = a broken file
+        bcs @short
+        rts
+@short: pla
+        pla
+        lda #<msg_bad
+        ldx #>msg_bad
+        jmp fail
+
+dos_error:
+        jsr K_ERRMSG
+fail:   jsr K_PUTS              ; a message, then ask again
+        jsr K_CRLF
+        jsr K_CLOSE
+        jmp ask
+
+leave:  jsr silence
+        lda #0
+        sta TIMER_CRA
+        sta SID_MODEL
+        sta BANK
+        jsr K_CRLF
+        jmp BASIC_COLD          ; (SIDPLAY overwrote BASIC's program area: start fresh)
+
+banner:    .byte FF, "SIDPLAY: C64 MUSIC ON THE MIRAGE 64", CR, LF, 0
+prompt:    .byte CR, LF, "SID FILE? ", 0
+dot_sid:   .byte ".SID", 0
+msg_bad:   .byte "?NOT A SID FILE", 0
+msg_rsid:  .byte "?RSID: NEEDS A WHOLE C64", 0
+msg_irq:   .byte "?NEEDS INTERRUPTS", 0
+msg_fit:   .byte "?DOESN'T FIT", 0
+msg_load:  .byte "  LOADED $", 0
+msg_model: .byte ", 6581", CR, LF, 0
+msg_8580:  .byte ", 8580", CR, LF, 0
+msg_keys:  .byte "  N/P: NEXT/PREVIOUS SONG  Q: QUIT", CR, LF, 0
+msg_song:  .byte CR, LF, "  SONG ", 0
+msg_vbi:   .byte "  (50 HZ)", CR, LF, 0
+msg_cia:   .byte "  (TIMER)", CR, LF, 0
+msg_time:  .byte "  TIME ", 0
+
+load_at:   .word 0
+init_addr: .word 0
+play_addr: .word 0
+banks:     .byte 0
+model:     .byte 0
+song:      .byte 0
+last_frame: .byte 0
+frames:    .byte 0
+seconds:   .byte 0
+minutes:   .byte 0

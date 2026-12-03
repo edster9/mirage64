@@ -1,7 +1,7 @@
 ; ============================================================================
 ; Mirage 64 — hardware addresses (include in every 6502 program)
 ; ============================================================================
-; Keep in sync with rtl/system_top.v, rtl/video/video.v, rtl/io/uart.v and rtl/io/sysctl.v.
+; Keep in sync with rtl/system_top.v and the chips in rtl/ (video, uart, sysctl, sid, timer).
 
 .ifndef MIRAGE64_INC            ; include once, even if several files ask
 MIRAGE64_INC = 1
@@ -84,6 +84,35 @@ LEDS      = $D600   ; R/W  8 LEDs, 1 = on
 SPEED     = $D601   ; R/W  CPU speed: 0=3.15 MHz 1=6.29 MHz 2=12.6 MHz 3=25.2 MHz
 SWITCHES  = $D602   ; R    board switches in bits 2..0
 MACHINE_ID = $D603  ; R    always $64 on a Mirage 64
+BANK      = $D604   ; R/W  bit 0 = BASIC ROM off (RAM at $A000), bit 1 = kernel ROM off (RAM at $E000),
+                    ;      bit 7 = NTSC C64 clock (sound chip, timer). Like the C64's $01. (Phase 9)
+BANK_BASIC_OFF = %00000001
+BANK_KERNAL_OFF = %00000010
+BANK_NTSC = %10000000
+
+; ---- Sound chip ($D400): SID-compatible (Phase 9) ---------------------------------
+; The Commodore 64's SID registers. Voice 2 = voice 1 + 7, voice 3 = + 14.
+SID         = $D400
+SID_FREQ_LO = $D400 ; voice 1: frequency (note = FREQ x 985248 / 16777216 Hz)
+SID_FREQ_HI = $D401
+SID_PW_LO   = $D402 ; voice 1: pulse width (12 bits)
+SID_PW_HI   = $D403
+SID_CTRL    = $D404 ; voice 1: noise pulse saw tri | test ring sync GATE
+SID_AD      = $D405 ; voice 1: attack | decay
+SID_SR      = $D406 ; voice 1: sustain | release
+SID_FC_LO   = $D415 ; filter cutoff, bits 2..0
+SID_FC_HI   = $D416 ; filter cutoff, bits 10..3
+SID_RES_FILT = $D417 ; resonance | filter ext v3 v2 v1
+SID_MODE_VOL = $D418 ; 3OFF HP BP LP | volume
+SID_OSC3    = $D41B ; R  voice 3's waveform (top 8 bits): random numbers with noise
+SID_ENV3    = $D41C ; R  voice 3's envelope level
+SID_MODEL   = $D41D ; Mirage 64 only: bit 0 = 8580 model (0 = 6581)
+
+; ---- Timer ($DC00): the C64 CIA's timer A (Phase 9) ---------------------------------
+TIMER_LO  = $DC04   ; W latch / R counter, low byte  (counts the C64 clock: 985,248 Hz)
+TIMER_HI  = $DC05   ; W latch / R counter, high byte
+TIMER_ICR = $DC0D   ; R bit 0 = ran out (reading clears it); W bit 7 = 1 set / 0 clear mask bits
+TIMER_CRA = $DC0E   ; bit 0 START, bit 3 ONE-SHOT, bit 4 LOAD (copy the latch into the counter)
 
 ; ---- SPI controller: the SD card ($D500) ----------------------------------
 SPI_DATA   = $D500  ; R/W  write: send a byte (and receive one); read: the byte received
@@ -173,15 +202,16 @@ CH_DOWN  = $1F
 ; $0000-$00DF  zero page: BASIC's variables (free for programs when BASIC isn't used)
 ; $00E0-$00FE  zero page: kernel and monitor        $00FF  SCR_COLOR (text color)
 ; $0100-$01FF  stack
-; $0200-$02FF  kernel variables (monitor input line, the screen's line links)
-; $0300-$03FF  free for machine code (call it with SYS)
+; $0200-$02FF  kernel variables (monitor input line = LINK_BUF, the screen's line links)
+; $0300-$03FF  free for machine code (call it with SYS) (SIDPLAY: $0300-$07FF)
 ; $0400-$9AFF  BASIC program and variables
 ; $9B00-$9BFF  the DOS's variables
 ; $9C00-$9DFF  the DOS's block buffer (files, directories)
 ; $9E00-$9FFF  the DOS's FAT buffer
 ; $A000-$BFFF  BASIC ROM (writes go to the RAM underneath)
 ; $C000-$CFFF  RAM (video memory is NOT here: it's inside the video chip, via VID_DATA)
-; $D000-$DFFF  I/O
+; $D000-$DFFF  I/O: video $D000, UART $D100, keyboard $D200, sound $D400, SPI $D500,
+;              sysctl $D600, timer $DC00
 ; $E000-$FFFF  kernel ROM, with BASIC's start-up code (writes go to the RAM underneath)
 
 

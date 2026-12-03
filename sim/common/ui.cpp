@@ -2,6 +2,9 @@
 // Mirage 64 — lab bench panels (sim/common/ui.cpp)
 // ============================================================================
 #include "ui.h"
+
+#include "audio_out.h"
+#include "wav.h"
 #include "schematic.h"
 
 #include "imgui_internal.h"   // docking internals: DockBuilder, dock nodes (to size docked panels)
@@ -374,6 +377,9 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
     SampleSchematic(m, s.net_values);
     for (int i = 0; i < 16; ++i) s.chip_activity[i] = m.ChipActivity(i);
     s.vram_busy = m.VramBusy();
+    s.sid = ReadSid(m);
+    s.timer = ReadTimer(m);
+    s.bank = m.Peek(0xD604);
     s.serial_sent = m.Serial().bytes_sent;
     s.serial_received = m.Serial().bytes_received;
     s.serial_errors = m.Serial().framing_errors;
@@ -915,12 +921,23 @@ static void DrawVideoTab(const UiSnapshot& s) {
 }
 
 static void DrawSdTab(UiControls& c, const UiSnapshot& s);   // (Tools > SD card, further down)
+static void DrawSoundTab(const UiSnapshot& s);                // (Tools > Sound chip, further down)
 static int g_select_tab = -1;
 void SelectToolsTab(int tab) { g_select_tab = tab; }
+
+static bool g_tools_full = false;               // developer option: the whole window (screenshots)
+void ToolsDevFullWindow(bool on) { g_tools_full = on; }
 
 void DrawToolsPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms) {
     if (!c.show_tools) return;
     ImGui::SetNextWindowSize(ImVec2(Px(900), Px(350)), ImGuiCond_FirstUseEver);
+    if (g_tools_full) {
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowDockID(0, ImGuiCond_Always);
+        ImGui::SetNextWindowPos(vp->WorkPos, ImGuiCond_Always);
+        ImGui::SetNextWindowSize(vp->WorkSize, ImGuiCond_Always);
+        ImGui::SetNextWindowFocus();
+    }
     if (!ImGui::Begin(kToolsWin, &c.show_tools)) {
         ImGui::End();
         return;
@@ -935,6 +952,7 @@ void DrawToolsPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms) {
         if (ImGui::BeginTabItem(bp_label.c_str(), nullptr, flags(3))) { DrawBreakpointsTab(c, s, syms); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("Video chip", nullptr, flags(4))) { DrawVideoTab(s); ImGui::EndTabItem(); }
         if (ImGui::BeginTabItem("SD card", nullptr, flags(5))) { DrawSdTab(c, s); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Sound chip", nullptr, flags(6))) { DrawSoundTab(s); ImGui::EndTabItem(); }
         g_select_tab = -1;
         ImGui::EndTabBar();
     }
@@ -1529,4 +1547,148 @@ void DrawUi(ImTextureID texture, int w, int h, const UiSnapshot& s, Terminal& te
     DrawToolsPanel(c, s, syms);
     DrawSchematicPanel(c, s);
     DrawFilePopups(c);
+}
+
+// ===========================================================================
+// Tools > Sound chip: the speaker, recording, an oscilloscope, the SID's voices
+// ===========================================================================
+static AudioOut* g_audio = nullptr;
+void SetUiAudio(AudioOut* audio) { g_audio = audio; }
+
+static std::string NoteName(double hz) {
+    if (hz < 8) return "-";
+    static const char* const kNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    const int n = int(std::lround(12.0 * std::log2(hz / 440.0) + 69.0));
+    if (n < 0 || n > 127) return "-";
+    return std::string(kNames[n % 12]) + std::to_string(n / 12 - 1);
+}
+
+static void DrawSoundTab(const UiSnapshot& s) {
+    const double clock = (s.bank & 0x80) ? 1022727.0 : 985248.0;
+    const uint8_t* r = s.sid.reg;
+
+    // ---- Left: the speaker, recording, the oscilloscope ----
+    ImGui::BeginGroup();
+    ImGui::SeparatorText("The PC's speaker");
+    if (!g_audio || !g_audio->IsOpen()) {
+        ImGui::TextColored(kRed, "no audio output on this PC");
+    } else {
+        ImGui::Checkbox("Sound", &g_audio->enabled);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(Px(120));
+        ImGui::SliderFloat("##vol", &g_audio->volume, 0.0f, 1.0f, "volume %.2f");
+        const double sp = g_audio->Speed();
+        if (g_audio->PlayingRecording())
+            ImGui::TextColored(kGold, "playing the recording, at true speed");
+        else if (sp < 0.02)
+            ImGui::TextDisabled("paused");
+        else if (g_audio->Stretching())
+            ImGui::TextColored(kCyan, "simulating at %.0f%% of real speed: notes keep their pitch,\nthe music plays at %.0f%% speed", sp * 100, sp * 100);
+        else
+            ImGui::TextColored(kGreen, "real speed: playing exactly");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("The sound chip makes 48,000 samples per SIMULATED second. When the simulation runs\n"
+                              "slower than real time, the lab bench stretches the sound in time (short pieces,\n"
+                              "overlapped) so notes keep their pitch. For the exact sound: Record, then play it.");
+        // Recording: the exact samples from the audio pins
+        if (!g_audio->Recording()) {
+            if (ImGui::Button("Record")) g_audio->StartRecording();
+        } else if (ImGui::Button("Stop recording")) {
+            g_audio->StopRecording();
+        }
+        const double rec_s = double(g_audio->Recorded().size()) / AudioOut::kRate;
+        if (!g_audio->Recorded().empty() || g_audio->Recording()) {
+            ImGui::SameLine();
+            ImGui::Text("%s%.1f s", g_audio->Recording() ? "recording " : "", rec_s);
+        }
+        if (!g_audio->Recording() && !g_audio->Recorded().empty()) {
+            if (!g_audio->PlayingRecording()) {
+                if (ImGui::Button("Play recording")) g_audio->PlayRecording();
+            } else if (ImGui::Button("Stop playing")) {
+                g_audio->StopPlaying();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Save WAV")) SaveBytes("mirage64.wav", MakeWav(g_audio->Recorded(), AudioOut::kRate));
+        }
+    }
+
+    // Oscilloscope: the last ~40 ms from the audio pins, started at a rising zero crossing (steady picture)
+    ImGui::SeparatorText("Output (audio pins)");
+    if (g_audio) {
+        const std::vector<int16_t> w = g_audio->Recent(4096);
+        const size_t show = 1920;
+        size_t start = w.size() > show ? w.size() - show : 0;
+        for (size_t i = w.size() > show + 1 ? w.size() - show - 1 : 1; i-- > 1;)
+            if (w[i - 1] < 0 && w[i] >= 0) { start = i; break; }
+        const ImVec2 o = ImGui::GetCursorScreenPos(), sz(Px(360), Px(110));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(o, ImVec2(o.x + sz.x, o.y + sz.y), IM_COL32(10, 20, 14, 255));
+        dl->AddLine(ImVec2(o.x, o.y + sz.y / 2), ImVec2(o.x + sz.x, o.y + sz.y / 2), IM_COL32(40, 70, 50, 255));
+        ImVec2 prev;
+        for (size_t i = 0; i < show && start + i < w.size(); ++i) {
+            const ImVec2 pt(o.x + sz.x * float(i) / float(show), o.y + sz.y * (0.5f - float(w[start + i]) / 65536.0f));
+            if (i) dl->AddLine(prev, pt, IM_COL32(80, 255, 120, 255));
+            prev = pt;
+        }
+        ImGui::Dummy(sz);
+    }
+    ImGui::EndGroup();
+
+    // ---- Right: the chip ----
+    ImGui::SameLine(0, Px(24));
+    ImGui::BeginGroup();
+    ImGui::SeparatorText(s.sid.model_8580 ? "Sound chip $D400: 8580 model" : "Sound chip $D400: 6581 model");
+    if (ImGui::BeginTable("voices", 7, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
+        for (const char* h : {"voice", "note", "Hz", "wave", "pulse", "A D S R", "level"}) ImGui::TableSetupColumn(h);
+        ImGui::TableHeadersRow();
+        for (int v = 0; v < 3; ++v) {
+            const uint8_t* q = r + 7 * v;
+            const double hz = double(q[0] | q[1] << 8) * clock / 16777216.0;
+            const uint8_t ctrl = q[4];
+            std::string wave;
+            if (ctrl & 0x10) wave += "tri ";
+            if (ctrl & 0x20) wave += "saw ";
+            if (ctrl & 0x40) wave += "pulse ";
+            if (ctrl & 0x80) wave += "noise ";
+            if (ctrl & 0x04) wave += "ring ";
+            if (ctrl & 0x02) wave += "sync ";
+            if (ctrl & 0x08) wave += "TEST ";
+            if (wave.empty()) wave = "-";
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextColored((ctrl & 1) ? kGreen : ImVec4(0.6f, 0.6f, 0.6f, 1), "%d %s", v + 1, (ctrl & 1) ? "GATE" : "");
+            ImGui::TableNextColumn();
+            ImGui::Text("%s", NoteName(hz).c_str());
+            ImGui::TableNextColumn();
+            ImGui::Text("%8.2f", hz);
+            ImGui::TableNextColumn();
+            ImGui::Text("%s", wave.c_str());
+            ImGui::TableNextColumn();
+            ImGui::Text("%4.1f%%", double((q[2] | (q[3] & 15) << 8)) / 40.96);
+            ImGui::TableNextColumn();
+            ImGui::Text("%X %X %X %X", q[5] >> 4, q[5] & 15, q[6] >> 4, q[6] & 15);
+            ImGui::TableNextColumn();
+            ImGui::ProgressBar(float(s.sid.env[v]) / 255.0f, ImVec2(Px(110), 0), std::to_string(s.sid.env[v]).c_str());
+        }
+        ImGui::EndTable();
+    }
+    const int fc = (r[21] & 7) | r[22] << 3;
+    std::string modes;
+    for (int b = 0; b < 3; ++b)
+        if (r[24] & (0x10 << b)) modes += std::string(modes.empty() ? "" : " + ") + (b == 0 ? "low" : b == 1 ? "band" : "high");
+    std::string routed;
+    for (int v = 0; v < 3; ++v)
+        if (r[23] >> v & 1) routed += std::to_string(v + 1) + " ";
+    ImGui::Text("Filter: cutoff %d, resonance %d, %s-pass, voices %s", fc, r[23] >> 4, modes.empty() ? "no" : modes.c_str(),
+                routed.empty() ? "none" : routed.c_str());
+    ImGui::Text("Volume %d%s", r[24] & 15, (r[24] & 0x80) ? "   voice 3 off (3OFF)" : "");
+    ImGui::SeparatorText("Timer $DC00 (CIA timer A)");
+    if (s.timer.start)
+        ImGui::Text("running: latch %u, count %u: runs out %.2f times per second%s", s.timer.latch, s.timer.count,
+                    clock / (double(s.timer.latch) + 1.0), s.timer.one_shot ? " (one-shot)" : "");
+    else
+        ImGui::TextDisabled("stopped (latch %u)", s.timer.latch);
+    ImGui::Text("C64 clock %s %.0f Hz   BASIC ROM %s   kernel ROM %s", (s.bank & 0x80) ? "NTSC" : "PAL", clock,
+                (s.bank & 1) ? "OFF" : "on", (s.bank & 2) ? "OFF" : "on");
+    ImGui::EndGroup();
 }

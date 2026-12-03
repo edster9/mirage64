@@ -20,6 +20,8 @@
 // Phase 6b: glue logic in its own modules (clock_gen, addr_decoder, data_mux),
 //           video memory as its own chip — so the Schematic tab can draw it all.
 // Phase 8b: reset_ctl — a BREAK on the serial line resets the board (Mirage Link).
+// Phase 9: the sound chip at $D400 (SID-compatible), a C64-style timer at
+//          $DC00, the C64 clock (clock_gen), ROMs that switch off (sysctl BANK).
 //
 // Memory map (Phase 4):
 //   $0000-$9FFF  RAM
@@ -28,8 +30,10 @@
 //   $D000-$DFFF  I/O page   ($D000-$D0FF: video chip — ports into video memory
 //                            $D100-$D1FF: UART — data, status
 //                            $D200-$D2FF: keyboard — key events, key state
+//                            $D400-$D4FF: sound chip (SID-compatible)
 //                            $D500-$D5FF: SPI — the SD card
-//                            $D600-$D6FF: sysctl — LEDs, speed, switches, ID)
+//                            $D600-$D6FF: sysctl — LEDs, speed, switches, ID, BANK
+//                            $DC00-$DCFF: timer (the C64 CIA's timer A))
 //   $E000-$FFFF  kernel ROM (reads). Writes land in the RAM underneath.
 // ============================================================================
 
@@ -76,7 +80,12 @@ module system_top #(
     output wire       sd_sck,
     output wire       sd_mosi,
     input  wire       sd_miso,
-    input  wire       sd_cd_n     // card detect: 0 = a card is in the socket
+    input  wire       sd_cd_n,    // card detect: 0 = a card is in the socket
+
+    // Sound: 16-bit samples, 48,000 per second. The board wrapper sends them on
+    // (HDMI audio on the Primer 25K); the lab bench plays them on the PC.
+    output wire [15:0] audio_sample,
+    output wire        audio_valid  // one-clock pulse: a new sample
 );
 
     // A motherboard is just wiring: every block below is a chip (a module),
@@ -90,6 +99,8 @@ module system_top #(
     wire        cpu_we;       // 1 = this cycle is a write
     wire        cpu_ce;       // 1 = the CPU advances on this clock (its "phi2")
     wire [1:0]  cpu_speed;    // sysctl's SPEED register -> the clock generator
+    wire [7:0]  bank;         // sysctl's BANK register: ROMs off, NTSC
+    wire        c64_tick;     // the C64 clock (~1 MHz): sound chip + timer
 
     // ========================================================================
     // Reset controller: the reset button, or a BREAK on the serial line
@@ -109,9 +120,11 @@ module system_top #(
     clock_gen clock_gen (
         .clk    (clk),
         .reset  (sys_reset),
-        .speed  (cpu_speed),
-        .cpu_ce (cpu_ce),
-        .led    (led)
+        .speed    (cpu_speed),
+        .ntsc     (bank[7]),
+        .cpu_ce   (cpu_ce),
+        .c64_tick (c64_tick),
+        .led      (led)
     );
 
     // ========================================================================
@@ -132,9 +145,9 @@ module system_top #(
     // ========================================================================
     // Address decoder: chip selects, write strobes, read commits
     // ========================================================================
-    wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we;
+    wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we, sid_we, timer_we;
     wire [3:0] rd_src;                 // who answers a read
-    wire       video_re, uart_re;      // read commits (dummy-read protection) ...
+    wire       video_re, uart_re, timer_re;   // read commits (dummy-read protection) ...
     wire [4:0] re_addr;                // ... of this register
 
     addr_decoder decoder (
@@ -149,14 +162,20 @@ module system_top #(
         .kbd_we    (kbd_we),
         .sysctl_we (sysctl_we),
         .spi_we    (spi_we),
+        .sid_we    (sid_we),
+        .timer_we  (timer_we),
+        .basic_off (bank[0]),
+        .kernal_off(bank[1]),
         .src       (rd_src),
         .video_re  (video_re),
         .uart_re   (uart_re),
+        .timer_re  (timer_re),
         .re_addr   (re_addr)
     );
 
     // ---- Each chip's data output, gathered by the data selector at the end
-    wire [7:0] ram_dout, rom_dout, basic_dout, sysctl_dout, uart_dout, video_dout, kbd_dout, spi_dout;
+    wire [7:0] ram_dout, rom_dout, basic_dout, sysctl_dout, uart_dout, video_dout, kbd_dout, spi_dout,
+               sid_dout, timer_dout;
 
     // ========================================================================
     // Memory
@@ -196,12 +215,13 @@ module system_top #(
         .clk      (clk),
         .reset    (sys_reset),
         .en       (cpu_ce),
-        .addr     (cpu_addr[1:0]),
+        .addr     (cpu_addr[2:0]),
         .we       (sysctl_we),
         .din      (cpu_dout),
         .dout     (sysctl_dout),
         .leds     (leds),
         .speed    (cpu_speed),
+        .bank     (bank),
         .switches (sw)
     );
 
@@ -249,6 +269,39 @@ module system_top #(
         .sd_mosi (sd_mosi),
         .sd_miso (sd_miso),
         .sd_cd_n (sd_cd_n)
+    );
+
+    // Sound chip at $D400 (SID-compatible): samples out on the audio pins
+    sid sid (
+        .clk          (clk),
+        .reset        (sys_reset),
+        .en           (cpu_ce),
+        .addr         (cpu_addr[4:0]),
+        .we           (sid_we),
+        .din          (cpu_dout),
+        .dout         (sid_dout),
+        .tick         (c64_tick),
+        .ntsc         (bank[7]),
+        .sample       (audio_sample),
+        .sample_valid (audio_valid)
+    );
+
+    // Timer at $DC00 (the C64 CIA's timer A): the beat for music players
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire timer_irq;                    // (the CPU's IRQ input: Phase 10)
+    /* verilator lint_on UNUSEDSIGNAL */
+    timer timer (
+        .clk     (clk),
+        .reset   (sys_reset),
+        .en      (cpu_ce),
+        .addr    (cpu_addr[3:0]),
+        .we      (timer_we),
+        .re      (timer_re),
+        .re_addr (re_addr[3:0]),
+        .din     (cpu_dout),
+        .dout    (timer_dout),
+        .tick    (c64_tick),
+        .irq     (timer_irq)
     );
 
     // ========================================================================
@@ -312,6 +365,8 @@ module system_top #(
         .video  (video_dout),
         .kbd    (kbd_dout),
         .spi    (spi_dout),
+        .sid    (sid_dout),
+        .timer  (timer_dout),
         .dout   (cpu_din)
     );
 

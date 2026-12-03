@@ -244,21 +244,26 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - `m64 ls/put/get/rm/mkdir/ren/cd/run/type/reset/peek/poke/sys`. The PC can "type" a line (`LINK_TYPE`).
 - Not yet: Mirage Link in the browser version (no sockets there), and `m64` as a native Windows program.
 
-### Phase 9 — Sound chip (next)
-- It must be a **real sound chip in Verilog** (it produces samples on output pins), so the FPGA version makes real sound.
-- **Design discussion first.** The leading option is a **SID-compatible chip at `$D400`**, the same address as the C64:
-  - 3 voices, triangle/saw/pulse/noise waveforms, ADSR envelopes, and a filter.
-  - Bonus: `.sid` music files contain their own 6502 player code that writes to `$D400`, so a compatible chip on a 6502
-    machine could play classic C64 tunes from the High Voltage SID Collection (HVSC). Some memory-map care is needed.
-  - Choice: write our own SID-like chip (best for learning) or study and adapt an existing open one (e.g., Dag Lem's
-    reDIP-SID project; check its license).
-  - Alternatives: an AY-3-8910/YM2149-style programmable sound generator, used in many arcade boards, the ZX Spectrum and MSX.
-- Simulator → SDL audio / WebAudio. On FPGA → **audio over HDMI** (PMOD_DVI carries picture and sound), so no separate
-  sound board is needed; PMOD 3 stays available for an optional analog sound board.
-- ✅ Plays a tune, ideally a real C64/arcade-era track.
+### Phase 9 — Sound chip ✔️ (done 2026-12-03: `make test-sound` PASS)
+- **Our own SID-compatible chip** (`rtl/audio/`, decided with the user): the C64's registers at `$D400`; 3 voices
+  (24-bit oscillators, triangle/saw/pulse/noise, ring mod, hard sync), ADSR with the real chip's rate table and quirks,
+  a state-variable filter (6581 curve approximated / 8580 line, `$D41D` picks), the 6581's mixer DC offset (volume-register
+  samples), the C64's output stage; 48 kHz 16-bit samples on `audio_sample`/`audio_valid`. Combined waveforms are ANDed
+  (the real chip's analog mix: a later refinement).
+- **The C64 clock** (985,248 Hz PAL / 1,022,727 NTSC) from `clock_gen`: periods of 25/26 master clocks chosen by an
+  accumulated fraction, so pitches match a real C64 exactly.
+- **Timer at `$DC00`** (the CIA's timer A, latch/counter/ICR/CRA; IRQ output wired in Phase 10) and **BANK at `$D604`**
+  (BASIC/kernel ROM off, NTSC) pulled forward from Phase 10 so real `.sid` files play.
+- **SIDPLAY** (`sw/apps/sidplay.s`, at `$0320`): PSID files from the card, zero-page swap ($E0-$FF), ROMs off during calls,
+  50 Hz / CIA speed, songs. An original demo tune (`sw/music/demo.s` -> `MUSIC/DEMO.SID`).
+- Lab bench: live sound **time-stretched** (WSOLA: pitch kept, tempo = simulation speed), **Record / Play recording /
+  Save WAV**, `--wav` headless recording, **Tools > Sound chip**. Browser: the same through SDL/WebAudio.
+- Hardware: HDMI audio (the board wrapper, Phase 12): the monitor's audio jack, an HDMI audio extractor or a TV
+  (discussed 2026-12-03); a one-pin sigma-delta analog output too if a spare pin turns up. USB speakers: ruled out.
+- Simulation cost measured and cut from 22% to ~12% (lesson 9, section 5).
 
-### Phase 10 — Timers, interrupts, graphics
-- Timer with IRQ (a clock that ticks 60 times a second), vsync interrupt.
+### Phase 10 — Interrupts, graphics (next)
+- Interrupts: the timer's IRQ (the timer itself came with Phase 9), vsync and raster interrupts; a kernel IRQ handler.
 - Video chip, part 2 (VERA-style): bitmap and tile layers, two layers, hardware sprites, smooth scrolling, raster
   interrupts.
 - Banked RAM from the SDRAM module (X16-style window), e.g. for Zork story files.

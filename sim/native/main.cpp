@@ -11,6 +11,8 @@
 //   mirage64 --bench [--switches N]          speed test
 //   mirage64 --trace N [--switches S]        CPU bus trace (logic analyzer)
 //   mirage64 --screenshot out.ppm [--frames N] [--switches N]
+//   mirage64 --wav out.wav [--seconds N] [--type TEXT] [--sd CARD.img]
+//                                            record the sound, exactly (simulated time)
 //
 // Speed check of the real GUI (quits after N seconds, prints the average clock rate):
 //   mirage64 --ui-seconds N
@@ -46,6 +48,7 @@
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
+#include "audio_out.h"
 #include "machine.h"
 #include "card_setup.h"
 #include "schematic.h"
@@ -62,7 +65,8 @@ using Seconds = std::chrono::duration<double>;
 // --------------------------------------------------------------------------
 static int HandleHeadless(int argc, char** argv, bool* handled) {
     *handled = true;
-    std::string shot, type;
+    std::string shot, type, wav;
+    double seconds = 10;
     int frames = 6, switches = 0;
     bool bench = false, term = false, fast = false, serve = false;
     int trace = 0;
@@ -74,6 +78,8 @@ static int HandleHeadless(int argc, char** argv, bool* handled) {
         else if (a == "--fast") fast = true;
         else if (a == "--trace" && i + 1 < argc) trace = std::stoi(argv[++i]);
         else if (a == "--screenshot" && i + 1 < argc) shot = argv[++i];
+        else if (a == "--wav" && i + 1 < argc) wav = argv[++i];
+        else if (a == "--seconds" && i + 1 < argc) seconds = std::stod(argv[++i]);
         else if (a == "--frames" && i + 1 < argc) frames = std::stoi(argv[++i]);
         else if (a == "--type" && i + 1 < argc) type = argv[++i];
         else if ((a == "--switches" || a == "--pattern") && i + 1 < argc) switches = std::stoi(argv[++i]);
@@ -84,6 +90,7 @@ static int HandleHeadless(int argc, char** argv, bool* handled) {
     // "\n" typed on a shell command line arrives as backslash + n: make it Enter.
     for (size_t p; (p = type.find("\\n")) != std::string::npos;) type.replace(p, 2, "\n");
     if (!shot.empty()) return RunScreenshot(argc, argv, shot, frames, switches, type);
+    if (!wav.empty()) return RunWav(argc, argv, wav, seconds, type);
     *handled = false;
     return 0;
 }
@@ -146,6 +153,7 @@ int main(int argc, char** argv) {
         else if (a == "--ui-nodraw") ui_nodraw = std::stoi(argv[++i]) != 0;
         else if (a == "--ui-open") ui_open = argv[++i];
         else if (a == "--ui-schematic") SchematicDevFullWindow(std::stoi(argv[++i]) != 0);
+        else if (a == "--ui-tools") ToolsDevFullWindow(std::stoi(argv[++i]) != 0);
     }
     // "\n" typed on a shell command line arrives as backslash + n: make it Enter.
     for (size_t p; (p = ui_type.find("\\n")) != std::string::npos;) ui_type.replace(p, 2, "\n");
@@ -169,6 +177,17 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+    // The PC's speaker for the sound chip (no sound is no reason not to run; --no-sound: none).
+    AudioOut audio;
+    bool want_sound = true;                    // (screenshots: SDL_AUDIODRIVER=dummy keeps them quiet)
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--no-sound") want_sound = false;
+    if (want_sound) {
+        std::string err;
+        if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0 || !audio.Open(&err))
+            std::fprintf(stderr, "Lab bench: no sound (%s)\n", err.empty() ? SDL_GetError() : err.c_str());
+    }
+    SetUiAudio(&audio);
 
     // ---- Settings: Dear ImGui's layout file + our own section in it -------------
     // ~/.config/mirage64/layout.ini (per user, outside the project). Screenshots
@@ -263,7 +282,8 @@ int main(int argc, char** argv) {
     const std::string card = DefaultCardPath();
     if (!card_given && !dev_shot) {
         std::string err;
-        if (EnsureCard(card, {"sw/examples", "build/examples"}, 64, &err)) {
+        if (EnsureCard(card, {"sw/examples", "build/examples"}, 64, &err,
+                       {{"/SIDPLAY.PRG", "build/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "build/music/demo.sid"}})) {
             args.push_back("--sd");
             args.push_back(card);
         } else {
@@ -288,6 +308,7 @@ int main(int argc, char** argv) {
     UiSnapshot snap;
     Picture pic;
     std::string received;
+    std::vector<int16_t> sound;
     const auto session_t0 = Clock::now();
 
     bool quit = false;
@@ -348,6 +369,9 @@ int main(int argc, char** argv) {
 
         // Exchange controls/snapshot/picture with the sim thread.
         const bool new_frame = host.Exchange(controls, snap, pic, received);
+        host.TakeAudio(sound);                  // the audio pins' samples -> the PC's speaker
+        audio.Feed(sound);
+        audio.Update();
         term.Feed(received);
         UiSerialReceived(received);            // (File > Save program listens here)
 

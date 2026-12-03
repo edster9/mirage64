@@ -10,7 +10,13 @@
 //                         2 = 12.6 MHz, 3 = 25.2 MHz (bits 7..2 read as 0)
 //   $D602  SWITCHES  R    the 3 board switches in bits 2..0
 //   $D603  ID        R    $64 — "this is a Mirage 64"
-// (The rest of the page mirrors these four registers: only addr[1:0] is decoded.)
+//   $D604  BANK      R/W  bit 0 = BASIC ROM off (RAM at $A000-$BFFF)
+//                         bit 1 = kernel ROM off (RAM at $E000-$FFFF: careful, the
+//                                 kernel and the 6502's vectors are gone then!)
+//                         bit 7 = NTSC: the C64 clock (sound, timer) runs at
+//                                 1,022,727 Hz instead of 985,248 (PAL)
+//                         (Phase 9; like the C64's $01 port. Reset: 0.)
+// (The rest of the page mirrors these registers: only addr[2:0] is decoded.)
 // ============================================================================
 
 `default_nettype none
@@ -21,13 +27,14 @@ module sysctl #(
     input  wire       clk,
     input  wire       reset,
     input  wire       en,         // clock enable: the CPU's cpu_ce
-    input  wire [1:0] addr,       // register number (CPU address bits 1..0)
+    input  wire [2:0] addr,       // register number (CPU address bits 2..0)
     input  wire       we,         // write strobe: CPU write, this page, clock-enabled
     input  wire [7:0] din,
     output reg  [7:0] dout,       // registered: valid one clock after addr, like RAM
 
     output reg  [7:0] leds,
     output reg  [1:0] speed,
+    output reg  [7:0] bank,       // BANK: bit 0 BASIC off, bit 1 kernel off, bit 7 NTSC
     input  wire [2:0] switches
 );
 
@@ -35,10 +42,12 @@ module sysctl #(
         if (reset) begin
             leds  <= 8'h00;
             speed <= RESET_SPEED;
+            bank  <= 8'h00;
         end else if (we) begin
             case (addr)
-                2'd0: leds  <= din;
-                2'd1: speed <= din[1:0];
+                3'd0: leds  <= din;
+                3'd1: speed <= din[1:0];
+                3'd4: bank  <= {din[7], 5'd0, din[1:0]};
                 default: ;                    // switches and ID are read-only
             endcase
         end
@@ -46,10 +55,12 @@ module sysctl #(
 
     always @(posedge clk) begin
         if (en) case (addr)
-            2'd0: dout <= leds;
-            2'd1: dout <= {6'd0, speed};
-            2'd2: dout <= {5'd0, switches};
-            2'd3: dout <= 8'h64;
+            3'd0: dout <= leds;
+            3'd1: dout <= {6'd0, speed};
+            3'd2: dout <= {5'd0, switches};
+            3'd3: dout <= 8'h64;
+            3'd4: dout <= bank;
+            default: dout <= 8'h00;
         endcase
     end
 

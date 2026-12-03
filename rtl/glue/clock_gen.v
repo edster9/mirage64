@@ -19,6 +19,14 @@
 //
 // The heartbeat LED is bit 23 of a free-running counter (~1.5 blinks/s): "the
 // hardware is alive", even before the CPU does anything.
+//
+// Phase 9: c64_tick, the clock of a Commodore 64 (985,248 Hz PAL, or 1,022,727
+// Hz NTSC), for the sound chip and the timer, so C64 music plays at exactly the
+// right pitch and speed. 25.175 MHz isn't a whole multiple of it (25.552), so
+// ticks come 25 or 26 clocks apart, chosen by adding up the fraction: on
+// average exactly 985,248 ticks per second, each one at most a clock (40 ns)
+// early or late, far too little to hear. (Dividing by 25 instead would make
+// every note a third of a semitone sharp.)
 // ============================================================================
 
 `default_nettype none
@@ -27,7 +35,9 @@ module clock_gen (
     input  wire       clk,       // 25.175 MHz master clock
     input  wire       reset,
     input  wire [1:0] speed,     // from sysctl's SPEED register ($D601)
+    input  wire       ntsc,      // sysctl BANK bit 7: the C64 clock is NTSC
     output reg        cpu_ce,    // 1 = the CPU advances on this clock
+    output reg        c64_tick,  // ~1 MHz: the sound chip's and timer's clock
     output wire       led        // heartbeat
 );
 
@@ -45,6 +55,34 @@ module clock_gen (
     end
 
     assign led = counter[23];
+
+    // The C64 clock (see above). Done cheaply: a small counter counts each period
+    // of 25 (or 26) master clocks; the fraction is only added up once per tick,
+    // to choose the next period's length. (PAL: 25,175,000 / 985,248 = 25.552:
+    // 25 clocks + 543,800/985,248 of one.)
+    reg  [4:0]  c64_cnt;
+    reg  [19:0] c64_frac;
+    reg  [20:0] frac_next;
+    always @(posedge clk) begin
+        if (reset) begin
+            c64_cnt  <= 5'd0;
+            c64_frac <= 20'd0;
+            c64_tick <= 1'b0;
+        end else if (c64_cnt != 5'd0) begin
+            c64_cnt  <= c64_cnt - 5'd1;
+            c64_tick <= 1'b0;
+        end else begin
+            c64_tick  <= 1'b1;
+            frac_next = {1'b0, c64_frac} + (ntsc ? 21'd629552 : 21'd543800);
+            if (frac_next >= (ntsc ? 21'd1022727 : 21'd985248)) begin
+                c64_frac <= frac_next[19:0] - (ntsc ? 20'd1022727 : 20'd985248);
+                c64_cnt  <= ntsc ? 5'd24 : 5'd25;           // the longer period
+            end else begin
+                c64_frac <= frac_next[19:0];
+                c64_cnt  <= ntsc ? 5'd23 : 5'd24;
+            end
+        end
+    end
 
     always @(*) begin
         case (speed)

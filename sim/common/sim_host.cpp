@@ -41,6 +41,12 @@ SimHost::~SimHost() {
     if (thread_.joinable()) thread_.join();
 }
 
+void SimHost::TakeAudio(std::vector<int16_t>& out) {
+    out.clear();
+    std::lock_guard<std::mutex> lock(mtx_);
+    out.swap(audio_box_);
+}
+
 // What the Mirage 64 sent over serial: to m64 while it's connected (like a real
 // serial port, only one program has it), otherwise to the Serial terminal.
 std::string SimHost::FromMirage(Machine& m) {
@@ -72,9 +78,13 @@ bool SimHost::Step(bool may_sleep, bool force_publish) {
     UiControls c;
     link_.Poll(m.Serial(), uint32_t(kClockHz * 0.010));  // m64's bytes (and BREAKs, 10 ms) onto the wire
     const std::string said = FromMirage(m);
+    m.TakeAudio(audio_tmp_);                        // the sound from the last batch
     {
         std::lock_guard<std::mutex> lock(mtx_);
         serial_out_ += said;                        // the Mirage 64 said something (to the terminal)
+        audio_box_.insert(audio_box_.end(), audio_tmp_.begin(), audio_tmp_.end());
+        if (audio_box_.size() > size_t(Machine::kAudioRate) * 2)          // (nobody listening: keep 1 s)
+            audio_box_.erase(audio_box_.begin(), audio_box_.end() - Machine::kAudioRate);
         c = controls_;
         controls_.serial_in.clear();
         controls_.key_events.clear();

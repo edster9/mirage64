@@ -30,6 +30,7 @@
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
+#include "audio_out.h"
 #include "card_setup.h"
 #include "machine.h"
 #include "schematic.h"
@@ -89,6 +90,8 @@ struct App {
     Terminal term;
     WindowPlacement placement;    // (unused in the browser: the page decides the size)
     int canvas_w = 0, canvas_h = 0;
+    AudioOut audio;               // the PC's speaker (WebAudio, through SDL)
+    std::vector<int16_t> sound;
 };
 static App* g_app = nullptr;
 
@@ -135,6 +138,9 @@ static void Frame(void* arg) {
     // ---- The hardware: its own thread (nothing to do here), or a slice of this frame
     if (!a.host->Threaded()) a.host->Pump(0.012);
     const bool new_picture = a.host->Exchange(a.controls, a.snap, a.pic, a.received);
+    a.host->TakeAudio(a.sound);
+    a.audio.Feed(a.sound);
+    a.audio.Update();
     a.term.Feed(a.received);
     UiSerialReceived(a.received);
     a.serial_log += a.received;
@@ -176,6 +182,11 @@ int main(int argc, char** argv) {
 
     static App app;
     g_app = &app;
+    // Sound: browsers only start audio after the visitor clicks or types (SDL resumes it then).
+    std::string audio_err;
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0 || !app.audio.Open(&audio_err))
+        std::printf("No sound: %s\n", audio_err.empty() ? SDL_GetError() : audio_err.c_str());
+    SetUiAudio(&app.audio);
     app.window = SDL_CreateWindow("Mirage 64", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                   1400, 900, SDL_WINDOW_RESIZABLE);
     app.renderer = SDL_CreateRenderer(app.window, -1, SDL_RENDERER_ACCELERATED);
@@ -211,7 +222,9 @@ int main(int argc, char** argv) {
     std::string err;
     static char arg_sd[] = "--sd", arg_card[] = "/sdcard.img";
     static char* args[] = {argv[0], arg_sd, arg_card, nullptr};
-    if (!EnsureCard("/sdcard.img", {"/examples"}, 40, &err)) std::printf("SD card: %s\n", err.c_str());
+    if (!EnsureCard("/sdcard.img", {"/examples"}, 40, &err,
+                    {{"/SIDPLAY.PRG", "/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "/music/demo.sid"}}))
+        std::printf("SD card: %s\n", err.c_str());
     app.host = std::make_unique<SimHost>(app.syms, 3, args, kThreaded);
     app.host->SetDefaultCard("/sdcard.img");
     std::printf("Mirage 64: %s\n", kThreaded ? "simulator on its own thread (Web Worker)"

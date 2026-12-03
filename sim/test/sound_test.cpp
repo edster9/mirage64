@@ -1,0 +1,308 @@
+// ============================================================================
+// Mirage 64 — the sound chip, the timer, ROMs off (sim/test/sound_test.cpp)
+// ============================================================================
+// `make test-sound`. BASIC programs the sound chip through the serial port, the
+// way a user would (POKE 54272+...), and the test listens at the audio pins:
+// 48,000 samples per simulated second, exactly what the FPGA will send to HDMI.
+// It measures pitch, waveform shapes, envelope timing against the real SID's
+// tables, the filter, the volume register, and checks the C64-style timer and
+// the BANK register (ROMs off).
+// ============================================================================
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+#include "fat32.h"
+#include "machine.h"
+
+static int g_failures = 0;
+static void Check(bool ok, const std::string& what) {
+    std::printf("  %s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    if (!ok) ++g_failures;
+}
+static std::string Fmt(const char* f, double a, double b = 0) {
+    char buf[160];
+    std::snprintf(buf, sizeof buf, f, a, b);
+    return buf;
+}
+
+static constexpr uint64_t kMs = 25'175;       // master clocks per millisecond
+
+// Type a line of BASIC; wait for READY.
+static std::string Type(Machine& m, const std::string& line) {
+    m.Serial().Send(line + "\r");
+    std::string heard;
+    for (int ms = 0; ms < 5000; ms += 2) {
+        m.Run(kMs * 2);
+        heard += m.Serial().TakeReceived();
+        if (heard.find("READY.") != std::string::npos && !m.Serial().Queued()) break;
+    }
+    return heard;
+}
+
+// Run for `ms` and return the samples that came out of the audio pins.
+static std::vector<int16_t> Listen(Machine& m, int ms) {
+    std::vector<int16_t> all, part;
+    m.TakeAudio(part);                         // (forget the old ones)
+    for (int i = 0; i < ms; ++i) {
+        m.Run(kMs);
+        m.TakeAudio(part);
+        all.insert(all.end(), part.begin(), part.end());
+    }
+    return all;
+}
+
+// Frequency from upward zero crossings (interpolated between samples).
+static double Frequency(const std::vector<int16_t>& s) {
+    double mean = 0;
+    for (int16_t v : s) mean += v;
+    mean /= double(s.size());
+    double first = -1, last = -1;
+    int n = 0;
+    bool armed = false;
+    const double hyst = 200;
+    for (size_t i = 1; i < s.size(); ++i) {
+        const double a = s[i - 1] - mean, b = s[i] - mean;
+        if (a < -hyst) armed = true;
+        if (armed && a < 0 && b >= 0) {
+            const double t = double(i - 1) + (-a) / (b - a);
+            if (first < 0) first = t;
+            last = t;
+            ++n;
+            armed = false;
+        }
+    }
+    return n > 1 ? double(Machine::kAudioRate) * (n - 1) / (last - first) : 0.0;
+}
+
+static double Rms(const std::vector<int16_t>& s) {
+    double mean = 0, sq = 0;
+    for (int16_t v : s) mean += v;
+    mean /= double(s.size());
+    for (int16_t v : s) sq += (v - mean) * (v - mean);
+    return std::sqrt(sq / double(s.size()));
+}
+
+static double FractionAboveMean(const std::vector<int16_t>& s) {
+    double mean = 0;
+    for (int16_t v : s) mean += v;
+    mean /= double(s.size());
+    size_t n = 0;
+    for (int16_t v : s) n += v > mean;
+    return double(n) / double(s.size());
+}
+
+int main(int argc, char** argv) {
+    Machine m(argc, argv);
+    m.Reset();
+    m.Run(kMs * 1500);                                       // BASIC starts
+    m.Serial().TakeReceived();
+
+    std::printf("Sound chip ($D400 = 54272)\n");
+    std::vector<int16_t> s = Listen(m, 50);
+    Check(s.size() > 2350 && s.size() < 2450, Fmt("48,000 samples per second (%.0f in 50 ms)", double(s.size())));
+    Check(Rms(s) < 2, "silent at power-on");
+
+    // Voice 1: 440 Hz (FREQ 7493 = $1D45), sawtooth, full volume, attack 0, sustain 15.
+    // (BASIC lines hold ~70 characters: two lines.)
+    Type(m, "POKE 54296,15:POKE 54277,0:POKE 54278,240");
+    Type(m, "POKE 54272,69:POKE 54273,29:POKE 54276,33");
+    Listen(m, 30);
+    s = Listen(m, 250);
+    double f = Frequency(s);
+    Check(std::fabs(f - 440.0) < 0.3, Fmt("FREQ 7493, sawtooth: %.2f Hz (an A: 440)", f));
+    Check(Rms(s) > 3000, Fmt("  loud enough: RMS %.0f", Rms(s)));
+    Type(m, "POKE 54273,58");                                // FREQ $3A45 = 14917: 876 Hz
+    Listen(m, 10);
+    f = Frequency(Listen(m, 150));
+    Check(std::fabs(f - 14917 * 985248.0 / 16777216.0) < 0.5, Fmt("FREQ 14917: %.2f Hz (expected %.2f)", f, 14917 * 985248.0 / 16777216.0));
+    Type(m, "POKE 54273,29:POKE 54276,17");                  // triangle
+    Listen(m, 10);
+    s = Listen(m, 150);
+    Check(std::fabs(Frequency(s) - 440.0) < 0.3 && std::fabs(FractionAboveMean(s) - 0.5) < 0.03,
+          Fmt("triangle: %.2f Hz, symmetric (%.2f above the middle)", Frequency(s), FractionAboveMean(s)));
+    Type(m, "POKE 54274,0:POKE 54275,4:POKE 54276,65");      // pulse, width $400 = 25%
+    Listen(m, 10);
+    s = Listen(m, 150);
+    double duty = FractionAboveMean(s);
+    Check(std::fabs(duty - 0.75) < 0.03 || std::fabs(duty - 0.25) < 0.03, Fmt("pulse, width $400: %.0f%% / %.0f%% (25%%)", duty * 100, 100 - duty * 100));
+    Type(m, "POKE 54273,200:POKE 54276,129");                // noise (FREQ high: a wide hiss)
+    Listen(m, 10);
+    s = Listen(m, 150);
+    const double noise_rms = Rms(s);
+    Check(noise_rms > 3000 && Frequency(s) > 5000, Fmt("noise: RMS %.0f, %.0f crossings/s", noise_rms, Frequency(s)));
+
+    std::printf("Filter\n");
+    Type(m, "POKE 54295,1:POKE 54293,0:POKE 54294,8:POKE 54296,31");   // voice 1 -> low-pass, cutoff 64
+    Listen(m, 20);
+    const double lp_low = Rms(Listen(m, 100));
+    Type(m, "POKE 54294,255");                                          // cutoff 2047
+    Listen(m, 20);
+    const double lp_high = Rms(Listen(m, 100));
+    Check(lp_low < noise_rms * 0.25 && lp_high > lp_low * 3,
+          Fmt("noise through the low-pass: cutoff 64 -> RMS %.0f, cutoff 2047 -> %.0f", lp_low, lp_high));
+    Type(m, "POKE 54296,79:POKE 54294,8");                              // high-pass, low cutoff
+    Listen(m, 20);
+    const double hp = Rms(Listen(m, 100));
+    Check(hp > lp_low * 3, Fmt("... through the high-pass at cutoff 64: RMS %.0f", hp));
+    Type(m, "POKE 54295,0:POKE 54296,15:POKE 54276,0");                 // filter off, voice off
+
+    std::printf("Envelopes (voice 3, read back at ENV3 = 54300)\n");
+    // Time from the moment the level starts to move until it reaches `target`, in 0.1 ms.
+    auto envelope_time = [&](const std::string& line, int from, int target) {
+        m.Serial().Send(line + "\r");
+        int start = -1;
+        for (int t = 0; t < 40000; ++t) {
+            m.Run(kMs / 10);
+            const int level = m.Peek(0xD41C);
+            if (start < 0 && level != from) start = t;
+            if (start >= 0 && level == target) return t - start;
+        }
+        return -1;
+    };
+    Type(m, "POKE 54291,128:POKE 54292,246:POKE 54286,0:POKE 54287,20");   // A 8, D 0, S 15, R 6
+    // Attack 8: a step every 392 SID clocks. From the first step to 255: 254 x 392 = 99,568 clocks = 101.06 ms.
+    const int attack = envelope_time("POKE 54290,17", 0, 255);
+    Check(std::abs(attack - 1011) <= 2, Fmt("attack 8: 1 -> 255 in %.1f ms (the SID: 254 x 392 clocks = 101.06)", attack / 10.0));
+    Type(m, "");
+    // Release 6: 267 clocks per step, the steps 2-30 times further apart at low levels: ~205 ms.
+    const int release = envelope_time("POKE 54290,16", 255, 0);
+    Check(std::abs(release - 2050) < 30, Fmt("release 6: 255 -> 0 in %.1f ms (the SID: ~205; datasheet: 204)", release / 10.0));
+    Type(m, "");
+    m.Run(kMs * 50);
+    Check(m.Peek(0xD41C) == 0, "  and stays at 0");
+    Type(m, "POKE 54291,0:POKE 54292,160:POKE 54290,17");               // attack 0, sustain 10
+    m.Run(kMs * 100);
+    Check(m.Peek(0xD41C) == 0xAA, Fmt("decay 0 to sustain 10: level %.0f (170 = $AA)", m.Peek(0xD41C)));
+    Type(m, "POKE 54290,16");
+
+    std::printf("Volume and samples\n");
+    Type(m, "POKE 54296,0");
+    Listen(m, 150);                                                      // (the click of switching off fades)
+    Check(Rms(Listen(m, 50)) < 2, "volume 0: silence");
+    // The 6581's DC offset: flipping the volume makes a click (that's how C64 tunes play drums).
+    m.Serial().Send("FOR I=1 TO 200:POKE 54296,15:POKE 54296,0:NEXT\r");
+    const std::vector<int16_t> d6581 = Listen(m, 150);
+    Type(m, "");
+    Type(m, "POKE 54301,1");                                             // 8580
+    m.Serial().Send("FOR I=1 TO 200:POKE 54296,15:POKE 54296,0:NEXT\r");
+    const std::vector<int16_t> d8580 = Listen(m, 150);
+    Type(m, "");
+    Type(m, "POKE 54301,0");
+    Check(Rms(d6581) > 1000 && Rms(d8580) < Rms(d6581) / 8,
+          Fmt("volume clicks: 6581 RMS %.0f, 8580 RMS %.0f (much quieter, like the real chips)", Rms(d6581), Rms(d8580)));
+
+    std::printf("The C64 clock\n");
+    Type(m, "POKE 54296,15:POKE 54277,0:POKE 54278,240:POKE 54788,128");
+    Type(m, "POKE 54272,69:POKE 54273,29:POKE 54276,33");
+    Listen(m, 20);
+    f = Frequency(Listen(m, 200));
+    Check(std::fabs(f - 7493 * 1022727.0 / 16777216.0) < 0.3, Fmt("NTSC (BANK bit 7): FREQ 7493 = %.2f Hz (expected %.2f)", f, 7493 * 1022727.0 / 16777216.0));
+    Type(m, "POKE 54788,0:POKE 54276,32");
+
+    std::printf("Timer ($DC00 = 56320)\n");
+    // One-shot, latch 9852: runs out after 9853 C64 clocks = 10.0 ms.
+    Type(m, "POKE 56324,124:POKE 56325,38");
+    m.Serial().Send("POKE 56334,9\r");                     // START + ONE-SHOT
+    int run_out = -1, started = -1;
+    for (int t = 0; t < 3000; ++t) {
+        m.Run(kMs / 10);
+        if (started < 0 && (m.Peek(0xDC0E) & 1)) started = t;
+        if (started >= 0 && (m.Peek(0xDC0D) & 1)) { run_out = t - started; break; }
+    }
+    Type(m, "");
+    Check(run_out >= 98 && run_out <= 102, Fmt("one-shot, latch 9852: ran out after %.1f ms (10.0)", run_out / 10.0));
+    std::string out = Type(m, "PRINT PEEK(56333);PEEK(56333);PEEK(56334)");
+    Check(out.find(" 1  0  8") != std::string::npos, "ICR reads 1, then 0 (reading clears it); one-shot stopped (CRA=8)");
+    // Continuous, latch 19704 (50 Hz): in 1 ms the counter moves 985 C64 clocks.
+    Type(m, "POKE 56324,248:POKE 56325,76:POKE 56334,17");
+    const int c0 = m.Peek(0xDC04) | m.Peek(0xDC05) << 8;
+    m.Run(kMs);
+    const int c1 = m.Peek(0xDC04) | m.Peek(0xDC05) << 8;
+    const int moved = (c0 - c1 + 19705) % 19705;
+    Check(std::abs(moved - 985) <= 1, Fmt("continuous: the counter moves %.0f per ms (985.2: the C64 clock)", moved));
+
+    std::printf("ROMs off (BANK = 54788)\n");
+    // Machine code (BASIC itself lives in the BASIC ROM: it can't switch that off under its own feet):
+    //   LDA #1 / STA $D604 / LDA $A000 / STA $C100 / LDA #0 / STA $D604 / LDA $A000 / STA $C101 / RTS
+    const uint8_t code[] = {0xA9, 0x01, 0x8D, 0x04, 0xD6, 0xAD, 0x00, 0xA0, 0x8D, 0x00, 0xC1, 0xA9, 0x00,
+                            0x8D, 0x04, 0xD6, 0xAD, 0x00, 0xA0, 0x8D, 0x01, 0xC1, 0x60};
+    for (size_t i = 0; i < sizeof code; ++i) m.Poke(uint16_t(0xC000 + i), code[i]);
+    Type(m, "POKE 40960,123:SYS 49152");
+    Check(m.Peek(0xC100) == 123 && m.Peek(0xC101) == m.Root()->system_top__DOT__basic_rom__DOT__mem[0],
+          Fmt("$A000 with BASIC off: %.0f (the RAM under it); on again: the ROM's %.0f", m.Peek(0xC100), m.Peek(0xC101)));
+
+    // ---- SIDPLAY with the demo tune, from an SD card -------------------------------------
+    std::printf("SIDPLAY + build/music/demo.sid\n");
+    {
+        const std::string image = "build/test/sound_card.img";
+        std::string err;
+        if (!CreateCardImage(image, 64, &err)) Check(false, "make a card: " + err);
+        auto read = [](const char* p) {
+            std::vector<uint8_t> d;
+            if (FILE* f = std::fopen(p, "rb")) {
+                int c;
+                while ((c = std::fgetc(f)) != EOF) d.push_back(uint8_t(c));
+                std::fclose(f);
+            }
+            return d;
+        };
+        {
+            FileDevice dev;
+            dev.Open(image);
+            Fat32 fs(dev);
+            fs.Mount();
+            fs.WriteFile("/SIDPLAY.PRG", read("build/apps/sidplay.prg"));
+            fs.MakeDir("/MUSIC");
+            fs.WriteFile("/MUSIC/DEMO.SID", read("build/music/demo.sid"));
+        }
+        char a0[] = "sound_test", a1[] = "--sd";
+        std::vector<char> path(image.begin(), image.end());
+        path.push_back(0);
+        char* av[] = {a0, a1, path.data(), nullptr};
+        Machine p(3, av);
+        p.Reset();
+        p.Run(kMs * 1500);
+        p.Serial().TakeReceived();
+        p.Serial().Send("RUN \"SIDPLAY\"\r");
+        std::string said;
+        for (int t = 0; t < 3000 && said.find("SID FILE?") == std::string::npos; ++t) {
+            p.Run(kMs);
+            said += p.Serial().TakeReceived();
+        }
+        p.Serial().Send("MUSIC/DEMO\r");
+        // The tune's sequencer variables (build/music/demo.lbl): bar at $1343.
+        int changes[4] = {-1, -1, -1, -1}, n = 0, last = -1;
+        std::vector<int16_t> sound, part;
+        for (int t = 0; t < 7000 && n < 4; ++t) {
+            p.Run(kMs);
+            said += p.Serial().TakeReceived();
+            p.TakeAudio(part);
+            sound.insert(sound.end(), part.begin(), part.end());
+            const int bar = p.Peek(0x1343);
+            if (said.find("LOADED") != std::string::npos && bar != last) {
+                if (last >= 0) changes[n++] = t;
+                last = bar;
+            }
+        }
+        Check(said.find("First Light") != std::string::npos && said.find("LOADED $1000-$13") != std::string::npos,
+              "RUN \"SIDPLAY\", MUSIC/DEMO: title, author, loaded at $1000");
+        // A bar = 16 steps x 6 calls of PLAY = 96 beats; at 50.12 per second (PAL frames: 19656 C64 clocks) = 1915 ms.
+        const int bar_ms = n >= 3 ? (changes[2] - changes[0]) / 2 : -1;
+        Check(std::abs(bar_ms - 1915) <= 3, Fmt("PLAY 50 times a second: a bar lasts %.0f ms (96 calls = 1915)", bar_ms));
+        Check(Rms(sound) > 1500, Fmt("it makes sound: RMS %.0f", Rms(sound)));
+        p.Serial().Send("Q");
+        said.clear();
+        for (int t = 0; t < 3000 && said.find("READY.") == std::string::npos; ++t) {
+            p.Run(kMs);
+            said += p.Serial().TakeReceived();
+        }
+        Check(said.find("READY.") != std::string::npos && p.Peek(0xD418) == 0, "Q: silence, back to BASIC");
+    }
+
+    std::printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);
+    return g_failures ? 1 : 0;
+}

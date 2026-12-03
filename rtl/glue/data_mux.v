@@ -29,6 +29,8 @@ module data_mux (
     input  wire [7:0] video,
     input  wire [7:0] kbd,
     input  wire [7:0] spi,
+    input  wire [7:0] sid,
+    input  wire [7:0] timer,
     output reg  [7:0] dout          // to the CPU's data input
 );
 
@@ -45,6 +47,8 @@ module data_mux (
             4'd5:    dout = video;
             4'd6:    dout = kbd;
             4'd8:    dout = spi;
+            4'd9:    dout = sid;
+            4'd10:   dout = timer;
             default: dout = 8'hFF;                   // nothing there: "open bus"
         endcase
     end

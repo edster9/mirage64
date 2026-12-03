@@ -12,6 +12,13 @@ lint_off -file "*rtl/cpu/ALU.v"
 // Same for Russell Merrick's UART_TX / UART_RX (nandland.com), also unmodified.
 lint_off -file "*rtl/uart/UART_TX.v"
 lint_off -file "*rtl/uart/UART_RX.v"
+// Our own code is strict, with ONE deliberate style exception: the sound chip and
+// the C64 clock work out their arithmetic step by step in temporaries ("=")
+// inside the clocked blocks, so it happens only on ~1 MHz ticks. Written as plain
+// wires, the simulation would redo it on every 25 MHz clock (Phase 9: 20% of
+// the simulation's speed). The temporaries are never used outside their block.
+lint_off -rule BLKSEQ -file "*rtl/audio/*.v"
+lint_off -rule BLKSEQ -file "*rtl/glue/clock_gen.v"
 
 // ---- 2. Debug probes ("logic analyzer clips") -------------------------------
 // Make these internal signals readable from C++ for the debugger panels.
@@ -49,6 +56,18 @@ public_flat_rd -module "fifo" -var "wptr"
 public_flat_rd -module "fifo" -var "dout"
 // The video chip's registers and memories (the memory viewer shows $D0xx
 // without the side effect of a DATA read; a future video-memory viewer).
+// The sound chip (Phase 9): its registers as written, the envelopes, the
+// waveforms (Tools > Sound chip, and Peek of $D41B/$D41C); the timer at $DC00.
+public_flat_rd -module "sid" -var "r"
+public_flat_rd -module "sid" -var "env"
+public_flat_rd -module "sid" -var "wave"
+public_flat_rd -module "sid" -var "model_8580"
+public_flat_rd -module "timer" -var "latch"
+public_flat_rd -module "timer" -var "count"
+public_flat_rd -module "timer" -var "start"
+public_flat_rd -module "timer" -var "one_shot"
+public_flat_rd -module "timer" -var "flag"
+public_flat_rd -module "timer" -var "mask"
 public_flat_rd -module "video_port" -var "addr"
 public_flat_rd -module "video_port" -var "step_code"
 public_flat_rd -module "video_port" -var "data0"

@@ -154,6 +154,8 @@ public:
         ++cycles_;
         Dump();
         if (cpu_moves) CpuStepped(bus_addr, bus_we, bus_dout);
+        // The sound: a 16-bit sample on the audio pins, 48,000 times a second.
+        if (top_->audio_valid) PushAudio(int16_t(top_->audio_sample));
         // The virtual USB-serial adapter watches uart_tx and drives uart_rx.
         top_->uart_rx = serial_.Clock(top_->uart_tx, !top_->uart_rts_n);
         // The virtual SD card watches the SPI pins and answers on MISO.
@@ -245,6 +247,15 @@ public:
     SerialPort& Serial() { return serial_; }
     const SerialPort& Serial() const { return serial_; }
 
+    // The sound: the samples from the audio pins since the last call (48,000
+    // per simulated second; at most ~10 s are kept if nobody takes them).
+    void TakeAudio(std::vector<int16_t>& out) {
+        out.clear();
+        out.swap(audio_);
+    }
+    static constexpr int kAudioRate = 48000;
+    uint64_t audio_samples = 0;       // all samples so far
+
     // ---- Debug view (simulation only) ----------------------------------------
     CpuState Cpu() const;
     uint64_t CpuCycles() const { return cpu_cycles_; }
@@ -288,6 +299,11 @@ public:
 private:
     // Called once per CPU cycle, right after the rising edge that completed it.
     void CpuStepped(uint16_t addr, bool we, uint8_t dout);
+    void PushAudio(int16_t s) {
+        if (audio_.size() >= size_t(kAudioRate) * 10) audio_.erase(audio_.begin(), audio_.begin() + kAudioRate);
+        audio_.push_back(s);
+        ++audio_samples;
+    }
     void RecordLogicAnalyzer();
     bool CheckWatches(const StopConditions& sc, StopEvent& ev) const;
 
@@ -304,6 +320,7 @@ private:
     VgaMonitor monitor_{kClockHz};
     SerialPort serial_{kClockHz, kSerialBaud};
     SdCard sd_;
+    std::vector<int16_t> audio_;
 
     struct KeyEvent { uint8_t code; bool down; };
     std::deque<KeyEvent> keys_;
@@ -345,6 +362,7 @@ private:
 // Headless tools (no window): used by `--bench`, `--screenshot`, `--trace`.
 int RunBenchmark(int argc, char** argv, int switches);
 // `type`: text typed into the serial port first ("\n" = Enter), e.g. a BASIC session.
+int RunWav(int argc, char** argv, const std::string& path, double seconds, const std::string& type);
 int RunScreenshot(int argc, char** argv, const std::string& path, int frames, int switches,
                   const std::string& type = "");
 int RunTrace(int argc, char** argv, int n, int switches);
@@ -365,6 +383,23 @@ uint8_t PeekVram(const Machine& m, uint32_t addr);
 bool AsciiToKey(char ch, uint8_t& code, bool& shift);
 // The keyboard controller's register `reg` (0..63) as the CPU would read it.
 uint8_t ReadKeyboardRegister(const Machine& m, int reg);
+// The sound chip, seen from inside: every register as written (the CPU can't
+// read most of them back), each voice's envelope level and waveform output.
+struct SidView {
+    uint8_t reg[25] = {};
+    uint8_t env[3] = {};
+    uint16_t wave[3] = {};
+    bool model_8580 = false;
+};
+SidView ReadSid(const Machine& m);
+// The sound chip's register `reg` (0..31) / the timer's (0..15) as the CPU would read them.
+uint8_t ReadSidRegister(const Machine& m, int reg);
+uint8_t ReadTimerRegister(const Machine& m, int reg);
+struct TimerView {
+    uint16_t latch = 0, count = 0;
+    bool start = false, one_shot = false, flag = false, mask = false;
+};
+TimerView ReadTimer(const Machine& m);
 // The text on the screen right now, read from video memory (30 rows; 80 or 40
 // columns, following MODE and SCROLL). Non-ASCII characters become '.'.
 std::vector<std::string> ScreenText(const Machine& m);

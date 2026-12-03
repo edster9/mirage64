@@ -3,6 +3,8 @@
 // ============================================================================
 #include "machine.h"
 
+#include "wav.h"
+
 #include <chrono>
 #include <cstdio>
 
@@ -241,8 +243,9 @@ CpuState Machine::Cpu() const {
 }
 
 uint8_t Machine::Peek(uint16_t addr) const {
-    if (addr >= 0xE000) return root_->system_top__DOT__rom__DOT__mem[addr - 0xE000];
-    if ((addr & 0xE000) == 0xA000) return root_->system_top__DOT__basic_rom__DOT__mem[addr - 0xA000];
+    const uint8_t bank = root_->system_top__DOT__bank;       // sysctl BANK: a ROM may be switched off
+    if (addr >= 0xE000 && !(bank & 2)) return root_->system_top__DOT__rom__DOT__mem[addr - 0xE000];
+    if ((addr & 0xE000) == 0xA000 && !(bank & 1)) return root_->system_top__DOT__basic_rom__DOT__mem[addr - 0xA000];
     if ((addr & 0xF000) == 0xD000) {                 // I/O page: show what the CPU would read
         if ((addr & 0xFF00) == 0xD000) return ReadVideoRegister(*this, addr & 0x1F);
         if ((addr & 0xFF00) == 0xD200) return ReadKeyboardRegister(*this, addr & 0x3F);
@@ -252,14 +255,18 @@ uint8_t Machine::Peek(uint16_t addr) const {
             const UartView u = ReadUart(*this);
             return (addr & 1) ? u.status : u.rx_front;
         }
-        if ((addr & 0xFF00) == 0xD600) {             // sysctl (4 registers, mirrored)
-            switch (addr & 3) {
+        if ((addr & 0xFF00) == 0xD600) {             // sysctl (8 registers, mirrored)
+            switch (addr & 7) {
                 case 0: return top_->leds;
                 case 1: return root_->system_top__DOT__cpu_speed;
                 case 2: return top_->sw;
-                default: return 0x64;
+                case 3: return 0x64;
+                case 4: return bank;
+                default: return 0;
             }
         }
+        if ((addr & 0xFF00) == 0xD400) return ReadSidRegister(*this, addr & 0x1F);
+        if ((addr & 0xFF00) == 0xDC00) return ReadTimerRegister(*this, addr & 0x0F);
         return 0xFF;                                 // nothing answers: open bus
     }
     return root_->system_top__DOT__ram__DOT__mem[addr];
@@ -531,4 +538,83 @@ int RunScreenshot(int argc, char** argv, const std::string& path, int frames, in
     }
     std::printf("Saved %s\n", path.c_str());
     return 0;
+}
+
+// Record the sound: run headless for `seconds` of SIMULATED time (as fast as
+// this PC can) and save exactly what came out of the audio pins as a WAV file.
+// `type` is typed over serial first (e.g. RUN"SIDPLAY" and a file name).
+int RunWav(int argc, char** argv, const std::string& path, double seconds, const std::string& type) {
+    Machine m(argc, argv);
+    m.Reset();
+    std::string keys;
+    for (char ch : type) keys += (ch == '\n') ? '\r' : ch;
+    m.Serial().Send(keys);
+    std::vector<int16_t> all, part;
+    const uint64_t total = uint64_t(seconds * kClockHz);
+    const auto t0 = std::chrono::steady_clock::now();
+    for (uint64_t done = 0; done < total; done += kClocksPerFrame) {
+        m.Run(kClocksPerFrame);
+        m.TakeAudio(part);
+        all.insert(all.end(), part.begin(), part.end());
+        const std::string said = m.Serial().TakeReceived();
+        std::fwrite(said.data(), 1, said.size(), stderr);       // (what the Mirage 64 printed)
+    }
+    const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const std::vector<uint8_t> wav = MakeWav(all, Machine::kAudioRate);
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f || std::fwrite(wav.data(), 1, wav.size(), f) != wav.size()) {
+        std::fprintf(stderr, "Could not write %s\n", path.c_str());
+        if (f) std::fclose(f);
+        return 1;
+    }
+    std::fclose(f);
+    std::printf("\nSaved %s: %.1f s of sound (%zu samples), simulated in %.1f s\n", path.c_str(),
+                double(all.size()) / Machine::kAudioRate, all.size(), wall);
+    return 0;
+}
+
+SidView ReadSid(const Machine& m) {
+    const Vsystem_top___024root* r = m.Root();
+    SidView v;
+    for (int i = 0; i < 25; ++i) v.reg[i] = r->system_top__DOT__sid__DOT__r[i];
+    for (int i = 0; i < 3; ++i) {
+        v.env[i] = r->system_top__DOT__sid__DOT__env[i];
+        v.wave[i] = r->system_top__DOT__sid__DOT__wave[i];
+    }
+    v.model_8580 = r->system_top__DOT__sid__DOT__model_8580;
+    return v;
+}
+
+uint8_t ReadSidRegister(const Machine& m, int reg) {
+    const SidView v = ReadSid(m);
+    switch (reg) {
+        case 25: case 26: return 0xFF;                    // paddles: none
+        case 27: return uint8_t(v.wave[2] >> 4);         // OSC3
+        case 28: return v.env[2];                        // ENV3
+        case 29: return v.model_8580 ? 1 : 0;
+        default: return 0;                               // write-only registers read as 0
+    }
+}
+
+TimerView ReadTimer(const Machine& m) {
+    const Vsystem_top___024root* r = m.Root();
+    TimerView t;
+    t.latch = r->system_top__DOT__timer__DOT__latch;
+    t.count = r->system_top__DOT__timer__DOT__count;
+    t.start = r->system_top__DOT__timer__DOT__start;
+    t.one_shot = r->system_top__DOT__timer__DOT__one_shot;
+    t.flag = r->system_top__DOT__timer__DOT__flag;
+    t.mask = r->system_top__DOT__timer__DOT__mask;
+    return t;
+}
+
+uint8_t ReadTimerRegister(const Machine& m, int reg) {
+    const TimerView t = ReadTimer(m);
+    switch (reg) {
+        case 4: return uint8_t(t.count);
+        case 5: return uint8_t(t.count >> 8);
+        case 13: return uint8_t((t.flag && t.mask ? 0x80 : 0) | (t.flag ? 1 : 0));   // (Peek doesn't clear it)
+        case 14: return uint8_t((t.one_shot ? 8 : 0) | (t.start ? 1 : 0));
+        default: return 0;
+    }
 }

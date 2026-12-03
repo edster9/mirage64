@@ -131,6 +131,10 @@ struct UiSnapshot {
     bool sd_present = false;
     std::string sd_image;              // the image file in the socket
     uint64_t sd_megabytes = 0, sd_reads = 0, sd_writes = 0, sd_free_kb = 0;
+    // The sound chip, the timer, BANK (Phase 9)
+    SidView sid;
+    TimerView timer;
+    uint8_t bank = 0;
     // Mirage Link (the virtual adapter offered to m64 over TCP)
     std::string link_status;
     bool link_connected = false;
@@ -178,6 +182,10 @@ struct UiPlatform {
     std::vector<std::string> example_dirs;
 };
 void SetUiPlatform(const UiPlatform& p);
+// The PC's loudspeaker (owned by the front-end; Tools > Sound chip controls it). nullptr: none.
+class AudioOut;
+void SetUiAudio(AudioOut* audio);
+void ToolsDevFullWindow(bool on);     // developer option (screenshots): Tools fills the window
 
 // ---- Programs in and out ------------------------------------------------------------------
 // A file arrived (dropped on the window, chosen, an example): load it into the

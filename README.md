@@ -19,6 +19,8 @@ It's also a **teaching project**: every phase comes with a lesson that explains 
 | **Serial port** | UART at `$D100`: 115200 baud, 256-byte buffers, RTS/CTS flow control; a BREAK on the line resets the board |
 | **Mirage Link** | the PC drives a running Mirage 64 over the serial cable: `m64 put/get/ls/run/reset` (a ~300-byte server in the kernel) |
 | **Keyboard** | controller at `$D200` for a USB keyboard: key-event queue, typematic repeat, "key held" bits for games |
+| **Sound chip** | **SID-compatible** (the Commodore 64's) at `$D400`: 3 voices, triangle/saw/pulse/noise, ring mod, sync, ADSR, a resonant filter; on the C64's exact clock, so C64 music plays at the right pitch and tempo. 48 kHz 16-bit out (HDMI audio on the board) |
+| **Timer** | the C64 CIA's timer A at `$DC00` (the beat for music players); ROMs can be switched off (`$D604`) |
 | **SD card** | SPI controller at `$D500`; the kernel's DOS reads and writes **FAT32** (folders, 8.3 names), so cards move between the Mirage 64 and any PC |
 | **Kernel** | screen and keyboard drivers, a **C64-style screen editor**, a machine-language monitor, and a **DOS** (files, folders: a jump-table API for programs) |
 | **BASIC** | Microsoft BASIC (from [mist64/msbasic](https://github.com/mist64/msbasic)), 38,655 bytes free, with `LOAD`, `SAVE`, `RUN "X"`, `DIR`, `CD`, `MKDIR`, `DEL`, `REN` |
@@ -40,6 +42,9 @@ The simulator is a workbench for the computer, built with Dear ImGui:
 - **Tools > SD card:** the card seen from the PC: browse, add files from the PC, save them to the PC, run, delete, eject.
 - **Mirage Link:** the lab bench offers its serial port at `localhost:6464`, so `m64` talks to it exactly as it will to
   the real board's USB-serial adapter.
+- **Tools > Sound chip:** each voice's note, waveform, envelope; the filter, the timer; an oscilloscope; **Record**
+  the exact sound and play it at true speed or save a WAV. Live, the sound keeps its pitch while the simulation runs
+  slower than real time (it plays slower instead).
 
 ![The Schematic tab](docs/lessons/img/phase-06b-schematic.png)
 
@@ -77,6 +82,7 @@ make dist                              # the browser version in one folder + zip
 make win                               # a native Windows .exe via MSYS2 MinGW-w64 (C:\temp\mirage64-win)
 make m64                               # the PC-side tool: build/tools/m64 (Mirage Link + card images)
 ./build/native/mirage64 --serve        # no window: a Mirage 64 for m64 / scripts (--sd CARD.img)
+./build/native/mirage64 --wav out.wav --seconds 30 --type 'RUN"SIDPLAY"\nMUSIC/DEMO\n'   # record the exact sound
 ```
 
 **Test and inspect:**
@@ -91,6 +97,7 @@ make test-schematic                    # the Schematic tab matches the hardware
 make test-programs                     # loading .bas/.prg files, Save program
 make test-sd                           # the SD card + FAT32 DOS, on two kinds of card
 make test-link                         # Mirage Link: memory, calls, files, reset by BREAK
+make test-sound                        # the sound chip at the audio pins, the timer, ROMs off, SIDPLAY
 make test-web                          # the browser version in headless Chromium (needs Playwright)
 make lint                              # strict Verilog check
 make synth                             # does it build for the Gowin FPGA? (size report)
@@ -112,6 +119,10 @@ the BASIC program in memory as a `.bas` file. Write your own machine code: `sw/e
 **The SD card** (the lab bench's own: `~/.local/share/mirage64/sdcard.img`, made with the examples; `--sd FILE` for
 another): `DIR`, `CD "EXAMPLES"`, `RUN "GUESS"`, `SAVE "MINE"`, `LOAD "MINE"`, `SAVE "MINE.BAS"` (a text listing). A
 `BOOT.PRG`/`BOOT.BAS` on the card starts at power-on.
+
+**Music:** `RUN "SIDPLAY"`, then `MUSIC/DEMO` (an original tune). C64 tunes from the
+[High Voltage SID Collection](https://www.hvsc.c64.org/) play too: copy one onto the card (`m64 put Commando.sid
+MUSIC/`, or *Tools > SD card*), then `RUN "SIDPLAY"`, `MUSIC/COMMANDO`.
 
 **From the PC, while it runs** (Mirage Link; start the lab bench, then in another terminal):
 
@@ -164,8 +175,8 @@ default feels like ~1.3 MHz; 25 MHz feels like ~10 MHz. (Under WSL the lab bench
 | — | performance pass: 7.3 → 11.4 MHz simulated; lab bench window 4 → 10.8 MHz | ✔️ |
 | 8 | SD card + FAT32 DOS: `LOAD`/`SAVE`/`DIR`/folders, the SD card panel, the `m64` tool | ✔️ |
 | 8b | Mirage Link: `m64 put/get/run/reset` to a running Mirage 64 over the serial cable | ✔️ |
-| 9 | a sound chip | next |
-| 10 | timers/interrupts, sprites, gamepads | planned |
+| 9 | SID-compatible sound chip, C64 timer, SIDPLAY: C64 music | ✔️ |
+| 10 | interrupts, sprites and tiles, gamepads, banked RAM | next |
 | 11 | **Zork** (via a Z-machine interpreter) | planned |
 | 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |
 
@@ -175,9 +186,9 @@ Details and design decisions: [ROADMAP.md](ROADMAP.md). The lessons: [docs/lesso
 
 ```text
 rtl/              the hardware, in Verilog (system_top.v = the motherboard)
-  cpu/ glue/ io/ mem/ uart/ video/        its chips;  schematic.toml = the Schematic tab's layout
+  audio/ cpu/ glue/ io/ mem/ uart/ video/  its chips;  schematic.toml = the Schematic tab's layout
 sw/               6502 software: rom/ (kernel, monitor, DOS, link), basic/ (the BASIC port), examples/ (.bas + .s -> .prg),
-                  link/ (Mirage Link stubs), include/mirage64.inc, tools/
+                  apps/ (SIDPLAY), music/ (.sid tunes), link/ (Mirage Link stubs), include/mirage64.inc, tools/
 sim/              the lab bench: common/ (machine, sim_host, panels, link), native/ (SDL2 app), web/ (WebAssembly),
                   test/, tools/ (m64)
 docs/lessons/     one lesson per phase

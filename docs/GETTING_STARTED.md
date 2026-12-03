@@ -179,6 +179,7 @@ The browser test (`make test-web`) drives headless Chromium with Playwright:
 | slow lab bench window under WSL | the startup message should say `d3d12`; update your Windows graphics driver |
 | compiler | `make sim` uses clang + PGO if clang, `lld` and `llvm-profdata` are installed, else gcc + PGO. `make sim COMPILER=gcc` or `PGO=0` to choose; switching rebuilds everything |
 | speed | `./build/native/mirage64 --bench` measures the simulator; `make run` then `POKE 54785,3` runs the 6502 at 25 MHz |
+| sound | the lab bench plays through your PC's speakers (in WSL: WSLg's audio; `--no-sound` for none). Slower than real time it keeps the pitch and plays slower; *Tools > Sound chip > Record* for the exact sound. In the browser, sound starts after your first click or key (browsers require that) |
 | `m64` (Mirage Link) | `make m64`, then with the lab bench running: `build/tools/m64 ls`. It connects to `localhost:6464`; `make run` and `mirage64 --serve` listen there (`--link-port N`, `--no-link`). Another lab bench already on 6464: the second one says "Mirage Link off" |
 | the SD card | the lab bench's card is `~/.local/share/mirage64/sdcard.img` (Windows: `%APPDATA%\mirage64`), made on the first run; `--sd FILE` / `--no-sd`; *Tools > SD card*; `make m64` builds the PC tool (`build/tools/m64 img ls card.img`) |
 | start over | `make clean` (removes `build/`; your SD card image stays) |
