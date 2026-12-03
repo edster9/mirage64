@@ -2,6 +2,7 @@
 // Mirage 64 — lab bench panels (sim/common/ui.cpp)
 // ============================================================================
 #include "ui.h"
+#include "schematic.h"
 
 #include "imgui_internal.h"   // docking internals: DockBuilder, dock nodes (to size docked panels)
 
@@ -39,6 +40,7 @@ static const char* const kToolsWin = "Tools";
 // ===========================================================================
 static ImFont* g_font_bitmap = nullptr;   // ProggyClean: pixel-perfect at exactly 13 px (100%)
 static ImFont* g_font_vector = nullptr;   // ProggyForever: its scalable twin, crisp at any size
+ImFont* UiVectorFont() { return g_font_vector ? g_font_vector : ImGui::GetFont(); }
 static ImGuiStyle g_base_style;           // the style at 100%, before scaling
 static float g_applied_scale = 0;
 
@@ -95,6 +97,10 @@ static void SettingsReadLine(ImGuiContext*, ImGuiSettingsHandler*, void*, const 
     else if (std::sscanf(line, "ShowBoard=%d", &i) == 1) c.show_board = i != 0;
     else if (std::sscanf(line, "ShowCpu=%d", &i) == 1) c.show_cpu = i != 0;
     else if (std::sscanf(line, "ShowTools=%d", &i) == 1) c.show_tools = i != 0;
+    else if (std::sscanf(line, "ShowSchematic=%d", &i) == 1) c.show_schematic = i != 0;
+    else if (std::sscanf(line, "SchLive=%d", &i) == 1) c.sch_live = i != 0;
+    else if (std::sscanf(line, "SchPlanned=%d", &i) == 1) c.sch_planned = i != 0;
+    else if (std::sscanf(line, "SchActivity=%d", &i) == 1) c.sch_activity = i != 0;
     else if (std::sscanf(line, "WindowX=%d", &i) == 1) w.x = i;
     else if (std::sscanf(line, "WindowY=%d", &i) == 1) w.y = i;
     else if (std::sscanf(line, "WindowW=%d", &i) == 1) { w.w = i; w.valid = true; }
@@ -110,6 +116,8 @@ static void SettingsWriteAll(ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBu
                  c.video_scale, c.ui_scale, c.throttle, c.show_live_frame, c.serial_flow_control, c.la_span);
     buf->appendf("ShowMonitor=%d\nShowTerminal=%d\nShowBoard=%d\nShowCpu=%d\nShowTools=%d\n", c.show_monitor,
                  c.show_terminal, c.show_board, c.show_cpu, c.show_tools);
+    buf->appendf("ShowSchematic=%d\nSchLive=%d\nSchPlanned=%d\nSchActivity=%d\n", c.show_schematic, c.sch_live,
+                 c.sch_planned, c.sch_activity);
     if (w.valid)
         buf->appendf("WindowX=%d\nWindowY=%d\nWindowW=%d\nWindowH=%d\nWindowMaximized=%d\n", w.x, w.y, w.w, w.h,
                      w.maximized);
@@ -133,10 +141,11 @@ void InstallSettingsHandler(UiControls* c, WindowPlacement* w) {
 static void NoteSettingsChanges(const UiControls& c) {
     static std::string last;
     const WindowPlacement& w = *g_set_window;
-    char now[160];
-    std::snprintf(now, sizeof now, "%d %.2f %d %d %d %d %d%d%d%d%d %d %d %d %d %d", c.video_scale, c.ui_scale, c.throttle,
-                  c.show_live_frame, c.serial_flow_control, c.la_span, c.show_monitor, c.show_terminal, c.show_board,
-                  c.show_cpu, c.show_tools, w.x, w.y, w.w, w.h, w.maximized);
+    char now[200];
+    std::snprintf(now, sizeof now, "%d %.2f %d %d %d %d %d%d%d%d%d%d %d%d%d %d %d %d %d %d", c.video_scale, c.ui_scale,
+                  c.throttle, c.show_live_frame, c.serial_flow_control, c.la_span, c.show_monitor, c.show_terminal,
+                  c.show_board, c.show_cpu, c.show_tools, c.show_schematic, c.sch_live, c.sch_planned, c.sch_activity,
+                  w.x, w.y, w.w, w.h, w.maximized);
     if (last != now) {
         if (!last.empty()) ImGui::MarkIniSettingsDirty();
         last = now;
@@ -167,6 +176,7 @@ static void BuildDefaultLayout(ImGuiID dock_id) {
     ImGui::DockBuilderDockWindow(kTerminalWin, terminal);
     ImGui::DockBuilderDockWindow(kCpuWin, lower_right);
     ImGui::DockBuilderDockWindow(kBoardWin, lower_right);
+    ImGui::DockBuilderDockWindow(kSchematicWindow, lower_right);
     ImGui::DockBuilderFinish(dock_id);
 }
 
@@ -179,6 +189,7 @@ void DrawMainMenuAndDockspace(UiControls& c) {
             ImGui::MenuItem(kTerminalWin, nullptr, &c.show_terminal);
             ImGui::MenuItem(kBoardWin, nullptr, &c.show_board);
             ImGui::MenuItem(kCpuWin, nullptr, &c.show_cpu);
+            ImGui::MenuItem(kSchematicWindow, nullptr, &c.show_schematic);
             ImGui::MenuItem(kToolsWin, nullptr, &c.show_tools);
             ImGui::Separator();
             if (ImGui::BeginMenu("Interface size")) {
@@ -210,7 +221,7 @@ void DrawMainMenuAndDockspace(UiControls& c) {
     const ImGuiID dock_id = ImGui::GetID("Mirage64Dock");
     if (c.reset_layout || ImGui::DockBuilderGetNode(dock_id) == nullptr) {
         BuildDefaultLayout(dock_id);
-        c.show_monitor = c.show_terminal = c.show_board = c.show_cpu = c.show_tools = true;
+        c.show_monitor = c.show_terminal = c.show_board = c.show_cpu = c.show_tools = c.show_schematic = true;
         c.reset_layout = false;
         c.fit_monitor_request = c.video_scale != 0;
     }
@@ -289,7 +300,11 @@ StopEvent ApplyRequests(Machine& m, UiControls& c) {
 
     StopEvent ev;
     bool stepped = false;
-    if (c.step_clocks) { m.Run(c.step_clocks); stepped = true; }
+    // Paused, the machine rests on a clock where the CPU's bus cycle is complete
+    // (see Machine::SettleToCpuEdge) — unless the user is stepping single clocks.
+    static bool clock_view = false;
+    if (c.running || c.step_cpu || c.step_instr || c.step_over || c.step_out) clock_view = false;
+    if (c.step_clocks) { m.Run(c.step_clocks); stepped = true; clock_view = true; }
     for (int i = 0; i < c.step_cpu; ++i) { m.StepCpuCycle(); stepped = true; }
     for (int i = 0; i < c.step_instr; ++i) { m.StepInstruction(); stepped = true; }
     for (int i = 0; i < c.step_over && ev.kind <= StopEvent::StepDone; ++i) ev = m.StepOver(c.stops);
@@ -300,6 +315,7 @@ StopEvent ApplyRequests(Machine& m, UiControls& c) {
     }
     c.step_clocks = 0;
     c.step_cpu = c.step_instr = c.step_over = c.step_out = 0;
+    if (!c.running && !clock_view) m.SettleToCpuEdge();
     return ev;
 }
 
@@ -330,6 +346,9 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
     for (int i = 0; i < 256; ++i)
         s.palette[i] = uint16_t((PeekVram(m, 0x1F001 + 2 * uint32_t(i)) & 15) << 8 | PeekVram(m, 0x1F000 + 2 * uint32_t(i)));
     for (int i = 0; i < 4096; ++i) s.font[i] = PeekVram(m, 0x1E000 + uint32_t(i));
+    SampleSchematic(m, s.net_values);
+    for (int i = 0; i < 8; ++i) s.chip_activity[i] = m.ChipActivity(i);
+    s.vram_busy = m.VramBusy();
     s.serial_sent = m.Serial().bytes_sent;
     s.serial_received = m.Serial().bytes_received;
     s.serial_errors = m.Serial().framing_errors;

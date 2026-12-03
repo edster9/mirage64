@@ -300,7 +300,7 @@ uint8_t PeekVram(const Machine& m, uint32_t addr) {
     if ((addr & 0x1FE00) == 0x1F000)
         return (addr & 1) ? r->system_top__DOT__video__DOT__pal_hi[(addr >> 1) & 0xFF]
                           : r->system_top__DOT__video__DOT__pal_lo[(addr >> 1) & 0xFF];
-    return r->system_top__DOT__video__DOT__vmem__DOT__mem[addr];
+    return r->system_top__DOT__vram__DOT__mem[addr];
 }
 
 std::vector<std::string> ScreenText(const Machine& m) {

@@ -24,6 +24,7 @@
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 #include "machine.h"
+#include "schematic.h"
 #include "ui.h"
 
 using Clock = std::chrono::steady_clock;
@@ -143,6 +144,7 @@ static void Frame(void* arg) {
     DrawBoardPanel(a.controls, a.snap);
     DrawCpuPanel(a.controls, a.snap, &a.syms);
     DrawToolsPanel(a.controls, a.snap, &a.syms);
+    DrawSchematicPanel(a.controls, a.snap);
     ImGui::Render();
     SDL_SetRenderDrawColor(a.renderer, 18, 18, 24, 255);
     SDL_RenderClear(a.renderer);

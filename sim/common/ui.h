@@ -54,7 +54,12 @@ struct UiControls {
     // Lab bench layout (remembered in the layout file)
     int video_scale = 2;          // VGA monitor: 1, 2, 3 = whole-number scale; 0 = fit the panel
     float ui_scale = 1.0f;        // interface size (text and widgets): 1.0 = 100%
-    bool show_monitor = true, show_terminal = true, show_board = true, show_cpu = true, show_tools = true;
+    bool show_monitor = true, show_terminal = true, show_board = true, show_cpu = true, show_tools = true,
+         show_schematic = true;
+    // Schematic tab
+    bool sch_live = true;          // colour wires by their logic values, show bus values
+    bool sch_planned = true;       // show chips of later phases (dashed)
+    bool sch_activity = true;      // chips glow by how busy they are
     bool fit_monitor_request = false;   // one-shot: size the monitor panel to the picture
     bool reset_layout = false;          // one-shot: View > Reset layout
 
@@ -103,6 +108,11 @@ struct UiSnapshot {
     size_t serial_queued = 0;     // typed bytes the adapter hasn't sent yet
     bool serial_paused = false;   // ... because the Mirage 64 asked it to pause (RTS)
 
+    // Schematic tab
+    std::vector<uint32_t> net_values;  // every net of the motherboard (generated table order)
+    uint64_t chip_activity[8] = {};    // CPU cycles each chip was selected (Machine::ChipActivity)
+    uint64_t vram_busy = 0;            // clocks the video memory was busy
+
     StopEvent last_stop;          // why the machine last stopped by itself
     uint64_t stop_serial = 0;     // +1 per stop (breakpoint, watchpoint, step done)
 };
@@ -120,6 +130,8 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
 void LoadSymbols(Symbols& syms, const std::string& rom_lbl, const std::string& inc_file);
 
 // ---- Panels ---------------------------------------------------------------------------
+// The scalable interface font (crisp at any size): for drawings that zoom.
+ImFont* UiVectorFont();
 void DrawBoardPanel(UiControls& c, const UiSnapshot& s);
 void DrawCpuPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms);
 void DrawToolsPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms);   // tabs

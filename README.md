@@ -14,11 +14,12 @@ make run                               # build + open the lab bench: BASIC in th
 ./build/native/mirage64 --term         # or: BASIC right here in your Linux terminal (Ctrl+C quits)
 make lint                              # strict Verilog check
 make synth                             # would it fit/build on a Gowin FPGA?
-make test                              # all PASS/FAIL tests: the three below
+make test                              # all PASS/FAIL tests: the five below
 make test-cpu                          # Klaus Dormann's 6502 functional test
 make test-video                        # the video chip: every pixel vs. a reference renderer
 make test-keyboard                     # keyboard controller, kernel driver, screen editor
 make test-serial                       # BASIC, monitor, serial port: FIFO, flow control, baud tolerance
+make test-schematic                    # the Schematic tab matches the hardware
 make wave                              # record every signal -> build/wave/capture.fst (gtkwave)
 make schematic MODULE=sysctl           # draw a module's circuit -> build/schematics/*.svg
 make web && make serve                 # browser version at http://localhost:8064
@@ -28,8 +29,11 @@ After cloning, fetch the GUI library: `git submodule update --init`.
 
 ## The lab bench window
 
-- **Panels:** VGA monitor, Serial terminal, Mirage 64 board, 6502 CPU, Tools. Drag a panel's tab to rearrange: dock it beside
+- **Panels:** VGA monitor, Serial terminal, Mirage 64 board, 6502 CPU, Schematic, Tools. Drag a panel's tab to rearrange: dock it beside
   another, stack it as a tab, or let it float. Close one with its ×, bring it back from **View**.
+- **Schematic:** the whole computer drawn from its Verilog, live: wires green for 1, bus values, chips glowing as the
+  CPU uses them, the selected chip outlined when paused. Hover for details, click a chip to open its tool, drag/wheel
+  to move and zoom ([lesson 6b](docs/lessons/phase-06b-schematic.md)).
 - **Video scale:** 1x / 2x / 3x / Fit (in the monitor's toolbar or the **Video** menu). Whole-number scales keep every VGA pixel
   a crisp square; picking one resizes the monitor panel to fit the picture.
 - **View > Interface size:** 100%–250% (text and widgets). On first start it's guessed from your screen height.

@@ -120,7 +120,9 @@ public:
             bus_addr = root_->system_top__DOT__cpu_addr;
             bus_we = root_->system_top__DOT__cpu_we;
             bus_dout = root_->system_top__DOT__cpu_dout;
+            ++chip_activity_[root_->system_top__DOT__rd_src & 7];   // which chip the decoder selected
         }
+        vram_busy_ += root_->system_top__DOT__vram_req;             // video memory in use this clock
         top_->clk = 1;
         top_->eval();         // rising edge: all `always @(posedge clk)` blocks run
         ++cycles_;
@@ -144,6 +146,14 @@ public:
     static constexpr uint8_t kStateDecode = 12;
     // Run master clocks until the CPU has advanced exactly once (8/4/2/1 clocks).
     void StepCpuCycle();
+    // While paused: run on through the clocks where the CPU is frozen, up to the
+    // clock on which its current bus cycle completes. The CPU does not move.
+    // (At 3.15 MHz the 6502 advances on every 8th clock; on the 7 between, its
+    // address outputs are still forming, e.g. $D1D1 on the way to $D101. The
+    // hardware only uses them on the cpu_ce clock — and so should the Schematic.)
+    void SettleToCpuEdge() {
+        for (int i = 0; i < 16 && !root_->system_top__DOT__cpu_ce; ++i) Tick();
+    }
     // Run until the next instruction boundary (see CpuStepped for the definition).
     void StepInstruction();
     // Like StepInstruction, but a JSR runs the whole subroutine. Stops early at
@@ -183,6 +193,11 @@ public:
     // ---- Debug view (simulation only) ----------------------------------------
     CpuState Cpu() const;
     uint64_t CpuCycles() const { return cpu_cycles_; }
+    // Schematic tab: per chip, how many CPU cycles the address decoder selected it
+    // (index = the decoder's rd_src code: 0 RAM, 1 kernel ROM, 2 sysctl, 3 UART,
+    // 4 BASIC ROM, 5 video, 6 keyboard, 7 nothing), and clocks the video memory was busy.
+    uint64_t ChipActivity(int src) const { return chip_activity_[src & 7]; }
+    uint64_t VramBusy() const { return vram_busy_; }
     uint64_t Instructions() const { return instructions_; }
     uint16_t InstrPc() const { return instr_pc_; }    // instruction now executing
     uint8_t CpuSpeed() const { return root_->system_top__DOT__cpu_speed; }
@@ -249,6 +264,8 @@ private:
 
     uint64_t cycles_ = 0;
     uint64_t cpu_cycles_ = 0;
+    uint64_t chip_activity_[8] = {};
+    uint64_t vram_busy_ = 0;
     uint64_t instructions_ = 0;
     uint16_t instr_pc_ = 0;
 

@@ -26,11 +26,14 @@
 //   mirage64 --trace N [--switches S]        CPU bus trace (logic analyzer)
 //   mirage64 --screenshot out.ppm [--frames N] [--switches N]
 //
+// Speed check of the real GUI (quits after N seconds, prints the average clock rate):
+//   mirage64 --ui-seconds N
+//
 // Developer option (runs the real GUI, saves the whole window as a picture):
 //   SDL_VIDEODRIVER=offscreen mirage64 --ui-shot out.ppm [--ui-frames N]
 //        [--ui-tab 0..3] [--ui-break ADDR] [--ui-span N]
 //        [--ui-type TEXT] [--ui-type-frame N] [--ui-size WxH] [--ui-scale 1.5]
-//        [--ui-keys TEXT] [--ui-keys-frame N]   (types on the KEYBOARD: real SDL key
+//        [--ui-focus PANEL] [--ui-schematic 1] [--ui-keys TEXT] [--ui-keys-frame N]   (types on the KEYBOARD: real SDL key
 //                                                events into the focused monitor panel)   (TEXT: "\n" = Enter)
 // ============================================================================
 
@@ -51,6 +54,7 @@
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 #include "machine.h"
+#include "schematic.h"
 #include "ui.h"
 
 int RunTerminal(int argc, char** argv, bool fast);   // term_mode.cpp
@@ -224,6 +228,8 @@ int main(int argc, char** argv) {
     std::string ui_shot;
     int ui_frames = 60, ui_tab = -1, ui_span = 0, ui_type_frame = 0, ui_w = 1600, ui_h = 1000;
     float ui_scale = 1.0f;
+    std::string ui_focus;                  // bring this panel to the front (screenshots)
+    double ui_seconds = 0;                 // > 0: quit after this long (speed measurements)
     long ui_break = -1;
     std::string ui_type, ui_keys;
     int ui_keys_frame = 0;
@@ -240,6 +246,9 @@ int main(int argc, char** argv) {
         else if (a == "--ui-keys") ui_keys = argv[++i];
         else if (a == "--ui-keys-frame") ui_keys_frame = std::stoi(argv[++i]);
         else if (a == "--ui-scale") ui_scale = std::stof(argv[++i]);
+        else if (a == "--ui-seconds") ui_seconds = std::stod(argv[++i]);
+        else if (a == "--ui-focus") ui_focus = argv[++i];
+        else if (a == "--ui-schematic") SchematicDevFullWindow(std::stoi(argv[++i]) != 0);
     }
     // "\n" typed on a shell command line arrives as backslash + n: make it Enter.
     for (size_t p; (p = ui_type.find("\\n")) != std::string::npos;) ui_type.replace(p, 2, "\n");
@@ -332,6 +341,7 @@ int main(int argc, char** argv) {
     uint64_t shown_serial = 0, seen_stop_serial = 0;
     uint64_t speed_cycles0 = 0, cpu_cycles0 = 0;
     auto speed_t0 = Clock::now();
+    const auto session_t0 = speed_t0;
     double speed_hz = 0, cpu_hz = 0;
     std::vector<uint32_t> frame;
 
@@ -461,6 +471,8 @@ int main(int argc, char** argv) {
         DrawBoardPanel(controls, snap);
         DrawCpuPanel(controls, snap, &syms);
         DrawToolsPanel(controls, snap, &syms);
+        DrawSchematicPanel(controls, snap);
+        if (!ui_focus.empty() && frame_count == 2) ImGui::SetWindowFocus(ui_focus.c_str());
         ImGui::Render();
 
         SDL_SetRenderDrawColor(renderer, 18, 18, 24, 255);
@@ -473,12 +485,18 @@ int main(int argc, char** argv) {
             SaveWindowShot(renderer, out_w, out_h, ui_shot);
             quit = true;
         }
+        if (ui_seconds > 0 && Seconds(Clock::now() - session_t0).count() >= ui_seconds) quit = true;
         SDL_RenderPresent(renderer);   // waits for the display refresh (vsync)
         if (!ui_shot.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(16));
     }
 
     sh.quit = true;
     sim.join();
+    {
+        const double secs = Seconds(Clock::now() - session_t0).count();
+        std::fprintf(stderr, "Lab bench: %d GUI frames in %.1f s (%.0f fps), master clock averaged %.2f MHz\n",
+                     frame_count, secs, frame_count / secs, snap.cycles / secs / 1e6);
+    }
 
     ImGui_ImplSDLRenderer2_Shutdown();
     ImGui_ImplSDL2_Shutdown();

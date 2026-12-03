@@ -34,6 +34,13 @@ RTL       := $(abspath rtl/system_top.v $(wildcard rtl/*/*.v))
 VLT       := $(abspath rtl/mirage64.vlt)    # Verilator config: lint waivers + debug probes
 BUILD     := build
 NATIVE    := $(BUILD)/native
+
+# The Schematic tab's drawing, generated from the Verilog (Yosys lists the chips,
+# pins and nets) + rtl/schematic.toml (where each chip goes). The generator stops
+# the build if a chip or port of system_top.v has no place on the schematic.
+GEN       := $(abspath $(BUILD)/gen)
+SCH_LAYOUT := rtl/schematic.toml
+SCH_H     := $(GEN)/schematic_data.h
 WEB       := $(BUILD)/web
 EXE       := mirage64
 
@@ -95,10 +102,10 @@ NATIVE_OPT := -O3 -march=native -flto=auto
 VERILATOR_FLAGS := --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) \
                    -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
                    --Mdir $(NATIVE) -o $(EXE) \
-                   -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
+                   -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(NATIVE_OPT) $(SDL_LIBS) -pthread"
 
-.PHONY: all rom sim run bench screenshots web web-bench serve test test-cpu test-serial test-video test-keyboard wave schematic lint synth clean check-env check-emcc
+.PHONY: all rom sim run bench screenshots web web-bench serve test test-cpu test-serial test-video test-keyboard test-schematic wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -140,8 +147,15 @@ $(SW_BUILD)/rom.hex: $(ROM_OBJ) $(SW_BUILD)/basic.o sw/mirage64.cfg
 	@echo "ROMs: $(SW_BUILD)/rom.bin (kernel, \$$E000) + $(SW_BUILD)/basic.bin (BASIC, \$$A000), map in $(SW_BUILD)/rom.map"
 $(SW_BUILD)/basic.hex: $(SW_BUILD)/rom.hex
 
+# ------------------------------------------------------------ schematic ----
+$(SCH_H): $(RTL) $(SCH_LAYOUT) sw/tools/make_schematic.py
+	@mkdir -p $(GEN)
+	yosys -q -p "read_verilog $(RTL); rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; \
+	             hierarchy -top $(TOP); proc; write_json $(GEN)/netlist.json"
+	python3 sw/tools/make_schematic.py $(GEN)/netlist.json $(SCH_LAYOUT) $@
+
 # ---------------------------------------------------------------- native ----
-sim: check-env rom
+sim: check-env rom $(SCH_H)
 	@mkdir -p $(NATIVE)
 	verilator $(VERILATOR_FLAGS) $(VLT) $(RTL) $(NATIVE_SRC) $(IMGUI_SRC)
 	@echo "Built: $(NATIVE)/$(EXE)"
@@ -172,7 +186,7 @@ VL_DEFINES  := -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=
 # (-include cstdint: Verilator's svdpi.h uses uint8_t without including <cstdint>;
 #  Linux headers happen to pull it in indirectly, Emscripten's don't.)
 EM_FLAGS    = -O3 -flto -std=c++17 -include cstdint $(VL_DEFINES) -I$(WEB)/vobj -I$(VL_INC) -I$(VL_INC)/vltstd \
-              -I$(COMMON) -I$(IMGUI) -I$(IMGUI)/backends -sUSE_SDL=2 -sALLOW_MEMORY_GROWTH=1 \
+              -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends -sUSE_SDL=2 -sALLOW_MEMORY_GROWTH=1 \
               '-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$$stringToNewUTF8,$$UTF8ToString' \
               --embed-file $(SW_BUILD)/rom.hex@/rom.hex --embed-file $(SW_BUILD)/basic.hex@/basic.hex \
               --embed-file $(SW_BUILD)/rom.lbl@/rom.lbl --embed-file $(VIDEO_BUILD)/font.hex@/font.hex \
@@ -184,7 +198,7 @@ $(WEB)/vobj/Vsystem_top.h: $(RTL) $(VLT)
 	verilator --cc $(VERILATOR_OPTS) '-GROM_FILE="/rom.hex"' '-GBASIC_FILE="/basic.hex"' \
 	  '-GFONT_FILE="/font.hex"' '-GPAL_LO_FILE="/palette_lo.hex"' '-GPAL_HI_FILE="/palette_hi.hex"' --Mdir $(WEB)/vobj $(VLT) $(RTL)
 
-web: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h
+web: check-env check-emcc rom $(SCH_H) $(WEB)/vobj/Vsystem_top.h
 	em++ $(EM_FLAGS) $(WEB)/vobj/*.cpp $(VL_INC)/verilated.cpp $(VL_INC)/verilated_threads.cpp sim/web/wasm_stubs.cpp \
 	     $(COMMON_SRC) sim/web/main.cpp $(IMGUI_SRC) \
 	     --shell-file sim/web/shell.html -o $(WEB)/index.html
@@ -270,8 +284,20 @@ test-keyboard: check-env rom
 	  $(VLT) $(RTL) $(abspath sim/test/keyboard_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
 	./$(TEST)/keyboard_obj/keyboard_test
 
+# The Schematic tab tells the truth: the generator refuses layouts that don't
+# match the Verilog, and the drawn address ranges match the real address decoder.
+test-schematic: check-env rom $(SCH_H)
+	python3 sw/tools/test_schematic_check.py $(GEN)/netlist.json $(SCH_LAYOUT)
+	@mkdir -p $(TEST)/schematic_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/schematic_obj -o schematic_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(GEN)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/schematic_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
+	./$(TEST)/schematic_obj/schematic_test
+
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard
+test: test-cpu test-serial test-video test-keyboard test-schematic
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing

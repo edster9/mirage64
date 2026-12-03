@@ -16,6 +16,8 @@
 // Phase 4: BASIC ROM at $A000.
 // Phase 5: the video chip at $D000 (VERA-style, its own 128 KB video memory).
 // Phase 6: the keyboard controller at $D200 (key events from a USB keyboard).
+// Phase 6b: glue logic in its own modules (clock_gen, addr_decoder, data_mux),
+//           video memory as its own chip — so the Schematic tab can draw it all.
 //
 // Memory map (Phase 4):
 //   $0000-$9FFF  RAM
@@ -67,57 +69,32 @@ module system_top #(
     input  wire       key_down    // 1 = pressed, 0 = released
 );
 
+    // A motherboard is just wiring: every block below is a chip (a module),
+    // and the wires between them are the nets declared here. The in-app
+    // Schematic tab is drawn from exactly this file.
+
+    // ---- The buses ----------------------------------------------------------
+    wire [15:0] cpu_addr;     // address bus
+    wire [7:0]  cpu_dout;     // data bus, CPU -> chips (writes)
+    wire [7:0]  cpu_din;      // data bus, chips -> CPU (reads), via the data selector
+    wire        cpu_we;       // 1 = this cycle is a write
+    wire        cpu_ce;       // 1 = the CPU advances on this clock (its "phi2")
+    wire [1:0]  cpu_speed;    // sysctl's SPEED register -> the clock generator
+
     // ========================================================================
-    // Heartbeat LED: bit 23 of a free-running counter, ~1.5 blinks/s
+    // Clock generator: CPU clock enable + heartbeat LED
     // ========================================================================
-    reg [23:0] counter;
-
-    always @(posedge clk) begin
-        if (reset) counter <= 24'd0;
-        else       counter <= counter + 24'd1;
-    end
-
-    assign led = counter[23];
-
-    // ========================================================================
-    // CPU clock enable: the 6502 runs on every 8th, 4th, 2nd or every clock
-    // ========================================================================
-    // Everything shares ONE clock (25.175 MHz). The CPU only advances on clocks
-    // where cpu_ce = 1; on the others it is frozen (its RDY input is low).
-    //
-    //   speed 0: ce when count[2:0] == 0  -> every 8th clock -> 3.15 MHz (power-on)
-    //   speed 1: ce when count[1:0] == 0  -> every 4th       -> 6.29 MHz
-    //   speed 2: ce when count[0]   == 0  -> every 2nd       -> 12.6 MHz
-    //   speed 3: ce always                -> every clock     -> 25.2 MHz
-    //
-    // Powers of two keep CPU cycles locked to the video: 800 pixels per line
-    // = exactly 100 / 200 / 400 / 800 CPU cycles per scanline.
-    wire [1:0] cpu_speed;
-    reg  [2:0] ce_count;
-
-    always @(posedge clk) begin
-        if (reset) ce_count <= 3'd0;
-        else       ce_count <= ce_count + 3'd1;
-    end
-
-    reg cpu_ce;
-    always @(*) begin
-        case (cpu_speed)
-            2'd0:    cpu_ce = (ce_count[2:0] == 3'd0);
-            2'd1:    cpu_ce = (ce_count[1:0] == 2'd0);
-            2'd2:    cpu_ce = (ce_count[0]   == 1'b0);
-            default: cpu_ce = 1'b1;
-        endcase
-    end
+    clock_gen clock_gen (
+        .clk    (clk),
+        .reset  (reset),
+        .speed  (cpu_speed),
+        .cpu_ce (cpu_ce),
+        .led    (led)
+    );
 
     // ========================================================================
     // The 6502 (Arlet Ottens' core, unmodified, in rtl/cpu/)
     // ========================================================================
-    wire [15:0] cpu_addr;     // address bus
-    wire [7:0]  cpu_dout;     // data the CPU is writing
-    reg  [7:0]  cpu_din;      // data the CPU is reading
-    wire        cpu_we;       // 1 = this cycle is a write
-
     cpu cpu (
         .clk   (clk),
         .reset (reset),
@@ -131,63 +108,48 @@ module system_top #(
     );
 
     // ========================================================================
-    // Address decoder: who answers this address?
+    // Address decoder: chip selects, write strobes, read commits
     // ========================================================================
-    wire sel_rom    = (cpu_addr[15:13] == 3'b111);     // $E000-$FFFF
-    wire sel_basic  = (cpu_addr[15:13] == 3'b101);     // $A000-$BFFF
-    wire sel_io     = (cpu_addr[15:12] == 4'hD);       // $D000-$DFFF
-    wire sel_video  = (cpu_addr[15:8]  == 8'hD0);      // $D000-$D0FF
-    wire sel_uart   = (cpu_addr[15:8]  == 8'hD1);      // $D100-$D1FF
-    wire sel_kbd    = (cpu_addr[15:8]  == 8'hD2);      // $D200-$D2FF
-    wire sel_sysctl = (cpu_addr[15:8]  == 8'hD6);      // $D600-$D6FF
+    wire       ram_we, video_we, uart_we, kbd_we, sysctl_we;
+    wire [2:0] rd_src;                 // who answers a read
+    wire       video_re, uart_re;      // read commits (dummy-read protection) ...
+    wire [4:0] re_addr;                // ... of this register
 
-    // A write happens at the END of a CPU cycle: only on an enabled clock.
-    wire bus_write  = cpu_we & cpu_ce;
+    addr_decoder decoder (
+        .clk       (clk),
+        .reset     (reset),
+        .ce        (cpu_ce),
+        .addr      (cpu_addr),
+        .we        (cpu_we),
+        .ram_we    (ram_we),
+        .video_we  (video_we),
+        .uart_we   (uart_we),
+        .kbd_we    (kbd_we),
+        .sysctl_we (sysctl_we),
+        .src       (rd_src),
+        .video_re  (video_re),
+        .uart_re   (uart_re),
+        .re_addr   (re_addr)
+    );
 
-    // ---- Reads with side effects, and the 6502's "dummy reads" -------------
-    // Some registers change when READ: the UART's DATA removes the byte, the
-    // video chip's DATA steps its address on. The NMOS 6502 has a famous quirk:
-    // indexed stores like STA ($11),Y (BASIC's POKE) first READ the target
-    // address, then write it. That throw-away read would remove a byte / step
-    // the address. (The later WDC 65C02 CPU fixed this in the CPU.)
-    //
-    // Our fix on the motherboard: a read's side effect is COMMITTED one CPU
-    // cycle later, and cancelled if that next cycle writes the same address —
-    // the dummy-read-then-write pattern. The data itself is returned at once,
-    // as always; only the side effect waits. Chips get `re` = "commit the
-    // read of register re_addr now".
-    reg        rd_pending;            // last CPU cycle read a side-effect register
-    reg [15:0] rd_pending_addr;
-    wire       side_effect_read = ~cpu_we & (sel_uart | sel_video);
+    // ---- Each chip's data output, gathered by the data selector at the end
+    wire [7:0] ram_dout, rom_dout, basic_dout, sysctl_dout, uart_dout, video_dout, kbd_dout;
 
-    always @(posedge clk) begin
-        if (reset)       rd_pending <= 1'b0;
-        else if (cpu_ce) begin
-            rd_pending      <= side_effect_read;
-            rd_pending_addr <= cpu_addr;
-        end
-    end
-
-    wire read_commit = cpu_ce & rd_pending & ~(cpu_we & (cpu_addr == rd_pending_addr));
-    wire commit_uart  = read_commit & (rd_pending_addr[15:8] == 8'hD1);
-    wire commit_video = read_commit & (rd_pending_addr[15:8] == 8'hD0);
-
-    // ---- RAM: 64 KB. Every write outside the I/O page lands here, including
-    //      writes to $E000-$FFFF (the RAM "under" the ROM).
-    wire [7:0] ram_dout;
-
+    // ========================================================================
+    // Memory
+    // ========================================================================
+    // RAM: 64 KB. Every write outside the I/O page lands here, including
+    // writes to $A000-$BFFF and $E000-$FFFF (the RAM "under" the ROMs).
     ram #(.ADDR_BITS(16), .INIT_FILE(RAM_FILE)) ram (
         .clk  (clk),
         .en   (cpu_ce),
         .addr (cpu_addr),
-        .we   (bus_write & ~sel_io),
+        .we   (ram_we),
         .din  (cpu_dout),
         .dout (ram_dout)
     );
 
-    // ---- Kernel ROM: 8 KB at $E000
-    wire [7:0] rom_dout;
-
+    // Kernel ROM: 8 KB at $E000
     rom #(.ADDR_BITS(13), .INIT_FILE(ROM_FILE)) rom (
         .clk  (clk),
         .en   (cpu_ce),
@@ -195,9 +157,7 @@ module system_top #(
         .dout (rom_dout)
     );
 
-    // ---- BASIC ROM: 8 KB at $A000 (a second chip, like the C64's BASIC ROM)
-    wire [7:0] basic_dout;
-
+    // BASIC ROM: 8 KB at $A000 (a second chip, like the C64's BASIC ROM)
     rom #(.ADDR_BITS(13), .INIT_FILE(BASIC_FILE)) basic_rom (
         .clk  (clk),
         .en   (cpu_ce),
@@ -205,15 +165,16 @@ module system_top #(
         .dout (basic_dout)
     );
 
-    // ---- System registers at $D600
-    wire [7:0] sysctl_dout;
-
+    // ========================================================================
+    // I/O chips
+    // ========================================================================
+    // System registers at $D600: LEDs, CPU speed, switches, machine ID
     sysctl #(.RESET_SPEED(RESET_SPEED)) sysctl (
         .clk      (clk),
         .reset    (reset),
         .en       (cpu_ce),
         .addr     (cpu_addr[1:0]),
-        .we       (bus_write & sel_sysctl),
+        .we       (sysctl_we),
         .din      (cpu_dout),
         .dout     (sysctl_dout),
         .leds     (leds),
@@ -221,36 +182,29 @@ module system_top #(
         .switches (sw)
     );
 
-    // ---- Serial port at $D100
-    wire [7:0] uart_dout;
-
+    // Serial port at $D100
     uart uart (
-        .clk   (clk),
-        .reset (reset),
-        .en    (cpu_ce),
-        .addr  (cpu_addr[0]),
-        .re    (commit_uart),
-        .re_addr (rd_pending_addr[0]),
-        .we    (bus_write & sel_uart),
-        .din   (cpu_dout),
-        .dout  (uart_dout),
-        .rx    (uart_rx),
-        .tx    (uart_tx),
-        .rts_n (uart_rts_n)
+        .clk     (clk),
+        .reset   (reset),
+        .en      (cpu_ce),
+        .addr    (cpu_addr[0]),
+        .re      (uart_re),
+        .re_addr (re_addr[0]),
+        .we      (uart_we),
+        .din     (cpu_dout),
+        .dout    (uart_dout),
+        .rx      (uart_rx),
+        .tx      (uart_tx),
+        .rts_n   (uart_rts_n)
     );
 
-    // The video chip's read data (the chip itself is at the end of this file).
-    wire [7:0] video_dout;
-
-    // ---- Keyboard controller at $D200
-    wire [7:0] kbd_dout;
-
+    // Keyboard controller at $D200
     keyboard keyboard (
         .clk       (clk),
         .reset     (reset),
         .en        (cpu_ce),
         .addr      (cpu_addr[5:0]),
-        .we        (bus_write & sel_kbd),
+        .we        (kbd_we),
         .din       (cpu_dout),
         .dout      (kbd_dout),
         .key_valid (key_valid),
@@ -258,66 +212,67 @@ module system_top #(
         .key_down  (key_down)
     );
 
-    // ---- Read data selector -------------------------------------------------
-    // Memories answer ONE CPU CYCLE after they see the address. So the selector
-    // must also remember who was addressed one CPU cycle ago — otherwise, right
-    // after the address changes, we'd route the answer from the wrong chip.
-    // Like the memories, it only updates when the CPU advances (cpu_ce).
-    localparam [2:0] SRC_RAM = 3'd0, SRC_ROM = 3'd1, SRC_SYS = 3'd2, SRC_UART = 3'd3, SRC_BASIC = 3'd4,
-                     SRC_VIDEO = 3'd5, SRC_KBD = 3'd6, SRC_NONE = 3'd7;
-    reg [2:0] rd_src;
-
-    always @(posedge clk) begin
-        if (!cpu_ce)         rd_src <= rd_src;
-        else if (sel_rom)    rd_src <= SRC_ROM;
-        else if (sel_basic)  rd_src <= SRC_BASIC;
-        else if (sel_sysctl) rd_src <= SRC_SYS;
-        else if (sel_uart)   rd_src <= SRC_UART;
-        else if (sel_video)  rd_src <= SRC_VIDEO;
-        else if (sel_kbd)    rd_src <= SRC_KBD;
-        else if (sel_io)     rd_src <= SRC_NONE;     // unused I/O addresses
-        else                 rd_src <= SRC_RAM;
-    end
-
-    always @(*) begin
-        case (rd_src)
-            SRC_RAM:  cpu_din = ram_dout;
-            SRC_ROM:  cpu_din = rom_dout;
-            SRC_SYS:  cpu_din = sysctl_dout;
-            SRC_UART: cpu_din = uart_dout;
-            SRC_BASIC: cpu_din = basic_dout;
-            SRC_VIDEO: cpu_din = video_dout;
-            SRC_KBD:   cpu_din = kbd_dout;
-            default:  cpu_din = 8'hFF;               // nothing there: "open bus"
-        endcase
-    end
-
     // ========================================================================
-    // Video: the video chip (Phase 5) — registers at $D000, its own memory,
-    // the beam timing, and the monitor connector. (The Phase 1 test pattern is
-    // inside it now: MODE bit 7 shows it, picked by the switches.)
+    // Video: the video chip at $D000 and its own memory
     // ========================================================================
+    wire        vram_req, vram_we, vram_rvalid;
+    wire [16:0] vram_addr;
+    wire [7:0]  vram_wdata, vram_rdata;
+
     video #(
-        .VRAM_BITS   (VRAM_BITS),
         .FONT_FILE   (FONT_FILE),
         .PAL_LO_FILE (PAL_LO_FILE),
         .PAL_HI_FILE (PAL_HI_FILE)
     ) video (
-        .clk     (clk),
-        .reset   (reset),
-        .en      (cpu_ce),
-        .addr    (cpu_addr[4:0]),
-        .re      (commit_video),
-        .re_addr (rd_pending_addr[4:0]),
-        .we      (bus_write & sel_video),
-        .din     (cpu_dout),
-        .dout    (video_dout),
-        .sw      (sw),
-        .hsync_n (vga_hsync),
-        .vsync_n (vga_vsync),
-        .r       (vga_r),
-        .g       (vga_g),
-        .b       (vga_b)
+        .clk         (clk),
+        .reset       (reset),
+        .en          (cpu_ce),
+        .addr        (cpu_addr[4:0]),
+        .re          (video_re),
+        .re_addr     (re_addr[4:0]),
+        .we          (video_we),
+        .din         (cpu_dout),
+        .dout        (video_dout),
+        .sw          (sw),
+        .vram_req    (vram_req),
+        .vram_we     (vram_we),
+        .vram_addr   (vram_addr),
+        .vram_wdata  (vram_wdata),
+        .vram_rdata  (vram_rdata),
+        .vram_rvalid (vram_rvalid),
+        .hsync_n     (vga_hsync),
+        .vsync_n     (vga_vsync),
+        .r           (vga_r),
+        .g           (vga_g),
+        .b           (vga_b)
+    );
+
+    // Video memory: 128 KB (the SDRAM module on the real board)
+    vram #(.ADDR_BITS(VRAM_BITS)) vram (
+        .clk    (clk),
+        .req    (vram_req),
+        .we     (vram_we),
+        .addr   (vram_addr),
+        .wdata  (vram_wdata),
+        .rdata  (vram_rdata),
+        .rvalid (vram_rvalid)
+    );
+
+    // ========================================================================
+    // Data selector: which chip's output reaches the CPU's data input
+    // ========================================================================
+    data_mux data_mux (
+        .clk    (clk),
+        .ce     (cpu_ce),
+        .src    (rd_src),
+        .ram    (ram_dout),
+        .rom    (rom_dout),
+        .sysctl (sysctl_dout),
+        .uart   (uart_dout),
+        .basic  (basic_dout),
+        .video  (video_dout),
+        .kbd    (kbd_dout),
+        .dout   (cpu_din)
     );
 
 endmodule

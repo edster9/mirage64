@@ -26,6 +26,9 @@
 //   $D00F LINE     (read) scanline the beam is on, bits 7..0
 //   $D010 LINE_HI  (read) bit 0 = scanline bit 8
 //
+// The video memory is a separate chip on the motherboard (system_top.v): the
+// vram_* pins are its bus. On the real board it is the SDRAM module.
+//
 // Video memory map (17-bit addresses):
 //   $00000-$1DFFF  general video memory (SDRAM on the board); text map at MAPBASE
 //                  text cell (row, col) = MAPBASE*$2000 + row*256 + col*2:
@@ -53,7 +56,6 @@
 `default_nettype none
 
 module video #(
-    parameter integer VRAM_BITS = 17,                       // video memory size (17 = 128 KB)
     parameter FONT_FILE   = "build/video/font.hex",
     parameter PAL_LO_FILE = "build/video/palette_lo.hex",
     parameter PAL_HI_FILE = "build/video/palette_hi.hex"
@@ -71,6 +73,15 @@ module video #(
     output reg  [7:0] dout,
 
     input  wire [2:0] sw,        // board switches: which test pattern
+
+    // ---- The video memory bus (to vram.v on the motherboard; SDRAM on the board).
+    //      "Request now, data valid later": see vram.v.
+    output wire        vram_req,
+    output wire        vram_we,
+    output wire [16:0] vram_addr,
+    output wire [7:0]  vram_wdata,
+    input  wire [7:0]  vram_rdata,
+    input  wire        vram_rvalid,
 
     // ---- The monitor connector
     output reg        hsync_n,
@@ -177,11 +188,10 @@ module video #(
     wire        fetch_want;
     wire [16:0] fetch_addr;
     wire        cpu_vram = op_valid & ~op_internal;
-    wire        vram_req = cpu_vram | fetch_want;
-    wire        vram_we  = cpu_vram & op_we;
-    wire [16:0] vram_addr = cpu_vram ? op_addr : fetch_addr;
-    wire [7:0]  vram_rdata;
-    wire        vram_rvalid;
+    assign      vram_req   = cpu_vram | fetch_want;
+    assign      vram_we    = cpu_vram & op_we;
+    assign      vram_addr  = cpu_vram ? op_addr : fetch_addr;
+    assign      vram_wdata = op_wdata;
     wire        fetch_granted = fetch_want & ~cpu_vram;
 
     // Whose read is coming back next clock: 0 = fetcher, 1 = port 0, 2 = port 1
@@ -189,15 +199,7 @@ module video #(
     reg [1:0] rd_owner;
     always @(posedge clk) rd_owner <= !cpu_vram ? OWN_FETCH : p1_grant ? OWN_P1 : OWN_P0;
 
-    vram #(.ADDR_BITS(VRAM_BITS)) vmem (
-        .clk    (clk),
-        .req    (vram_req),
-        .we     (vram_we),
-        .addr   (vram_addr),
-        .wdata  (op_wdata),
-        .rdata  (vram_rdata),
-        .rvalid (vram_rvalid)
-    );
+    // (The memory itself, vram.v, sits next to this chip on the motherboard.)
 
     // ========================================================================
     // Font and palette: small memories INSIDE the chip (block RAM), because the

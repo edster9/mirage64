@@ -1,0 +1,107 @@
+// ============================================================================
+// Mirage 64 — addr_decoder.v: "who answers this address?"
+// ============================================================================
+// Every computer has one: it looks at the address bus and selects exactly one
+// chip. On a breadboard 6502 it's a 74HC138 and some gates; the C64 put all of
+// its decoding into one custom chip, the PLA. Ours:
+//
+//   $0000-$9FFF  RAM          $D000-$D0FF  video chip
+//   $A000-$BFFF  BASIC ROM    $D100-$D1FF  UART
+//   $C000-$CFFF  RAM          $D200-$D2FF  keyboard controller
+//   $E000-$FFFF  kernel ROM   $D600-$D6FF  sysctl
+//
+// Outputs:
+//   *_we   write strobes: "write the data bus into you NOW" (only on a clock
+//          where the CPU advances). Writes to the ROM areas land in the RAM
+//          underneath, C64-style, so RAM takes every write outside $Dxxx.
+//   src    which chip answers a READ (the data selector, data_mux.v, uses it)
+//   *_re   read commits (see below); re_addr = the register being committed
+//
+// ---- Reads with side effects, and the 6502's "dummy reads" ----------------
+// Some registers change when READ: the UART's DATA removes the byte, the
+// video chip's DATA steps its address on. The NMOS 6502 has a famous quirk:
+// indexed stores like STA ($11),Y (BASIC's POKE) first READ the target
+// address, then write it. That throw-away read would remove a byte / step
+// the address. (The later WDC 65C02 CPU fixed this in the CPU.)
+//
+// Our fix on the motherboard: a read's side effect is COMMITTED one CPU
+// cycle later, and cancelled if that next cycle writes the same address —
+// the dummy-read-then-write pattern. The data itself is returned at once, as
+// always; only the side effect waits.
+// ============================================================================
+
+`default_nettype none
+
+module addr_decoder (
+    input  wire        clk,
+    input  wire        reset,
+    input  wire        ce,          // the CPU advances on this clock
+    input  wire [15:0] addr,        // address bus
+    input  wire        we,          // the CPU is writing
+
+    output wire        ram_we,
+    output wire        video_we,
+    output wire        uart_we,
+    output wire        kbd_we,
+    output wire        sysctl_we,
+
+    output reg  [2:0]  src,         // who answers a read (codes: data_mux.v)
+
+    output wire        video_re,    // commit a read of video register re_addr
+    output wire        uart_re,     // commit a read of UART register re_addr
+    output wire [4:0]  re_addr      // ... of this register (address bits 4..0)
+);
+
+    // ---- Chip selects -------------------------------------------------------
+    wire sel_rom    = (addr[15:13] == 3'b111);     // $E000-$FFFF
+    wire sel_basic  = (addr[15:13] == 3'b101);     // $A000-$BFFF
+    wire sel_io     = (addr[15:12] == 4'hD);       // $D000-$DFFF
+    wire sel_video  = (addr[15:8]  == 8'hD0);      // $D000-$D0FF
+    wire sel_uart   = (addr[15:8]  == 8'hD1);      // $D100-$D1FF
+    wire sel_kbd    = (addr[15:8]  == 8'hD2);      // $D200-$D2FF
+    wire sel_sysctl = (addr[15:8]  == 8'hD6);      // $D600-$D6FF
+
+    // ---- Write strobes: a write happens at the END of a CPU cycle -----------
+    wire bus_write = we & ce;
+    assign ram_we    = bus_write & ~sel_io;
+    assign video_we  = bus_write & sel_video;
+    assign uart_we   = bus_write & sel_uart;
+    assign kbd_we    = bus_write & sel_kbd;
+    assign sysctl_we = bus_write & sel_sysctl;
+
+    // ---- Who answers a read -------------------------------------------------
+    // (The same codes as data_mux.v's inputs.)
+    localparam [2:0] SRC_RAM = 3'd0, SRC_ROM = 3'd1, SRC_SYS = 3'd2, SRC_UART = 3'd3, SRC_BASIC = 3'd4,
+                     SRC_VIDEO = 3'd5, SRC_KBD = 3'd6, SRC_NONE = 3'd7;
+    always @(*) begin
+        if      (sel_rom)    src = SRC_ROM;
+        else if (sel_basic)  src = SRC_BASIC;
+        else if (sel_sysctl) src = SRC_SYS;
+        else if (sel_uart)   src = SRC_UART;
+        else if (sel_video)  src = SRC_VIDEO;
+        else if (sel_kbd)    src = SRC_KBD;
+        else if (sel_io)     src = SRC_NONE;       // unused I/O addresses
+        else                 src = SRC_RAM;
+    end
+
+    // ---- Read commits (dummy-read protection) -------------------------------
+    reg        rd_pending;                         // last CPU cycle read a side-effect register
+    reg [15:0] pend_addr;                          // ... at this address
+    wire side_effect_read = ~we & (sel_uart | sel_video);
+
+    always @(posedge clk) begin
+        if (reset)    rd_pending <= 1'b0;
+        else if (ce) begin
+            rd_pending <= side_effect_read;
+            pend_addr  <= addr;
+        end
+    end
+
+    wire read_commit = ce & rd_pending & ~(we & (addr == pend_addr));
+    assign uart_re  = read_commit & (pend_addr[15:8] == 8'hD1);
+    assign video_re = read_commit & (pend_addr[15:8] == 8'hD0);
+    assign re_addr  = pend_addr[4:0];
+
+endmodule
+
+`default_nettype wire

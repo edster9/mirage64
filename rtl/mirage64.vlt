@@ -28,6 +28,8 @@ public_flat_rd -module "cpu" -var "N"
 public_flat_rd -module "cpu" -var "state"
 public_flat_rd -module "cpu" -var "AB"
 public_flat_rd -module "system_top" -var "cpu_ce"
+// Every net of the motherboard, for the lab bench's live Schematic tab
+public_flat_rd -module "system_top" -var "*"
 public_flat_rd -module "system_top" -var "cpu_speed"
 // Memory contents are read-WRITE: the debugger's memory editor ("poke") is a
 // deliberate back door, like a hardware debugger writing memory directly.

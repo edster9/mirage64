@@ -1,0 +1,310 @@
+# ============================================================================
+# Mirage 64 — schematic layout (rtl/schematic.toml)
+# ============================================================================
+# The lab bench's Schematic tab is drawn from TWO sources:
+#
+#   1. The Verilog itself (read by Yosys at build time): which chips are on the
+#      motherboard (the module instances in system_top.v), their pins (the
+#      modules' ports) and how they are wired (system_top's nets).
+#   2. This file: only WHERE each chip goes, its title, and a short description.
+#
+# sw/tools/make_schematic.py combines the two. If a chip or connector in the
+# Verilog has no place here, the BUILD STOPS and says so — the schematic can't
+# silently fall behind the hardware.
+#
+# Units: a grid; 1 unit = 10 screen pixels at 100% zoom. Pins are 2 units apart.
+# A chip lists its pins per side (left/right/top/bottom); "" leaves a gap.
+# range = the addresses the chip answers (checked against the hardware by make test-schematic).
+# Pins not listed go left (inputs) or right (outputs) automatically.
+# pitch = spacing of top/bottom pins (default 5); give a chip and the connector
+# it faces the same pitch and x, and their wires run straight.
+# ============================================================================
+
+[sheet]
+title    = "MIRAGE 64 - MAIN BOARD"
+built_on = "Built inside a Sipeed Tang Primer 25K (Gowin GW5A-25 FPGA)"
+note     = "Every block is a Verilog module (rtl/); the wires are the nets of rtl/system_top.v"
+title_at = [218, 96]
+
+# ---- Buses: one line each; every pin on these nets connects to it ----------
+[bus.address]
+label  = "ADDRESS BUS"
+nets   = ["cpu_addr"]
+prefix = "A"
+start  = "cpu.AB"
+x1     = 284
+
+[bus.data]
+label  = "DATA BUS"
+nets   = ["cpu_dout", "ram_dout", "rom_dout", "basic_dout", "sysctl_dout", "uart_dout", "video_dout", "kbd_dout"]
+prefix = "D"
+start  = "cpu.DO"
+x1     = 284
+# What the bus carries this CPU cycle: on a write the CPU's data, on a read the selected chip's.
+value  = ["cpu_we", "cpu_dout", "cpu_din"]
+
+# ---- Nets drawn as wires (point to point). All other nets get name labels,
+#      as on real schematics ("every pin labelled clk is connected").
+[wires]
+nets = ["cpu_din", "cpu_we", "vram_req", "vram_we", "vram_addr", "vram_wdata", "vram_rdata", "vram_rvalid",
+        "vga_hsync", "vga_vsync", "vga_r", "vga_g", "vga_b", "uart_rx", "uart_tx", "uart_rts_n",
+        "key_valid", "key_code", "key_down", "leds"]
+route = { cpu_din = { via_x = 31 }, cpu_we = { via_x = 34 } }
+
+# ============================================================================
+# Chips (one per module instance in system_top.v)
+# ============================================================================
+[chip.clock_gen]
+title    = "CLOCK GENERATOR"
+subtitle = "clock_gen"
+at = [-8, 8]
+w  = 18
+left  = ["clk", "reset", "speed"]
+right = ["cpu_ce", "led"]
+info = """Makes the CPU's clock from the 25.175 MHz master clock.
+cpu_ce is 1 on every 8th, 4th, 2nd or every clock (3.15 / 6.29 / 12.6 / 25.2 MHz),
+set by sysctl's SPEED register. Also blinks the heartbeat LED."""
+
+[chip.cpu]
+title    = "6502 CPU"
+subtitle = "cpu (Arlet Ottens)"
+at = [12, 40]
+w  = 16
+left  = ["clk", "reset", "RDY", "IRQ", "NMI"]
+right = ["DI", "", "AB", "", "DO", "WE"]
+alias = { AB = "A0-A15", DI = "D0-D7 in", DO = "D0-D7 out", WE = "WE (write)" }
+activity = "cpu"
+click = "window:6502 CPU"
+info = """The processor: an NMOS 6502, cycle-exact (Arlet Ottens' core, unmodified).
+RDY is its clock enable: while 0 it waits. IRQ and NMI are not used yet (Phase 10).
+WE = 1 means this bus cycle is a write (a real 6502's R/W pin is the opposite: 1 = read)."""
+
+[chip.data_mux]
+title    = "DATA SELECTOR"
+subtitle = "data_mux"
+at = [34, 24]
+w  = 16
+left   = ["dout", "src", "ce", "clk"]
+merge  = { bottom = { label = "D0-D7 x7", pins = ["ram", "rom", "basic", "sysctl", "uart", "video", "kbd"] } }
+info = """Picks which chip's data reaches the CPU on a read.
+On a classic board all chips share one data bus and switch their outputs off
+("tri-state") when not selected. FPGAs have no tri-state wires inside,
+so each chip has its own output and this selector chooses — same behaviour."""
+
+[chip.decoder]
+title    = "ADDRESS DECODER"
+subtitle = "addr_decoder"
+at = [38, 64]
+w  = 17
+top   = ["addr"]
+left  = ["we", "ce", "clk", "reset"]
+right = ["ram_we", "video_we", "uart_we", "kbd_we", "sysctl_we", "src", "video_re", "uart_re", "re_addr"]
+info = """Looks at the address bus and decides which chip answers ("glue logic";
+the C64 had a custom chip for this, the PLA). Makes each chip's write strobe,
+tells the data selector who answers a read, and holds back read side effects
+for one cycle (the 6502's dummy reads)."""
+
+[chip.ram]
+title    = "RAM 64K"
+subtitle = "ram"
+range    = "$0000-$9FFF, $C000-$CFFF"
+at = [76, 64]
+w  = 16
+top  = ["addr", "din", "dout"]
+left = ["clk", "en", "we"]
+activity = "src:0"
+click = "memory:0x0400"
+info = """64 KB of RAM, $0000-$FFFF. Reads come from here except where a ROM or
+the I/O page ($D000-$DFFF) answers; writes land here everywhere outside the I/O
+page — also "under" the ROMs, as on the C64."""
+
+[chip.basic_rom]
+title    = "BASIC ROM 8K"
+subtitle = "basic_rom · $A000"
+range    = "$A000-$BFFF"
+at = [108, 64]
+w  = 16
+top  = ["addr", "dout"]
+left = ["clk", "en"]
+activity = "src:4"
+click = "memory:0xA000"
+info = """Microsoft BASIC (8 KB) at $A000-$BFFF."""
+
+[chip.rom]
+title    = "KERNEL ROM 8K"
+subtitle = "rom · $E000"
+range    = "$E000-$FFFF"
+at = [140, 64]
+w  = 16
+top  = ["addr", "dout"]
+left = ["clk", "en"]
+activity = "src:1"
+click = "memory:0xE000"
+info = """The kernel (8 KB) at $E000-$FFFF: screen and keyboard drivers, the screen
+editor, the serial port, the machine-code monitor, and the 6502's reset vector."""
+
+[chip.video]
+title    = "VIDEO CHIP"
+subtitle = "video · $D000"
+range    = "$D000-$D0FF"
+pitch    = 8
+at = [172, 64]
+w = 38
+top    = ["addr", "din", "dout"]
+left   = ["clk", "reset", "en", "we", "re", "re_addr", "sw"]
+right  = ["vram_req", "vram_we", "vram_addr", "vram_wdata", "vram_rdata", "vram_rvalid"]
+bottom = ["hsync_n", "vsync_n", "r", "g", "b"]
+activity = "src:5"
+click = "tab:4"
+info = """VERA-style video chip: 80x30 / 40x30 text, 256-color palette, hardware scroll.
+The CPU reaches video memory only through its two ports (registers $D000-$D007).
+Draws a 640x480 picture at 60 Hz, one pixel per clock."""
+
+[chip.vram]
+title    = "VIDEO RAM 128K"
+subtitle = "vram (SDRAM)"
+at = [224, 66]
+w  = 18
+left = ["req", "we", "addr", "wdata", "rdata", "rvalid"]
+activity = "vram"
+info = """The video chip's own memory: 128 KB, not in the 6502's address space.
+On the real board it's the SDRAM module; its "request now, data later"
+interface is what an SDRAM controller provides."""
+
+[chip.uart]
+title    = "SERIAL PORT"
+subtitle = "uart · $D100"
+range    = "$D100-$D1FF"
+pitch    = 8
+at = [72, 20]
+w = 22
+bottom = ["addr", "din", "dout"]
+top    = ["rx", "tx", "rts_n"]
+left   = ["clk", "reset", "en", "we", "re", "re_addr"]
+activity = "src:3"
+click = "window:Serial terminal"
+info = """UART: 115200 baud, 8N1, 256-byte receive and transmit buffers,
+RTS flow control, and a Ctrl+C flag. The console of the monitor and BASIC."""
+
+[chip.keyboard]
+title    = "KEYBOARD CTRL"
+subtitle = "keyboard · $D200"
+range    = "$D200-$D2FF"
+pitch    = 8
+at = [112, 24]
+w = 22
+bottom = ["addr", "din", "dout"]
+top    = ["key_valid", "key_code", "key_down"]
+left   = ["clk", "reset", "en", "we"]
+activity = "src:6"
+info = """Keyboard controller: a 16-event queue of key presses and releases
+(USB HID key codes), typematic repeat, Ctrl+C flag, and 256 "key held" bits for games."""
+
+[chip.sysctl]
+title    = "SYSTEM CTRL"
+subtitle = "sysctl · $D600"
+range    = "$D600-$D6FF"
+pitch    = 6
+at = [152, 24]
+w  = 18
+bottom = ["addr", "din", "dout"]
+top    = ["leds", "switches"]
+left   = ["clk", "reset", "en", "we"]
+right  = ["speed"]
+activity = "src:2"
+info = """System registers: the 8 LEDs, the CPU speed, the board switches, a machine ID."""
+
+# ============================================================================
+# Connectors: the board's edge (every port of system_top.v belongs to one)
+# ============================================================================
+[connector.board]
+title    = "OSCILLATOR + RESET"
+subtitle = "25.175 MHz · reset button"
+at = [-46, 8]
+w  = 16
+right = ["clk", "reset"]
+info = """The master clock (the VGA pixel clock, 25.175 MHz) and the reset button."""
+
+[connector.serial]
+title    = "SERIAL"
+subtitle = "USB-serial adapter"
+pitch    = 8
+at = [72, 4]
+w = 22
+bottom = ["uart_rx", "uart_tx", "uart_rts_n"]
+info = """To a USB-serial adapter (the lab bench's Serial terminal). RTS tells
+the adapter to pause when the receive buffer is nearly full."""
+
+[connector.keys]
+title    = "KEYBOARD"
+subtitle = "key events (USB HID codes)"
+pitch    = 8
+at = [112, 4]
+w = 22
+bottom = ["key_valid", "key_code", "key_down"]
+info = """Key events: which key (a USB HID code) went down or up.
+In the lab bench they come from your PC's keyboard; on the board, from a
+USB keyboard through a USB host core (hardware phase)."""
+
+[connector.panel]
+title    = "LEDS + SWITCHES"
+subtitle = "the board's front panel"
+pitch    = 6
+at = [152, 4]
+w  = 18
+bottom = ["leds", "sw", "led"]
+info = """8 LEDs the 6502 controls, the heartbeat LED, and 3 switches."""
+
+[connector.vga]
+title    = "VIDEO OUT"
+subtitle = "VGA connector · HDMI on the board"
+pitch    = 8
+at = [172, 94]
+w = 38
+top = ["vga_hsync", "vga_vsync", "vga_r", "vga_g", "vga_b"]
+info = """The monitor connector: 4 bits each of red, green and blue, and the two syncs.
+On the board, PMOD_DVI turns these into HDMI."""
+
+# ============================================================================
+# Planned chips (drawn dashed until they exist in the Verilog)
+# ============================================================================
+[planned.sd]
+title    = "SD CARD (SPI)"
+subtitle = "$D500 · Phase 8"
+at = [192, 26]
+w  = 18
+h  = 15
+info = "SPI controller for an SD card: LOAD, SAVE and a disk for Zork."
+
+[planned.sound]
+title    = "SOUND CHIP"
+subtitle = "$D400 · Phase 9"
+at = [214, 26]
+w  = 18
+h  = 15
+info = "A real sound chip in Verilog (SID-like or AY-like): sound over HDMI."
+
+[planned.timers]
+title    = "TIMERS + IRQ"
+subtitle = "$D300 · Phase 10"
+at = [236, 26]
+w  = 18
+h  = 15
+info = "Timers and the interrupt controller: 60 Hz ticks, raster interrupts."
+
+[planned.gamepads]
+title    = "GAMEPADS"
+subtitle = "$D700 · Phase 10"
+at = [258, 26]
+w  = 18
+h  = 15
+info = "PS2/DualShock controller for two gamepads (Sipeed Game Module on PMOD 3)."
+
+[planned.banked]
+title    = "BANKED RAM"
+subtitle = "SDRAM · Phase 10"
+at = [252, 66]
+w  = 18
+h  = 15
+stubs = "top"
+info = "Extra RAM from the SDRAM module, seen through a window in the address space."

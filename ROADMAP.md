@@ -188,9 +188,21 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   to type. Kernel RAM now $0200-$02FF ($0300-$03FF free for SYS code). ~3,200 LUTs.
 - **Simulation speed is now ~30% of real time:** plan a performance pass before Phase 9 (sound) / Phase 10 (sprites).
 
+### Phase 6b — Schematic tab ✔️ (done 2026-12-02: `make test-schematic` PASS)
+- A live, chip-level schematic in the lab bench (third tab next to *Mirage 64 board* / *6502 CPU*): CPU, buses, memory,
+  I/O chips, connectors, planned chips dashed, title block. Wires coloured by logic level, bus values, activity glow,
+  gold outline on the selected chip when paused, hover details, click-through to tools, pan/zoom.
+- **Generated from the Verilog** (Yosys netlist + `rtl/schematic.toml` layout, `sw/tools/make_schematic.py`); the build
+  stops if a chip, pin or port has no place on it.
+- Hardware tidy-up: `rtl/glue/` (`clock_gen`, `addr_decoder`, `data_mux`); video memory is its own chip (`vram`).
+- Paused, the machine rests on the clock where the CPU's bus cycle completes (`Machine::SettleToCpuEdge`).
+- **Rule from now on:** every phase that adds a chip adds it to the schematic (a dashed box turns solid).
+- ✅ Lesson: `docs/lessons/phase-06b-schematic.md`.
+
 ### Phase 7 — Full web version
 - Build the full harness to WASM: canvas display, keyboard capture, ROM and disk images bundled or uploaded.
-- Host it as a static page (e.g., GitHub Pages).
+- Host it as a static page. **Decided 2026-12-02: local only for now** (`make dist` produces a folder that works on any
+  static host). The project will be fully open source and published (GitHub, itch.io) once it is further along.
 - ✅ The computer boots to BASIC in a browser tab, anywhere.
 
 ### Phase 8 — Storage
@@ -219,6 +231,11 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - Video chip, part 2 (VERA-style): bitmap and tile layers, two layers, hardware sprites, smooth scrolling, raster
   interrupts.
 - Banked RAM from the SDRAM module (X16-style window), e.g. for Zork story files.
+- **Gamepads (decided 2026-12-02):** a real PS2/DualShock-protocol controller in Verilog at `$D700` that polls both pads once
+  per video frame over the PMOD wires (select, command, data, clock, acknowledge). The simulator plays two PS2 pads **on those
+  same wires**, the way it plays a USB-serial adapter, so our controller logic is debugged before the hardware arrives. In the lab
+  bench the pads' buttons come from **keyboard mappings** (no USB gamepads, no usbipd in software). On hardware: the Sipeed
+  Game Module on PMOD 3 (a USB-to-PS2 gamepad adapter would also plug in there).
 - ✅ A small game or demo in BASIC or assembly.
 
 ### Phase 11 — Zork
@@ -243,7 +260,7 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   | SD card | Sipeed **PMOD_TF-CARD** | **PMOD 2** | `sd_*` (Phase 8) |
   | Sound | over **HDMI** (PMOD_DVI) — PMOD 3 now goes to the gamepads | PMOD 1 | (Phase 9) |
   | Serial console | the board's USB-C port, if its debugger chip bridges a UART to FPGA pins (*to verify*); else a 3.3 V USB-serial adapter **with RTS/CTS** on PMOD 3 (needed for pasting programs) | — / PMOD 3 | `uart_rx`, `uart_tx` (Phase 3), `uart_rts_n` (Phase 4) |
-  | **Gamepads** (decided 2026-12-02) | the user's Sipeed dual-gamepad PMOD + 2 retro gamepads (from the Tang Nano kit) | **PMOD 3** | details: discussion after Phase 6 |
+  | **Gamepads** (decided 2026-12-02) | the user's Sipeed dual-gamepad PMOD + 2 retro gamepads (from the Tang Nano kit) | **PMOD 3** | `pad_att_n`, `pad_cmd`, `pad_clk`, `pad_dat`, `pad_ack_n` (Phase 10) |
   | Reset, switches, LEDs | dock buttons / onboard LEDs | — | `reset`, `sw`, `leds` (mapped as available) |
 
 - **Parts ordered (2026-12-03):** Sipeed SDRAM V1.3 (2x W9825G6KH, 64 MB) for the header; Sipeed "Game Module"
