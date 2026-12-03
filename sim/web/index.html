@@ -1,0 +1,70 @@
+<!doctype html>
+<!-- Mirage 64 — the web page around the WebAssembly build.
+     It loads one of two builds of the same program:
+       mirage64-mt.js  the simulator on its own thread (needs a "cross-origin isolated"
+                       page: the server must send two headers; `make serve` does)
+       mirage64-st.js  single-threaded, for any other web server
+     and connects the browser's file chooser, drag-and-drop and clipboard to it. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Mirage 64</title>
+  <style>
+    html, body { margin: 0; background: #08080c; color: #aab; font-family: sans-serif; }
+    html, body { width: 100%; height: 100%; overflow: hidden; }
+    /* The program fills the whole browser window (it follows the canvas size). */
+    canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+    #status { position: absolute; top: 45%; width: 100%; text-align: center; font-size: 16px; }
+  </style>
+</head>
+<body>
+  <div id="status">Loading Mirage 64…</div>
+  <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+  <script>
+    function say(text) { Module.ccall("mirage_status", null, ["string"], [text]); }
+
+    // A file (dropped or chosen) -> the program: mirage_open_file(name, bytes, length).
+    function openFile(file) {
+      if (file.size > 60000) { say(file.name + ": too big for a 64K computer"); return; }
+      file.arrayBuffer().then(function (buf) {
+        var bytes = new Uint8Array(buf);
+        Module.ccall("mirage_open_file", null, ["string", "array", "number"], [file.name, bytes, bytes.length]);
+      });
+    }
+
+    var Module = {
+      canvas: document.getElementById("canvas"),
+      setStatus: function (text) { document.getElementById("status").textContent = text || ""; },
+      print: function (text) { console.log(text); },
+      printErr: function (text) { console.warn(text); },
+      // File > Open: the browser's file chooser.
+      mirageChooseFile: function () {
+        var input = document.createElement("input");
+        input.type = "file";
+        input.accept = ".bas,.txt,.prg";
+        input.onchange = function () { if (input.files[0]) openFile(input.files[0]); };
+        input.click();
+      },
+      // Paste (Ctrl+V or the button): the clipboard can only be read asynchronously.
+      miragePaste: function () {
+        if (!navigator.clipboard || !navigator.clipboard.readText) { say("Paste: this browser won't share the clipboard here"); return; }
+        navigator.clipboard.readText()
+          .then(function (text) { Module.ccall("mirage_paste", null, ["string"], [text]); })
+          .catch(function (e) { say("Paste: the browser said no (" + e.name + ")"); });
+      },
+    };
+
+    // Drag and drop a .bas or .prg anywhere on the page.
+    addEventListener("dragover", function (e) { e.preventDefault(); });
+    addEventListener("drop", function (e) {
+      e.preventDefault();
+      for (var i = 0; i < e.dataTransfer.files.length; ++i) openFile(e.dataTransfer.files[i]);
+    });
+
+    // Which build? Threads need shared memory, which browsers only allow on isolated pages.
+    var script = document.createElement("script");
+    script.src = self.crossOriginIsolated ? "mirage64-mt.js" : "mirage64-st.js";
+    document.body.appendChild(script);
+  </script>
+</body>
+</html>

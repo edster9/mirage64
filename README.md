@@ -67,17 +67,20 @@ cd mirage64                      # (already cloned? run: git submodule update --
 make run                               # build + open the lab bench
 ./build/native/mirage64 --term         # or: BASIC right here in your terminal (Ctrl+C quits)
 make web && make serve                 # browser version at http://localhost:8064
+make dist                              # the browser version in one folder + zip (build/dist/)
 ```
 
 **Test and inspect:**
 
 ```sh
-make test                              # all PASS/FAIL tests: the five below
+make test                              # all PASS/FAIL tests below (except test-web)
 make test-cpu                          # Klaus Dormann's 6502 functional test
 make test-serial                       # BASIC, monitor, serial port: FIFO, flow control, baud tolerance
 make test-video                        # the video chip: every pixel vs. a reference renderer
 make test-keyboard                     # keyboard controller, kernel driver, screen editor
 make test-schematic                    # the Schematic tab matches the hardware
+make test-programs                     # loading .bas/.prg files, Save program
+make test-web                          # the browser version in headless Chromium (needs Playwright)
 make lint                              # strict Verilog check
 make synth                             # does it build for the Gowin FPGA? (size report)
 make wave                              # record every signal -> build/wave/capture.fst (GTKWave)
@@ -86,6 +89,14 @@ make schematic MODULE=sysctl           # draw one module's gates -> build/schema
 ```
 
 ## Using it
+
+**Two views:** the **Computer view** is just the Mirage 64's screen (the browser version opens in it); the **lab bench**
+shows the panels. Switch with *View > Computer view* / the *Lab bench* button. F11: full screen.
+
+**Programs in and out:** drop a `.bas` (BASIC listing, typed in for you) or `.prg` (machine code: 2-byte load address +
+code) on the window, or use *File > Open* / *Examples* (`sw/examples/`). **Ctrl+V** pastes. *File > Save program* saves
+the BASIC program in memory as a `.bas` file. Write your own machine code: `sw/examples/hello_mc.s` -> `make examples` ->
+`build/examples/hello_mc.prg` -> drop it -> `SYS 49152`.
 
 It boots into Microsoft BASIC on its own screen (40 columns: `POKE 53256,1`). Click the screen and type. The screen
 editor works like a C64's: cursor up into a `LIST`, change a line, press Enter.
@@ -122,7 +133,8 @@ feels like ~1 MHz; 25 MHz feels like ~7 MHz.
 | 3–4 | serial port + monitor ROM, Microsoft BASIC | ✔️ |
 | 5–6 | the video chip, keyboard + screen editor | ✔️ |
 | 6b | live Schematic tab | ✔️ |
-| 7 | the web version, polished | next |
+| 7 | Computer view, programs in and out, the browser on two threads | ✔️ |
+| — | performance pass (simulation speed) | next |
 | 8–10 | SD card storage, a sound chip, timers/interrupts, sprites, gamepads | planned |
 | 11 | **Zork** (via a Z-machine interpreter) | planned |
 | 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |
@@ -134,8 +146,9 @@ Details and design decisions: [ROADMAP.md](ROADMAP.md). The lessons: [docs/lesso
 ```text
 rtl/              the hardware, in Verilog (system_top.v = the motherboard)
   cpu/ glue/ io/ mem/ uart/ video/        its chips;  schematic.toml = the Schematic tab's layout
-sw/               6502 software: rom/ (kernel, monitor), basic/ (the BASIC port), include/mirage64.inc, tools/
-sim/              the lab bench: common/ (machine, panels), native/ (SDL2 app), web/ (WebAssembly), test/
+sw/               6502 software: rom/ (kernel, monitor), basic/ (the BASIC port), examples/ (.bas + .s -> .prg),
+                  include/mirage64.inc, tools/
+sim/              the lab bench: common/ (machine, sim_host, panels), native/ (SDL2 app), web/ (WebAssembly), test/
 docs/lessons/     one lesson per phase
 third_party/      Dear ImGui, Microsoft BASIC source, 6502 test suite (submodules), the VGA font
 ```

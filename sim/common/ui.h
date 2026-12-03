@@ -51,6 +51,9 @@ struct UiControls {
     // Video
     bool show_live_frame = true;  // when paused: show the half-drawn frame + beam
 
+    // Computer view: just the Mirage 64's screen, filling the window (else: the lab bench)
+    bool computer_view = false;
+
     // Lab bench layout (remembered in the layout file)
     int video_scale = 2;          // VGA monitor: 1, 2, 3 = whole-number scale; 0 = fit the panel
     float ui_scale = 1.0f;        // interface size (text and widgets): 1.0 = 100%
@@ -128,6 +131,38 @@ StopEvent RunMachine(Machine& m, const UiControls& c, uint64_t clocks);
 void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Symbols* syms);
 // Load labels (build/sw/rom.lbl) and hardware names (sw/include/mirage64.inc).
 void LoadSymbols(Symbols& syms, const std::string& rom_lbl, const std::string& inc_file);
+
+// ---- Platform hooks (set by each front-end) ---------------------------------------------
+// The panels ask for these; native and browser do them differently.
+struct UiPlatform {
+    // Show a file chooser; the chosen file comes back through OpenProgram().
+    // nullptr: use the built-in file browser (native).
+    void (*choose_file)() = nullptr;
+    // Save text as a file (browser: a download). nullptr: the built-in file browser.
+    void (*save_text)(const std::string& name, const std::string& text) = nullptr;
+    // Paste the PC's clipboard into the Mirage 64 (browser: asynchronous). nullptr: SDL's clipboard.
+    void (*paste)() = nullptr;
+    void (*toggle_fullscreen)() = nullptr;
+    // Folders with example programs (.bas, .prg), listed in File > Examples.
+    std::vector<std::string> example_dirs;
+};
+void SetUiPlatform(const UiPlatform& p);
+
+// ---- Programs in and out ------------------------------------------------------------------
+// A file arrived (dropped on the window, chosen, an example): load it into the
+// Mirage 64 (see programs.h) and say what happened.
+void OpenProgram(const std::string& name, const std::vector<uint8_t>& bytes, UiControls& c);
+// Type text into the Mirage 64 (a paste), through the serial port (flow-controlled).
+void PasteText(const char* text, UiControls& c);
+// What the Mirage 64 sent over serial this frame (for File > Save program). Call once per frame.
+void UiSerialReceived(const std::string& received);
+// A short message for the user (shown for a few seconds in the menu bar / Computer view).
+void UiStatus(const std::string& message);
+
+// ---- Everything at once ------------------------------------------------------------------
+// The Computer view (just the screen) or the lab bench (menu + all panels).
+void DrawUi(ImTextureID texture, int w, int h, const UiSnapshot& s, Terminal& term, UiControls& c,
+            const Symbols* syms);
 
 // ---- Panels ---------------------------------------------------------------------------
 // The scalable interface font (crisp at any size): for drawings that zoom.

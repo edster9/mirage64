@@ -53,6 +53,5 @@ private:
     double bell_until_ = 0;
 };
 
-// Turn pasted text into what a terminal sends: line ends become CR; only
-// printable ASCII and tabs survive.
-std::string PasteToSerial(const char* text);
+// (PasteToSerial(), pasted text -> serial bytes, is in programs.h.)
+#include "programs.h"

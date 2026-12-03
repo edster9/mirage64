@@ -59,21 +59,6 @@ std::string Terminal::Text() const {
     return s;
 }
 
-std::string PasteToSerial(const char* text) {
-    std::string out;
-    for (const char* p = text; p && *p; ++p) {
-        const unsigned char ch = static_cast<unsigned char>(*p);
-        if (ch == '\r') {
-            out += '\r';
-            if (p[1] == '\n') ++p;                   // CR LF -> one CR
-        } else if (ch == '\n') {
-            out += '\r';
-        } else if ((ch >= 0x20 && ch < 0x7F) || ch == '\t') {
-            out += char(ch);
-        }
-    }
-    return out;
-}
 
 std::string Terminal::Draw(ImVec2 size) {
     std::string typed;

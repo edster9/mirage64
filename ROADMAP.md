@@ -199,11 +199,19 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - **Rule from now on:** every phase that adds a chip adds it to the schematic (a dashed box turns solid).
 - ✅ Lesson: `docs/lessons/phase-06b-schematic.md`.
 
-### Phase 7 — Full web version
-- Build the full harness to WASM: canvas display, keyboard capture, ROM and disk images bundled or uploaded.
-- Host it as a static page. **Decided 2026-12-02: local only for now** (`make dist` produces a folder that works on any
-  static host). The project will be fully open source and published (GitHub, itch.io) once it is further along.
-- ✅ The computer boots to BASIC in a browser tab, anywhere.
+### Phase 7 — Full web version ✔️ (done 2026-12-03: `make test-programs` + `make test-web` PASS)
+- **Computer view** (just the screen, scaled to fit, keyboard always captured; Reset / Paste / Open / Examples / Save
+  program / Full screen bar) next to the lab bench; the browser opens in it (`?bench` for the lab bench).
+- **Programs in and out:** drop or open `.bas` (typed in over serial) and `.prg` (2-byte load address + code, into RAM);
+  Ctrl+V paste; *Save program* catches a LIST over serial (download in the browser). Examples in `sw/examples/`,
+  incl. a 6502 machine-code program assembled to `.prg` (`make examples`): the start of the "own apps" milestone.
+- **`SimHost`** (`sim/common/sim_host.cpp`): one simulation engine for both front-ends, threaded or pumped. The browser
+  gets **two builds**: threaded (simulator in a Web Worker; needs a cross-origin isolated page, `sim/web/serve.py`
+  sends the headers) 5.2–5.5 MHz vs single-threaded fallback ~3.9 MHz.
+- `make dist` -> `build/dist/` + `build/mirage64-web.zip` (1.4 MB). **Hosting: local only for now** (decided
+  2026-12-02); the project will be published (GitHub, itch.io) once further along.
+- Fix: Ctrl+C at an `INPUT` prompt now stops the program (a fresh Ctrl+C cancels the line; a leftover from a BREAK is ignored).
+- ✅ Lesson: `docs/lessons/phase-07-web.md`.
 
 ### Phase 8 — Storage
 - SPI master in Verilog. The harness emulates an **SD card at the SPI protocol level**, backed by an image file (in the browser,

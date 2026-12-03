@@ -105,7 +105,7 @@ VERILATOR_FLAGS := --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) \
                    -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(NATIVE_OPT) $(SDL_LIBS) -pthread"
 
-.PHONY: all rom sim run bench screenshots web web-bench serve test test-cpu test-serial test-video test-keyboard test-schematic wave schematic lint synth clean check-env check-emcc
+.PHONY: all rom examples sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -147,6 +147,19 @@ $(SW_BUILD)/rom.hex: $(ROM_OBJ) $(SW_BUILD)/basic.o sw/mirage64.cfg
 	@echo "ROMs: $(SW_BUILD)/rom.bin (kernel, \$$E000) + $(SW_BUILD)/basic.bin (BASIC, \$$A000), map in $(SW_BUILD)/rom.map"
 $(SW_BUILD)/basic.hex: $(SW_BUILD)/rom.hex
 
+# ------------------------------------------------------------- examples ----
+# Example programs: sw/examples/*.bas are ready to load; *.s are 6502 machine-code
+# programs assembled into .prg files (2-byte load address + code) for File > Open.
+EX_BUILD  := $(BUILD)/examples
+EX_PRGS   := $(patsubst sw/examples/%.s,$(EX_BUILD)/%.prg,$(wildcard sw/examples/*.s))
+
+examples: $(EX_PRGS)
+
+$(EX_BUILD)/%.prg: sw/examples/%.s sw/examples/prg.cfg sw/include/mirage64.inc
+	@mkdir -p $(EX_BUILD)
+	ca65 -I sw/include -o $(EX_BUILD)/$*.o $<
+	ld65 -C sw/examples/prg.cfg -o $@ $(EX_BUILD)/$*.o
+
 # ------------------------------------------------------------ schematic ----
 $(SCH_H): $(RTL) $(SCH_LAYOUT) sw/tools/make_schematic.py
 	@mkdir -p $(GEN)
@@ -155,7 +168,7 @@ $(SCH_H): $(RTL) $(SCH_LAYOUT) sw/tools/make_schematic.py
 	python3 sw/tools/make_schematic.py $(GEN)/netlist.json $(SCH_LAYOUT) $@
 
 # ---------------------------------------------------------------- native ----
-sim: check-env rom $(SCH_H)
+sim: check-env rom examples $(SCH_H)
 	@mkdir -p $(NATIVE)
 	verilator $(VERILATOR_FLAGS) $(VLT) $(RTL) $(NATIVE_SRC) $(IMGUI_SRC)
 	@echo "Built: $(NATIVE)/$(EXE)"
@@ -198,11 +211,30 @@ $(WEB)/vobj/Vsystem_top.h: $(RTL) $(VLT)
 	verilator --cc $(VERILATOR_OPTS) '-GROM_FILE="/rom.hex"' '-GBASIC_FILE="/basic.hex"' \
 	  '-GFONT_FILE="/font.hex"' '-GPAL_LO_FILE="/palette_lo.hex"' '-GPAL_HI_FILE="/palette_hi.hex"' --Mdir $(WEB)/vobj $(VLT) $(RTL)
 
-web: check-env check-emcc rom $(SCH_H) $(WEB)/vobj/Vsystem_top.h
-	em++ $(EM_FLAGS) $(WEB)/vobj/*.cpp $(VL_INC)/verilated.cpp $(VL_INC)/verilated_threads.cpp sim/web/wasm_stubs.cpp \
-	     $(COMMON_SRC) sim/web/main.cpp $(IMGUI_SRC) \
-	     --shell-file sim/web/shell.html -o $(WEB)/index.html
+# The program, twice from the same sources (index.html picks one):
+#   mirage64-mt.js  simulator on its own thread (a Web Worker): -pthread, shared memory;
+#                   needs a cross-origin isolated page (sim/web/serve.py sends the headers)
+#   mirage64-st.js  single-threaded fallback for any web server
+# The examples are packed in too (File > Examples), and some functions are
+# exported for index.html's JavaScript (drag-and-drop, file chooser, clipboard).
+WEB_SRC     = $(WEB)/vobj/*.cpp $(VL_INC)/verilated.cpp $(VL_INC)/verilated_threads.cpp sim/web/wasm_stubs.cpp \
+              $(COMMON_SRC) sim/web/main.cpp $(IMGUI_SRC)
+EM_APP      = $(foreach f,$(wildcard sw/examples/*.bas),--embed-file $(f)@/examples/$(notdir $(f))) \
+              $(foreach f,$(EX_PRGS),--embed-file $(f)@/examples/$(notdir $(f))) \
+              -sSTACK_SIZE=1MB -sEXPORTED_RUNTIME_METHODS=ccall \
+              -sEXPORTED_FUNCTIONS=_main,_mirage_open_file,_mirage_paste,_mirage_status,_mirage_threads,_mirage_keyboard_captured,_mirage_serial_log,_mirage_speed_hz,_mirage_computer_view
+EM_THREADS  = -pthread -DMIRAGE_THREADS -sPTHREAD_POOL_SIZE=1 -sDEFAULT_PTHREAD_STACK_SIZE=1MB
+
+web: check-env check-emcc rom examples $(SCH_H) $(WEB)/vobj/Vsystem_top.h
+	$(MAKE) --no-print-directory $(WEB)/mirage64-st.js $(WEB)/mirage64-mt.js
+	cp sim/web/index.html sim/web/serve.py $(WEB)/
 	@echo "Built: $(WEB)/index.html   (run: make serve)"
+
+$(WEB)/mirage64-st.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS)
+	em++ $(EM_FLAGS) $(EM_APP) $(WEB_SRC) -o $@
+
+$(WEB)/mirage64-mt.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS)
+	em++ $(EM_FLAGS) $(EM_THREADS) $(EM_APP) $(WEB_SRC) -o $@
 
 web-bench: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h
 	em++ $(EM_FLAGS) $(WEB)/vobj/*.cpp $(VL_INC)/verilated.cpp $(VL_INC)/verilated_threads.cpp sim/web/wasm_stubs.cpp \
@@ -210,9 +242,20 @@ web-bench: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h
 	     -o $(WEB)/bench.js
 	$(EMSDK_NODE) $(WEB)/bench.js
 
+# A local web server that sends the two "cross-origin isolation" headers, so the
+# threaded build can run. Open http://localhost:8064 in your Windows browser.
 serve:
-	@echo "Open http://localhost:8064 in your Windows browser (Ctrl+C to stop)"
-	python3 -m http.server 8064 --directory $(WEB)
+	python3 sim/web/serve.py 8064 $(WEB)
+
+# Everything needed to put the browser version anywhere: one folder (and a zip).
+DIST := $(BUILD)/dist
+dist: web
+	rm -rf $(DIST) && mkdir -p $(DIST)
+	cp $(WEB)/index.html $(WEB)/serve.py $(WEB)/mirage64-st.js $(WEB)/mirage64-st.wasm \
+	   $(WEB)/mirage64-mt.js $(WEB)/mirage64-mt.wasm $(DIST)/
+	cp sim/web/dist-README.txt $(DIST)/README.txt
+	cd $(DIST) && rm -f ../mirage64-web.zip && zip -q -r ../mirage64-web.zip .
+	@echo "Built: $(DIST)/ and $(BUILD)/mirage64-web.zip"
 
 # ----------------------------------------------------------------- tests ----
 # Klaus Dormann's 6502 functional test (third_party/6502_tests, GPL-3.0).
@@ -296,8 +339,26 @@ test-schematic: check-env rom $(SCH_H)
 	  $(VLT) $(RTL) $(abspath sim/test/schematic_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp)
 	./$(TEST)/schematic_obj/schematic_test
 
+# Programs in and out: .bas typed in and RUN, Save program's LIST round trip,
+# .prg into memory + SYS, refusals.
+test-programs: check-env rom examples
+	@mkdir -p $(TEST)/programs_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/programs_obj -o programs_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/programs_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp \
+	                          $(COMMON)/programs.cpp)
+	./$(TEST)/programs_obj/programs_test
+
+# The browser version in a real (headless) browser: threaded + fallback builds,
+# Computer view, keyboard, drag-and-drop, paste, Save program. Needs Playwright
+# for Python with Chromium (`pip install playwright && playwright install chromium`).
+test-web: web
+	/usr/bin/python3 sim/test/web_test.py
+
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic
+test: test-cpu test-serial test-video test-keyboard test-schematic test-programs
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing

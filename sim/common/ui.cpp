@@ -8,6 +8,11 @@
 
 #include <SDL.h>
 #include <set>
+#include <cctype>
+#include <cstdlib>
+#include <filesystem>
+
+#include "programs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -98,6 +103,7 @@ static void SettingsReadLine(ImGuiContext*, ImGuiSettingsHandler*, void*, const 
     else if (std::sscanf(line, "ShowCpu=%d", &i) == 1) c.show_cpu = i != 0;
     else if (std::sscanf(line, "ShowTools=%d", &i) == 1) c.show_tools = i != 0;
     else if (std::sscanf(line, "ShowSchematic=%d", &i) == 1) c.show_schematic = i != 0;
+    else if (std::sscanf(line, "ComputerView=%d", &i) == 1) c.computer_view = i != 0;
     else if (std::sscanf(line, "SchLive=%d", &i) == 1) c.sch_live = i != 0;
     else if (std::sscanf(line, "SchPlanned=%d", &i) == 1) c.sch_planned = i != 0;
     else if (std::sscanf(line, "SchActivity=%d", &i) == 1) c.sch_activity = i != 0;
@@ -116,8 +122,8 @@ static void SettingsWriteAll(ImGuiContext*, ImGuiSettingsHandler* h, ImGuiTextBu
                  c.video_scale, c.ui_scale, c.throttle, c.show_live_frame, c.serial_flow_control, c.la_span);
     buf->appendf("ShowMonitor=%d\nShowTerminal=%d\nShowBoard=%d\nShowCpu=%d\nShowTools=%d\n", c.show_monitor,
                  c.show_terminal, c.show_board, c.show_cpu, c.show_tools);
-    buf->appendf("ShowSchematic=%d\nSchLive=%d\nSchPlanned=%d\nSchActivity=%d\n", c.show_schematic, c.sch_live,
-                 c.sch_planned, c.sch_activity);
+    buf->appendf("ShowSchematic=%d\nSchLive=%d\nSchPlanned=%d\nSchActivity=%d\nComputerView=%d\n", c.show_schematic,
+                 c.sch_live, c.sch_planned, c.sch_activity, c.computer_view);
     if (w.valid)
         buf->appendf("WindowX=%d\nWindowY=%d\nWindowW=%d\nWindowH=%d\nWindowMaximized=%d\n", w.x, w.y, w.w, w.h,
                      w.maximized);
@@ -142,10 +148,10 @@ static void NoteSettingsChanges(const UiControls& c) {
     static std::string last;
     const WindowPlacement& w = *g_set_window;
     char now[200];
-    std::snprintf(now, sizeof now, "%d %.2f %d %d %d %d %d%d%d%d%d%d %d%d%d %d %d %d %d %d", c.video_scale, c.ui_scale,
-                  c.throttle, c.show_live_frame, c.serial_flow_control, c.la_span, c.show_monitor, c.show_terminal,
-                  c.show_board, c.show_cpu, c.show_tools, c.show_schematic, c.sch_live, c.sch_planned, c.sch_activity,
-                  w.x, w.y, w.w, w.h, w.maximized);
+    std::snprintf(now, sizeof now, "%d %.2f %d %d %d %d %d%d%d%d%d%d %d%d%d%d %d %d %d %d %d", c.video_scale,
+                  c.ui_scale, c.throttle, c.show_live_frame, c.serial_flow_control, c.la_span, c.show_monitor,
+                  c.show_terminal, c.show_board, c.show_cpu, c.show_tools, c.show_schematic, c.sch_live, c.sch_planned,
+                  c.sch_activity, c.computer_view, w.x, w.y, w.w, w.h, w.maximized);
     if (last != now) {
         if (!last.empty()) ImGui::MarkIniSettingsDirty();
         last = now;
@@ -182,9 +188,19 @@ static void BuildDefaultLayout(ImGuiID dock_id) {
 
 static const char* const kScaleNames[4] = {"Fit", "1x", "2x", "3x"};
 
+static void FileMenu(UiControls& c);
+static const char* CurrentStatus();
+static void DoPaste(UiControls& c);
+
 void DrawMainMenuAndDockspace(UiControls& c) {
     if (ImGui::BeginMainMenuBar()) {
+        if (ImGui::BeginMenu("File")) {
+            FileMenu(c);
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("View")) {
+            if (ImGui::MenuItem("Computer view", nullptr, false)) c.computer_view = true;
+            ImGui::Separator();
             ImGui::MenuItem(kMonitorWin, nullptr, &c.show_monitor);
             ImGui::MenuItem(kTerminalWin, nullptr, &c.show_terminal);
             ImGui::MenuItem(kBoardWin, nullptr, &c.show_board);
@@ -212,6 +228,10 @@ void DrawMainMenuAndDockspace(UiControls& c) {
                 }
             }
             ImGui::EndMenu();
+        }
+        if (const char* msg = CurrentStatus()) {
+            ImGui::SameLine(0, Px(30));
+            ImGui::TextColored(kGold, "%s", msg);
         }
         ImGui::EndMainMenuBar();
     }
@@ -282,6 +302,11 @@ void ForwardKeyEvent(const SDL_Event& ev, UiControls& c) {
     }
     if ((ev.type != SDL_KEYDOWN && ev.type != SDL_KEYUP) || ev.key.repeat) return;   // (the chip repeats)
     const int code = ev.key.keysym.scancode;   // SDL scancode = USB HID usage ID
+    // Ctrl+V pastes your PC's clipboard (typed in over serial) instead of reaching the Mirage 64.
+    if (code == SDL_SCANCODE_V && (ev.key.keysym.mod & KMOD_CTRL)) {
+        if (ev.type == SDL_KEYDOWN) DoPaste(c);
+        return;
+    }
     if (code <= 0 || code > 255) return;
     const bool down = ev.type == SDL_KEYDOWN;
     if (down) held.insert(uint8_t(code));
@@ -992,7 +1017,9 @@ void DrawMonitorPanel(ImTextureID texture, int w, int h, const UiSnapshot& s, bo
             c.fit_monitor_request = (k != 0);
         }
     }
-    ImGui::SameLine(0, Px(20));
+    ImGui::SameLine(0, Px(14));
+    if (ImGui::SmallButton("Computer view")) c.computer_view = true;
+    ImGui::SameLine(0, Px(14));
     if (c.keyboard_capture) ImGui::TextColored(kGreen, "KEYBOARD: your keys go to the Mirage 64");
     else ImGui::TextDisabled("(click the screen to type on it)");
     ImGui::SameLine(0, Px(20));
@@ -1065,4 +1092,304 @@ void DrawTerminalPanel(const UiSnapshot& s, Terminal& term, UiControls& c) {
     }
     DrawTerminalBody(s, term, c);
     ImGui::End();
+}
+
+// ===========================================================================
+// Programs in and out: open, examples, paste, save (File menu + Computer view)
+// ===========================================================================
+static UiPlatform g_platform;
+void SetUiPlatform(const UiPlatform& p) { g_platform = p; }
+
+static std::string g_status;
+static double g_status_until = 0;
+void UiStatus(const std::string& message) {
+    g_status = message;
+    g_status_until = ImGui::GetCurrentContext() ? ImGui::GetTime() + 8.0 : 8.0;
+}
+static const char* CurrentStatus() {
+    return (!g_status.empty() && ImGui::GetTime() < g_status_until) ? g_status.c_str() : nullptr;
+}
+
+void OpenProgram(const std::string& name, const std::vector<uint8_t>& bytes, UiControls& c) {
+    const LoadedProgram p = LoadProgramFile(name, bytes);
+    if (p.ok) {
+        c.serial_in += p.type_text;
+        c.pokes.insert(c.pokes.end(), p.pokes.begin(), p.pokes.end());
+    }
+    UiStatus(p.message);
+}
+
+void PasteText(const char* text, UiControls& c) {
+    const std::string bytes = PasteToSerial(text);
+    if (bytes.empty()) return;
+    c.serial_in += bytes;
+    UiStatus("Pasted " + std::to_string(bytes.size()) + " characters");
+}
+
+static void DoPaste(UiControls& c) {
+    if (g_platform.paste) g_platform.paste();             // the browser: asks asynchronously
+    else PasteText(ImGui::GetClipboardText(), c);
+}
+
+// ---- Save program: LIST, caught as it comes back ----------------------------------
+static ListingCatcher g_catcher;
+static std::string g_pending_save;                      // listing waiting for a file name (native)
+static bool g_open_save_browser = false;
+
+static void StartSaveProgram(UiControls& c) {
+    if (g_catcher.Active()) return;
+    if (!c.running) {
+        UiStatus("Save program: the machine is paused (BASIC has to LIST it)");
+        return;
+    }
+    c.serial_in += g_catcher.Start();
+    UiStatus("Saving: listing the program...");
+}
+
+void UiSerialReceived(const std::string& received) {
+    if (!g_catcher.Active() || !g_catcher.Feed(received)) return;
+    const std::string& text = g_catcher.Text();
+    if (text.empty()) {
+        UiStatus("Nothing to save: there's no BASIC program in memory");
+        return;
+    }
+    if (g_platform.save_text) {
+        g_platform.save_text("program.bas", text);
+        UiStatus("Saved program.bas (" + std::to_string(std::count(text.begin(), text.end(), '\n')) + " lines)");
+    } else {
+        g_pending_save = text;
+        g_open_save_browser = true;
+    }
+}
+
+static bool ReadWholeFile(const std::string& path, std::vector<uint8_t>& out) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    out.clear();
+    unsigned char buf[4096];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.insert(out.end(), buf, buf + n);
+    std::fclose(f);
+    return true;
+}
+
+static void OpenPath(const std::string& path, UiControls& c) {
+    std::vector<uint8_t> bytes;
+    if (ReadWholeFile(path, bytes)) OpenProgram(path, bytes, c);
+    else UiStatus("Can't read " + path);
+}
+
+// ---- A small file browser (native: no file dialogs under SDL) ----------------------
+namespace fs = std::filesystem;
+static bool g_open_open_browser = false;
+
+static bool IsProgramFile(const fs::path& p) {
+    std::string e = p.extension().string();
+    for (char& ch : e) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+    return e == ".bas" || e == ".txt" || e == ".prg";
+}
+
+// Returns true while open. mode_save: pick a name to save g_pending_save as.
+static void DrawFileBrowser(const char* id, bool save, UiControls& c) {
+    static fs::path dir = fs::current_path();
+    static char name[256] = "program.bas";
+    if (!ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::TextUnformatted(save ? "Save the BASIC program as a text file" : "Open a program (.bas, .txt, .prg)");
+    ImGui::TextDisabled("%s", dir.string().c_str());
+    if (ImGui::Button("Up")) dir = dir.parent_path();
+    ImGui::SameLine();
+    if (ImGui::Button("Home") && std::getenv("HOME")) dir = std::getenv("HOME");
+    for (const std::string& ex : g_platform.example_dirs) {
+        ImGui::SameLine();
+        if (ImGui::Button(ex.c_str())) dir = fs::absolute(ex);
+    }
+    ImGui::BeginChild("##files", ImVec2(Px(520), Px(300)), ImGuiChildFlags_Borders);
+    std::vector<fs::directory_entry> entries;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(dir, ec))
+        if (e.is_directory(ec) || IsProgramFile(e.path())) entries.push_back(e);
+    std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+        if (a.is_directory() != b.is_directory()) return a.is_directory();
+        return a.path().filename() < b.path().filename();
+    });
+    for (const auto& e : entries) {
+        const std::string fname = e.path().filename().string();
+        const bool is_dir = e.is_directory(ec);
+        if (ImGui::Selectable(((is_dir ? "[dir] " : "      ") + fname).c_str(), false,
+                              ImGuiSelectableFlags_AllowDoubleClick)) {
+            if (is_dir) {
+                if (ImGui::IsMouseDoubleClicked(0)) dir = e.path();
+            } else if (save) {
+                std::snprintf(name, sizeof name, "%s", fname.c_str());
+            } else if (ImGui::IsMouseDoubleClicked(0)) {
+                OpenPath(e.path().string(), c);
+                ImGui::CloseCurrentPopup();
+            }
+        }
+    }
+    ImGui::EndChild();
+    if (save) {
+        ImGui::SetNextItemWidth(Px(300));
+        ImGui::InputText("##name", name, sizeof name);
+        ImGui::SameLine();
+        if (ImGui::Button("Save")) {
+            const fs::path path = dir / name;
+            if (FILE* f = std::fopen(path.string().c_str(), "wb")) {
+                std::fwrite(g_pending_save.data(), 1, g_pending_save.size(), f);
+                std::fclose(f);
+                UiStatus("Saved " + path.string());
+            } else {
+                UiStatus("Can't write " + path.string());
+            }
+            g_pending_save.clear();
+            ImGui::CloseCurrentPopup();
+        }
+    } else {
+        ImGui::TextDisabled("double-click a file to open it");
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) {
+        g_pending_save.clear();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+static void ChooseFile() {
+    if (g_platform.choose_file) g_platform.choose_file();
+    else g_open_open_browser = true;
+}
+
+// The examples: every .bas/.prg in the example folders.
+static void ExamplesMenuItems(UiControls& c) {
+    std::vector<fs::path> files;
+    std::error_code ec;
+    for (const std::string& d : g_platform.example_dirs)
+        for (const auto& e : fs::directory_iterator(d, ec))
+            if (IsProgramFile(e.path())) files.push_back(e.path());
+    std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) { return a.filename() < b.filename(); });
+    if (files.empty()) ImGui::TextDisabled("(none found)");
+    for (const fs::path& p : files)
+        if (ImGui::MenuItem(p.filename().string().c_str())) OpenPath(p.string(), c);
+}
+
+// Called every frame: the native file browser popups, when asked for.
+static void DrawFilePopups(UiControls& c) {
+    if (g_open_open_browser) {
+        ImGui::OpenPopup("Open program");
+        g_open_open_browser = false;
+    }
+    if (g_open_save_browser) {
+        ImGui::OpenPopup("Save program");
+        g_open_save_browser = false;
+    }
+    DrawFileBrowser("Open program", false, c);
+    DrawFileBrowser("Save program", true, c);
+}
+
+static void FileMenu(UiControls& c) {
+    if (ImGui::MenuItem("Open program...")) ChooseFile();
+    if (ImGui::BeginMenu("Examples")) {
+        ExamplesMenuItems(c);
+        ImGui::EndMenu();
+    }
+    if (ImGui::MenuItem("Save program...", nullptr, false, !g_catcher.Active())) StartSaveProgram(c);
+    ImGui::Separator();
+    if (ImGui::MenuItem("Paste into the Mirage 64", "Ctrl+V")) DoPaste(c);
+    ImGui::Separator();
+    ImGui::TextDisabled("Tip: drop a .bas or .prg file on the window");
+}
+
+// ===========================================================================
+// Computer view: just the Mirage 64, filling the window
+// ===========================================================================
+static bool was_computer = false;      // (focus the screen when switching to the Computer view)
+static void DrawComputerView(ImTextureID texture, int w, int h, const UiSnapshot& s, UiControls& c) {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->Pos);
+    ImGui::SetNextWindowSize(vp->Size);
+    if (!was_computer) ImGui::SetNextWindowFocus();       // just switched here: keys go to the Mirage
+    was_computer = true;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(8, 8, 12, 255));
+    ImGui::Begin("##computer", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    ImGui::PopStyleVar(2);
+
+    // ---- The slim top bar -----------------------------------------------------------
+    ImGui::SetCursorPos(ImVec2(Px(8), Px(5)));
+    ImGui::BeginGroup();
+    ImGui::TextColored(kCyan, "MIRAGE 64");
+    ImGui::SameLine(0, Px(16));
+    if (ImGui::SmallButton("Lab bench")) {
+        c.computer_view = false;
+        was_computer = false;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Reset")) c.reset_pressed = true;
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Paste")) DoPaste(c);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Open...")) ChooseFile();
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Examples")) ImGui::OpenPopup("##examples");
+    if (ImGui::BeginPopup("##examples")) {
+        ExamplesMenuItems(c);
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Save program")) StartSaveProgram(c);
+    if (g_platform.toggle_fullscreen) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Full screen")) g_platform.toggle_fullscreen();
+    }
+    ImGui::SameLine(0, Px(20));
+    if (const char* msg = CurrentStatus()) {
+        ImGui::TextColored(kGold, "%s", msg);
+    } else {
+        static const double kCpuHzTable[4] = {3.146875e6, 6.29375e6, 12.5875e6, 25.175e6};
+        ImGui::TextDisabled("6502 at %.2f MHz  |  simulated at %.0f%% of real speed  |  %s",
+                            kCpuHzTable[s.cpu_speed & 3] / 1e6, 100.0 * s.speed_hz / kClockHz,
+                            c.keyboard_capture ? "your keyboard is the Mirage 64's" : "click the screen to type");
+    }
+    ImGui::EndGroup();
+    const float bar_h = ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y + Px(5);
+
+    // ---- The picture: as big as fits. A whole-number scale keeps every pixel the
+    //      same size (crisp), so use one if it's nearly as big (85%+) as the best fit.
+    const ImVec2 area(vp->Size.x, vp->Size.y - bar_h);
+    float scale = std::min(area.x / float(w), area.y / float(h));
+    if (scale >= 1.0f && std::floor(scale) / scale >= 0.85f) scale = std::floor(scale);
+    const ImVec2 size(float(w) * scale, float(h) * scale);
+    const ImVec2 pos(vp->Pos.x + (area.x - size.x) * 0.5f, vp->Pos.y + bar_h + (area.y - size.y) * 0.5f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (s.monitor.state == MonitorStatus::Locked) dl->AddImage(texture, pos, ImVec2(pos.x + size.x, pos.y + size.y));
+    else dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0, 0, 0, 255));
+    ImGui::SetCursorScreenPos(ImVec2(vp->Pos.x, vp->Pos.y + bar_h));
+    ImGui::InvisibleButton("##screen", area);              // clicking the screen focuses the Mirage
+
+    c.keyboard_capture = ImGui::IsWindowFocused() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+    DrawFilePopups(c);
+    ImGui::End();
+    ImGui::PopStyleColor();
+}
+
+void DrawUi(ImTextureID texture, int w, int h, const UiSnapshot& s, Terminal& term, UiControls& c,
+            const Symbols* syms) {
+    if (c.computer_view) {
+        DrawComputerView(texture, w, h, s, c);
+        NoteSettingsChanges(c);
+        return;
+    }
+    was_computer = false;
+    DrawMainMenuAndDockspace(c);
+    DrawMonitorPanel(texture, w, h, s, !c.running && c.show_live_frame, c);
+    DrawTerminalPanel(s, term, c);
+    DrawBoardPanel(c, s);
+    DrawCpuPanel(c, s, syms);
+    DrawToolsPanel(c, s, syms);
+    DrawSchematicPanel(c, s);
+    DrawFilePopups(c);
 }

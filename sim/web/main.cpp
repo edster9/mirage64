@@ -1,35 +1,47 @@
 // ============================================================================
-// Mirage 64 — browser lab bench (sim/web/main.cpp), compiled to WebAssembly
+// Mirage 64 — browser version (sim/web/main.cpp), compiled to WebAssembly
 // ============================================================================
-// Same Machine, same panels as the native build. The difference: a browser
-// tab must hand control back to the browser after every frame (it's how the
-// page stays responsive), so instead of a simulation thread we do:
+// Same Machine, same panels as the native build, same SimHost. Two builds:
 //
-//   every animation frame (~60x/s):
-//       simulate up to ~12 ms worth of clock cycles
-//       draw the panels
-//       return to the browser
+//   mirage64-mt.js   THREADED: the simulator runs in a Web Worker (a browser
+//                    thread), the page draws on the main thread. Needs the page
+//                    to be "cross-origin isolated" (two HTTP headers, sent by
+//                    `make serve`), because the threads share memory.
+//   mirage64-st.js   SINGLE-THREADED fallback for any other web server: every
+//                    animation frame simulates ~12 ms, then draws.
 //
-// Emscripten's SDL2 port turns the SDL window into an HTML <canvas>.
+// index.html picks the right one. A browser tab must hand control back after
+// every frame, so the GUI loop is a callback (Frame) the browser calls ~60x/s.
+// Emscripten's SDL2 port turns the SDL window into the page's <canvas>.
+//
+// Opens in the Computer view (just the screen); "Lab bench" shows the panels.
+// URL options: ?bench (open the lab bench), ?computer (the Computer view).
 // ============================================================================
 
 #include <SDL.h>
 #include <emscripten.h>
 #include <emscripten/html5.h>
 
-#include <algorithm>
-#include <chrono>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
 
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 #include "machine.h"
 #include "schematic.h"
+#include "sim_host.h"
 #include "ui.h"
 
-using Clock = std::chrono::steady_clock;
-using Seconds = std::chrono::duration<double>;
+#ifdef MIRAGE_THREADS
+static constexpr bool kThreaded = true;
+#else
+static constexpr bool kThreaded = false;
+#endif
 
+// ---- The browser side of things (JavaScript, called from C++) ---------------------
 // The layout (panel arrangement + our settings) lives in the browser's
 // localStorage, the web's equivalent of ~/.config/mirage64/layout.ini.
 EM_JS(char*, LoadLayoutJs, (), {
@@ -37,38 +49,74 @@ EM_JS(char*, LoadLayoutJs, (), {
     return s ? stringToNewUTF8(s) : 0;
 });
 EM_JS(void, SaveLayoutJs, (const char* s), { localStorage.setItem("mirage64.layout", UTF8ToString(s)); });
+// ?bench / ?computer in the page address: 1 = lab bench, 2 = Computer view, 0 = not given.
+EM_JS(int, UrlViewJs, (), {
+    var q = new URLSearchParams(location.search);
+    return q.has("bench") ? 1 : q.has("computer") ? 2 : 0;
+});
+// File > Open: the browser's own file chooser; the file comes back through mirage_open_file().
+EM_JS(void, ChooseFileJs, (), { Module.mirageChooseFile(); });
+// Save program: a download.
+EM_JS(void, DownloadJs, (const char* name, const char* text), {
+    var blob = new Blob([UTF8ToString(text)], {type: "text/plain"});
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = UTF8ToString(name);
+    a.click();
+    setTimeout(function() { URL.revokeObjectURL(a.href); }, 1000);
+});
+// Paste: the clipboard can only be read asynchronously (the browser may ask permission).
+EM_JS(void, PasteJs, (), { Module.miragePaste(); });
+EM_JS(void, FullscreenJs, (), {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
+});
 
 struct App {
     SDL_Window* window = nullptr;
     SDL_Renderer* renderer = nullptr;
     SDL_Texture* screen = nullptr;
     int tex_w = 640, tex_h = 480;
-    Machine* machine = nullptr;
+    std::unique_ptr<SimHost> host;
     Symbols syms;
     UiControls controls;
     UiSnapshot snap;
+    Picture pic;
+    std::string received;
+    std::string serial_log;       // everything received (read by the browser test)
     Terminal term;
     WindowPlacement placement;    // (unused in the browser: the page decides the size)
     int canvas_w = 0, canvas_h = 0;
-    uint64_t shown_serial = ~0ull;
-    uint64_t shown_live_at = ~0ull;
-    Clock::time_point last_frame = Clock::now();
-    Clock::time_point speed_t0 = Clock::now();
-    uint64_t speed_cycles0 = 0, cpu_cycles0 = 0;
 };
+static App* g_app = nullptr;
+
+// ---- Called from JavaScript (index.html) ------------------------------------------------
+extern "C" {
+EMSCRIPTEN_KEEPALIVE void mirage_open_file(const char* name, const uint8_t* data, int len) {
+    OpenProgram(name, std::vector<uint8_t>(data, data + len), g_app->controls);
+}
+EMSCRIPTEN_KEEPALIVE void mirage_paste(const char* text) { PasteText(text, g_app->controls); }
+EMSCRIPTEN_KEEPALIVE void mirage_status(const char* text) { UiStatus(text); }
+EMSCRIPTEN_KEEPALIVE int mirage_threads() { return kThreaded ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE int mirage_keyboard_captured() { return g_app->controls.keyboard_capture ? 1 : 0; }
+EMSCRIPTEN_KEEPALIVE const char* mirage_serial_log() { return g_app->serial_log.c_str(); }
+EMSCRIPTEN_KEEPALIVE double mirage_speed_hz() { return g_app->snap.speed_hz; }
+EMSCRIPTEN_KEEPALIVE int mirage_computer_view() { return g_app->controls.computer_view ? 1 : 0; }
+}
+
+static void DownloadText(const std::string& name, const std::string& text) { DownloadJs(name.c_str(), text.c_str()); }
 
 static void Frame(void* arg) {
     App& a = *static_cast<App*>(arg);
-    Machine& m = *a.machine;
 
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         ImGui_ImplSDL2_ProcessEvent(&ev);
-        ForwardKeyEvent(ev, a.controls);           // monitor panel focused: keys -> the Mirage 64
+        ForwardKeyEvent(ev, a.controls);           // screen focused: keys -> the Mirage 64
     }
     { SDL_Event none{}; ForwardKeyEvent(none, a.controls); }   // focus gone: release held keys
 
-    // The canvas fills the browser window (CSS in shell.html): follow its size.
+    // The canvas fills the browser window (CSS in index.html): follow its size.
     double css_w = 0, css_h = 0;
     emscripten_get_element_css_size("#canvas", &css_w, &css_h);
     if (int(css_w) != a.canvas_w || int(css_h) != a.canvas_h) {
@@ -77,60 +125,23 @@ static void Frame(void* arg) {
         SDL_SetWindowSize(a.window, a.canvas_w, a.canvas_h);
     }
 
-    // ---- Apply the user's controls -----------------------------------------
-    m.SetSwitches(uint8_t(a.controls.switches));
-    m.Analyzer().enabled = a.controls.la_enabled;
-    if (a.controls.reset_pressed) m.Reset();
-    a.controls.reset_pressed = false;
-    StopEvent stop = ApplyRequests(m, a.controls);   // steps + pokes (one-shots)
+    // ---- The hardware: its own thread (nothing to do here), or a slice of this frame
+    if (!a.host->Threaded()) a.host->Pump(0.012);
+    const bool new_picture = a.host->Exchange(a.controls, a.snap, a.pic, a.received);
+    a.term.Feed(a.received);
+    UiSerialReceived(a.received);
+    a.serial_log += a.received;
+    if (a.serial_log.size() > 65536) a.serial_log.erase(0, a.serial_log.size() - 32768);
 
-    // ---- Simulate a slice of time ------------------------------------------
-    auto now = Clock::now();
-    double dt = std::min(Seconds(now - a.last_frame).count(), 0.1);
-    a.last_frame = now;
-    if (a.controls.running) {
-        const uint64_t target = a.controls.throttle ? uint64_t(kClockHz * dt) : UINT64_MAX;
-        const auto deadline = now + std::chrono::milliseconds(12);
-        uint64_t done = 0;
-        while (done < target && Clock::now() < deadline) {
-            const StopEvent ev = RunMachine(m, a.controls, 4096);
-            done += 4096;
-            if (ev.kind != StopEvent::None) { stop = ev; break; }
-        }
-    }
-    if (stop.kind != StopEvent::None) {          // breakpoint, watchpoint or step: pause
-        a.controls.running = false;
-        a.snap.last_stop = stop;
-        ++a.snap.stop_serial;
-    }
-
-    // ---- Speed meter --------------------------------------------------------
-    double since = Seconds(Clock::now() - a.speed_t0).count();
-    if (since >= 0.5) {
-        a.snap.speed_hz = (m.Cycles() - a.speed_cycles0) / since;
-        a.snap.cpu_hz = (m.CpuCycles() - a.cpu_cycles0) / since;
-        a.speed_cycles0 = m.Cycles();
-        a.cpu_cycles0 = m.CpuCycles();
-        a.speed_t0 = Clock::now();
-    }
-    FillSnapshot(m, a.controls, a.snap, &a.syms);
-    a.term.Feed(m.Serial().TakeReceived());
-
-    // ---- Monitor picture: complete frames, or the frame in progress when paused ----
-    const bool live = !a.controls.running && a.controls.show_live_frame;
-    const bool changed = live ? (a.shown_live_at != m.Cycles()) : (m.Monitor().FrameSerial() != a.shown_serial);
-    if (changed) {
-        a.shown_serial = live ? ~0ull : m.Monitor().FrameSerial();
-        a.shown_live_at = live ? m.Cycles() : ~0ull;
-        if (m.Monitor().Width() != a.tex_w || m.Monitor().Height() != a.tex_h) {
+    if (new_picture && !a.pic.pixels.empty()) {
+        if (a.pic.w != a.tex_w || a.pic.h != a.tex_h) {
             SDL_DestroyTexture(a.screen);
-            a.tex_w = m.Monitor().Width();
-            a.tex_h = m.Monitor().Height();
-            a.screen = SDL_CreateTexture(a.renderer, SDL_PIXELFORMAT_ARGB8888,
-                                         SDL_TEXTUREACCESS_STREAMING, a.tex_w, a.tex_h);
+            a.tex_w = a.pic.w;
+            a.tex_h = a.pic.h;
+            a.screen = SDL_CreateTexture(a.renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+                                         a.tex_w, a.tex_h);
         }
-        const auto& pixels = live ? m.Monitor().LiveFrame() : m.Monitor().Frame();
-        SDL_UpdateTexture(a.screen, nullptr, pixels.data(), a.tex_w * 4);
+        SDL_UpdateTexture(a.screen, nullptr, a.pic.pixels.data(), a.tex_w * 4);
     }
 
     // ---- Draw -----------------------------------------------------------------
@@ -138,13 +149,7 @@ static void Frame(void* arg) {
     ImGui_ImplSDLRenderer2_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
-    DrawMainMenuAndDockspace(a.controls);
-    DrawMonitorPanel(ImTextureID(intptr_t(a.screen)), a.tex_w, a.tex_h, a.snap, live, a.controls);
-    DrawTerminalPanel(a.snap, a.term, a.controls);
-    DrawBoardPanel(a.controls, a.snap);
-    DrawCpuPanel(a.controls, a.snap, &a.syms);
-    DrawToolsPanel(a.controls, a.snap, &a.syms);
-    DrawSchematicPanel(a.controls, a.snap);
+    DrawUi(ImTextureID(intptr_t(a.screen)), a.tex_w, a.tex_h, a.snap, a.term, a.controls, &a.syms);
     ImGui::Render();
     SDL_SetRenderDrawColor(a.renderer, 18, 18, 24, 255);
     SDL_RenderClear(a.renderer);
@@ -163,6 +168,7 @@ int main(int argc, char** argv) {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
 
     static App app;
+    g_app = &app;
     app.window = SDL_CreateWindow("Mirage 64", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                   1400, 900, SDL_WINDOW_RESIZABLE);
     app.renderer = SDL_CreateRenderer(app.window, -1, SDL_RENDERER_ACCELERATED);
@@ -174,16 +180,27 @@ int main(int argc, char** argv) {
     InitUiStyle();
     InstallSettingsHandler(&app.controls, &app.placement);
     ImGui::GetIO().IniFilename = nullptr;               // no files in a browser: localStorage instead
+    app.controls.computer_view = true;                  // visitors see the computer first
     if (char* saved = LoadLayoutJs()) {
-        ImGui::LoadIniSettingsFromMemory(saved);
+        ImGui::LoadIniSettingsFromMemory(saved);        // (remembers the view you left it in)
         free(saved);
     }
+    if (const int view = UrlViewJs()) app.controls.computer_view = (view == 2);
     ImGui_ImplSDL2_InitForSDLRenderer(app.window, app.renderer);
     ImGui_ImplSDLRenderer2_Init(app.renderer);
 
+    UiPlatform platform;
+    platform.choose_file = ChooseFileJs;
+    platform.save_text = DownloadText;
+    platform.paste = PasteJs;
+    platform.toggle_fullscreen = FullscreenJs;
+    platform.example_dirs = {"/examples"};              // embedded in the page
+    SetUiPlatform(platform);
+
     LoadSymbols(app.syms, "/rom.lbl", "/mirage64.inc");   // files embedded in the page
-    app.machine = new Machine(argc, argv);
-    app.machine->Reset();
+    app.host = std::make_unique<SimHost>(app.syms, argc, argv, kThreaded);
+    std::printf("Mirage 64: %s\n", kThreaded ? "simulator on its own thread (Web Worker)"
+                                             : "single-threaded (this page isn't cross-origin isolated)");
 
     // Hand the loop to the browser: call Frame() on every animation frame.
     emscripten_set_main_loop_arg(Frame, &app, 0, true);

@@ -13,8 +13,10 @@
 ;   Backspace / Delete     erase the character left of the cursor
 ;   Escape                 cancel the line (shows "\")
 ;   Enter                  done: the line under the cursor is the input
-;   Ctrl-C                 ignored here (and clears the "stop!" flags, so a
-;                          Ctrl-C typed at a prompt doesn't stop the next RUN)
+;   Ctrl-C                 cancel the line, like Escape: at BASIC's INPUT the
+;                          empty answer stops the program. Clears the "stop!"
+;                          flags, so it doesn't also stop the next RUN. (A
+;                          Ctrl-C left over from a BREAK is ignored.)
 ;   a-z                    turned into A-Z, except inside "quotes"
 ;
 ; Which part of the screen is the input? The LOGICAL line under the cursor: a
@@ -28,7 +30,7 @@
 ;
 ;   In:  A/X = buffer address (low/high), Y = maximum length
 ;   Out: X = length of the line (nothing is added after it)
-;        C = 0, or C = 1 if Escape cancelled the line (then X = 0)
+;        C = 0, or C = 1 if Escape or Ctrl-C cancelled the line (then X = 0)
 ; ============================================================================
 
 .setcpu "6502"
@@ -125,11 +127,17 @@ rdline: sta rl_buf
         jsr chrout
         jmp @key
 
-@ctrlc: lda #UART_INTR          ; write 1 to clear the "stop!" flags
-        sta UART_STATUS
-        lda #KBD_INTR
+        ; Ctrl-C. A fresh one has set the hardware "stop!" flag (INTR). But the
+        ; Ctrl-C that BREAKs a running program stays in the input queue after
+        ; BASIC has handled it (and cleared the flag): that one we skip.
+@ctrlc: lda UART_STATUS
+        ora KBD_STATUS
+        and #UART_INTR          ; (= KBD_INTR: the same bit in both)
+        bne @fresh
+        jmp @key                ; a leftover: ignore it
+@fresh: sta UART_STATUS         ; write 1 to clear the "stop!" flags
         sta KBD_STATUS
-        jmp @key
+        ; (and cancel the line, below)
 
 @cancel:
         lda #'\'                ; Wozmon's sign for "line cancelled"
