@@ -246,6 +246,10 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   | **Gamepads** (decided 2026-12-02) | the user's Sipeed dual-gamepad PMOD + 2 retro gamepads (from the Tang Nano kit) | **PMOD 3** | details: discussion after Phase 6 |
   | Reset, switches, LEDs | dock buttons / onboard LEDs | — | `reset`, `sw`, `leds` (mapped as available) |
 
+- **Parts ordered (2026-12-03):** Sipeed SDRAM V1.3 (2x W9825G6KH, 64 MB) for the header; Sipeed "Game Module"
+  (PS2 gamepad PMOD + 2 wired controllers) for PMOD 3; Sipeed PMOD Kit (contains PMOD_DVI/HDMI and PMOD_TF-CARD, plus
+  7-segment, LED and button modules handy for bring-up). Keyboard: any plain USB keyboard on the dock's USB-A port.
+  When they arrive: confirm the kit really contains the DVI and TF-card modules.
 - **Keep the design open for both video options:** `system_top` always produces board-neutral VGA-style signals (pixel
   clock + RGB444 + syncs). The board wrapper decides what happens to them:
   - `boards/primer25k/top_hdmi.v`: PLL (50 → 25.2 MHz pixel clock + 126 MHz serializer clock), TMDS/DVI encoder, LVDS
