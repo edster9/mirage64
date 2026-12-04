@@ -101,6 +101,8 @@ make test-sound                        # the sound chip at the audio pins, the t
 make test-irq                          # interrupts: raster/VSYNC/timer at the pins, the kernel's handler, BARS
 make test-pad                          # the gamepad controller on the wires, every button, unplugging
 make test-game                         # MIRAGE PATROL plays itself through the simulated pads
+make test-zork                         # Zork I-III on our Z-machine vs. a reference, character for character
+make zref && build/tools/zref third_party/zork/zork1.z3   # the reference Z-machine: play in the terminal
 make speed                             # simulation speed: BASIC idle, printing, the game (PROFILE=lean too)
 make prof WORKLOAD=game                # where the simulation's time goes, by chip and signal
 make test-web                          # the browser version in headless Chromium (needs Playwright)
@@ -186,7 +188,7 @@ default feels like ~1.3 MHz; 25 MHz feels like ~10 MHz. (Under WSL the lab bench
 | 10c | 64 hardware sprites: depth against the layers, collisions; the BALLS demo | ✔️ |
 | 10d | two PS2 gamepads ($D700, the real protocol); MIRAGE PATROL, an original shooter | ✔️ |
 | — | speed pass 1: profiler (`make speed`, `make prof`), `-fno-split`, idle chips skip their work, build profiles (`make run PROFILE=lean`): +21-28%, lean another +25% | ✔️ |
-| 11 | **Zork** (via a Z-machine interpreter), banked RAM | planned |
+| 11 | **Zork I, II, III** on our own Z-machine (6502); 2 MB banked RAM at `$A000` (`RAMBANK` `$D605`) | ✔️ |
 | 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |
 
 Details and design decisions: [ROADMAP.md](ROADMAP.md). The lessons: [docs/lessons/](docs/lessons/).
@@ -197,11 +199,12 @@ Details and design decisions: [ROADMAP.md](ROADMAP.md). The lessons: [docs/lesso
 rtl/              the hardware, in Verilog (system_top.v = the motherboard)
   audio/ cpu/ glue/ io/ mem/ uart/ video/  its chips;  schematic.toml = the Schematic tab's layout
 sw/               6502 software: rom/ (kernel, monitor, DOS, link), basic/ (the BASIC port), examples/ (.bas + .s -> .prg),
-                  apps/ (SIDPLAY), music/ (.sid tunes), link/ (Mirage Link stubs), include/mirage64.inc, tools/
+                  apps/ (SIDPLAY), music/ (.sid tunes), games/ (MIRAGE PATROL), zmachine/ (Zork), link/ (Mirage
+                  Link stubs), include/mirage64.inc, tools/
 sim/              the lab bench: common/ (machine, sim_host, panels, link), native/ (SDL2 app), web/ (WebAssembly),
-                  test/, tools/ (m64)
+                  test/, tools/ (m64, zref: the reference Z-machine)
 docs/lessons/     one lesson per phase
-third_party/      Dear ImGui, Microsoft BASIC source, 6502 test suite (submodules), the VGA font
+third_party/      Dear ImGui, Microsoft BASIC source, 6502 test suite (submodules), the VGA font, Zork I-III (MIT)
 ```
 
 ## Credits
@@ -215,6 +218,9 @@ Mirage 64 stands on the work of others:
   (submodule; our changes are a patch in `sw/basic/`). Microsoft has since released 6502 BASIC under the MIT license.
 - **6502 functional tests:** Klaus Dormann, [6502_65C02_functional_tests](https://github.com/Klaus2m5/6502_65C02_functional_tests)
   (submodule, GPL-3.0, used for testing only).
+- **Zork I, II, III:** Infocom's games, released under the MIT license by Microsoft in 2025
+  ([historicalsource](https://github.com/historicalsource/zork1)); `third_party/zork/`, the original story files,
+  unchanged. Our Z-machine follows *The Z-Machine Standards Document* 1.1.
 - **Font:** u_vga16 by Dmitry Bolkhovityanov (`third_party/fonts/`, MIT-style license).
 - **GUI:** [Dear ImGui](https://github.com/ocornut/imgui) by Omar Cornut (MIT), [SDL2](https://libsdl.org) (zlib).
 - **Tools:** Verilator, Yosys, cc65, Emscripten.

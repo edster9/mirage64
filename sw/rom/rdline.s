@@ -17,7 +17,8 @@
 ;                          empty answer stops the program. Clears the "stop!"
 ;                          flags, so it doesn't also stop the next RUN. (A
 ;                          Ctrl-C left over from a BREAK is ignored.)
-;   a-z                    turned into A-Z, except inside "quotes"
+;   a-z                    turned into A-Z, except inside "quotes" (or when
+;                          a program sets RL_MODE bit 7: then kept as typed)
 ;
 ; Which part of the screen is the input? The LOGICAL line under the cursor: a
 ; line longer than the screen width wraps onto the next row(s), and the
@@ -127,11 +128,7 @@ rdline: sta rl_buf
         pla
 @case:  bit rl_quote            ; N = 1 inside quotes: keep lowercase
         bmi @show
-        cmp #'a'
-        bcc @show
-        cmp #'z' + 1
-        bcs @show
-        and #%11011111          ; lowercase -> uppercase (they differ only in bit 5)
+        jsr rl_upper
 @show:  jsr chrout              ; onto the screen (and the serial port): the echo
         jmp @key
 
@@ -231,6 +228,17 @@ rdline: sta rl_buf
         tax
         clc
         rts
+
+; a-z -> A-Z (they differ only in bit 5), unless a program set RL_MODE bit 7
+rl_upper:
+        bit RL_MODE
+        bmi @r
+        cmp #'a'
+        bcc @r
+        cmp #'z' + 1
+        bcs @r
+        and #%11011111
+@r:     rts
 
 ; A line from ROM instead of the keyboard: X = where in `canned`, Y = length.
 ; Echoed, so you see what was "typed".

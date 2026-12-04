@@ -226,7 +226,11 @@ int main(int argc, char** argv) {
                     {{"/SIDPLAY.PRG", "/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "/music/demo.sid"},
                      {"/BARS.PRG", "/examples/bars.prg"}, {"/HILLS.PRG", "/examples/hills.prg"},
                      {"/BALLS.PRG", "/examples/balls.prg"},
-                     {"/GAMES/PATROL.PRG", "/games/patrol.prg"}}))
+                     {"/GAMES/PATROL.PRG", "/games/patrol.prg"},
+                     {"/ZORK.PRG", "/zork/zork.prg"},
+                     {"/ZORK/ZORK1.Z3", "/zork/zork1.z3"},
+                     {"/ZORK/ZORK2.Z3", "/zork/zork2.z3"},
+                     {"/ZORK/ZORK3.Z3", "/zork/zork3.z3"}}))
         std::printf("SD card: %s\n", err.c_str());
     app.host = std::make_unique<SimHost>(app.syms, 3, args, kThreaded);
     app.host->SetDefaultCard("/sdcard.img");

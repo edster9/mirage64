@@ -32,6 +32,7 @@ module data_mux (
     input  wire [7:0] sid,
     input  wire [7:0] timer,
     input  wire [7:0] pad,
+    input  wire [7:0] banked,
     output reg  [7:0] dout          // to the CPU's data input
 );
 
@@ -51,6 +52,7 @@ module data_mux (
             4'd9:    dout = sid;
             4'd10:   dout = timer;
             4'd11:   dout = pad;
+            4'd12:   dout = banked;
             default: dout = 8'hFF;                   // nothing there: "open bus"
         endcase
     end

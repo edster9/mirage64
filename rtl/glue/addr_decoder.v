@@ -7,6 +7,7 @@
 //
 //   $0000-$9FFF  RAM          $D000-$D0FF  video chip
 //   $A000-$BFFF  BASIC ROM    $D100-$D1FF  UART
+//     (or RAM / banked RAM)
 //   $C000-$CFFF  RAM          $D200-$D2FF  keyboard controller
 //   $E000-$FFFF  kernel ROM   $D400-$D4FF  sound chip (SID)
 //                             $D500-$D5FF  SPI (SD card)
@@ -17,6 +18,9 @@
 // Phase 9: either ROM can be switched off (sysctl's BANK register, like the
 // C64's $01): then RAM answers there instead. A C64 tune that lives at $A000
 // or $E000 needs it, and so will Zork.
+// Phase 11: the RAM under the BASIC ROM ($A000-$BFFF) is a window: RAMBANK 0
+// is the ordinary RAM, 1..255 the banked RAM (banked_ram.v). Writes there go
+// to the selected bank; reads see it when the BASIC ROM is off.
 //
 // Outputs:
 //   *_we   write strobes: "write the data bus into you NOW" (only on a clock
@@ -55,6 +59,8 @@ module addr_decoder (
     output wire        spi_we,
     output wire        sid_we,
     output wire        timer_we,
+    output wire        banked_we,   // write the banked RAM (the window, RAMBANK != 0)
+    input  wire [7:0]  ram_bank,    // RAMBANK: != 0: the window shows the banked RAM
     input  wire        basic_off,   // sysctl BANK: RAM instead of the BASIC ROM ...
     input  wire        kernal_off,  // ... instead of the kernel ROM
 
@@ -68,7 +74,10 @@ module addr_decoder (
 
     // ---- Chip selects -------------------------------------------------------
     wire sel_rom    = (addr[15:13] == 3'b111) & ~kernal_off;   // $E000-$FFFF
-    wire sel_basic  = (addr[15:13] == 3'b101) & ~basic_off;    // $A000-$BFFF
+    wire in_window  = (addr[15:13] == 3'b101);                 // $A000-$BFFF
+    wire bank_sel   = (ram_bank != 8'd0);
+    wire sel_basic  = in_window & ~basic_off;
+    wire sel_banked = in_window & basic_off & bank_sel;       // reads: the banked RAM
     wire sel_io     = (addr[15:12] == 4'hD);       // $D000-$DFFF
     wire sel_video  = (addr[15:8]  == 8'hD0);      // $D000-$D0FF
     wire sel_uart   = (addr[15:8]  == 8'hD1);      // $D100-$D1FF
@@ -81,7 +90,8 @@ module addr_decoder (
 
     // ---- Write strobes: a write happens at the END of a CPU cycle -----------
     wire bus_write = we & ce;
-    assign ram_we    = bus_write & ~sel_io;
+    assign ram_we    = bus_write & ~sel_io & ~(in_window & bank_sel);
+    assign banked_we = bus_write & in_window & bank_sel;
     assign video_we  = bus_write & sel_video;
     assign uart_we   = bus_write & sel_uart;
     assign kbd_we    = bus_write & sel_kbd;
@@ -94,10 +104,11 @@ module addr_decoder (
     // (The same codes as data_mux.v's inputs.)
     localparam [3:0] SRC_RAM = 4'd0, SRC_ROM = 4'd1, SRC_SYS = 4'd2, SRC_UART = 4'd3, SRC_BASIC = 4'd4,
                      SRC_VIDEO = 4'd5, SRC_KBD = 4'd6, SRC_NONE = 4'd7, SRC_SPI = 4'd8,
-                     SRC_SID = 4'd9, SRC_TIMER = 4'd10, SRC_PAD = 4'd11;
+                     SRC_SID = 4'd9, SRC_TIMER = 4'd10, SRC_PAD = 4'd11, SRC_BANKED = 4'd12;
     always @(*) begin
         if      (sel_rom)    src = SRC_ROM;
         else if (sel_basic)  src = SRC_BASIC;
+        else if (sel_banked) src = SRC_BANKED;
         else if (sel_sysctl) src = SRC_SYS;
         else if (sel_uart)   src = SRC_UART;
         else if (sel_video)  src = SRC_VIDEO;

@@ -247,6 +247,9 @@ uint8_t Machine::Peek(uint16_t addr) const {
     const uint8_t bank = root_->system_top__DOT__bank;       // sysctl BANK: a ROM may be switched off
     if (addr >= 0xE000 && !(bank & 2)) return root_->system_top__DOT__rom__DOT__mem[addr - 0xE000];
     if ((addr & 0xE000) == 0xA000 && !(bank & 1)) return root_->system_top__DOT__basic_rom__DOT__mem[addr - 0xA000];
+    const uint8_t ram_bank = root_->system_top__DOT__ram_bank;   // RAMBANK: the window shows banked RAM
+    if ((addr & 0xE000) == 0xA000 && ram_bank)
+        return root_->system_top__DOT__banked_ram__DOT__mem[(uint32_t(ram_bank) << 13 | (addr & 0x1FFF)) & kBankedMask];
     if ((addr & 0xF000) == 0xD000) {                 // I/O page: show what the CPU would read
         if ((addr & 0xFF00) == 0xD000) return ReadVideoRegister(*this, addr & 0x3F);
         if ((addr & 0xFF00) == 0xD200) return ReadKeyboardRegister(*this, addr & 0x3F);
@@ -263,6 +266,7 @@ uint8_t Machine::Peek(uint16_t addr) const {
                 case 2: return top_->sw;
                 case 3: return 0x64;
                 case 4: return bank;
+                case 5: return root_->system_top__DOT__ram_bank;
                 default: return 0;
             }
         }
@@ -287,6 +291,11 @@ uint8_t Machine::Peek(uint16_t addr) const {
 }
 
 void Machine::Poke(uint16_t addr, uint8_t value) {
+    const uint8_t ram_bank = root_->system_top__DOT__ram_bank;
+    if ((addr & 0xE000) == 0xA000 && ram_bank && (root_->system_top__DOT__bank & 1)) {
+        root_->system_top__DOT__banked_ram__DOT__mem[(uint32_t(ram_bank) << 13 | (addr & 0x1FFF)) & kBankedMask] = value;
+        return;
+    }
     if (addr >= 0xE000) root_->system_top__DOT__rom__DOT__mem[addr - 0xE000] = value;
     else if ((addr & 0xE000) == 0xA000) root_->system_top__DOT__basic_rom__DOT__mem[addr - 0xA000] = value;
     else root_->system_top__DOT__ram__DOT__mem[addr] = value;

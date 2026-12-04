@@ -163,7 +163,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run speed prof bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork zref test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -227,10 +227,18 @@ APPS_BUILD  := $(BUILD)/apps
 APP_PRGS    := $(patsubst sw/apps/%.s,$(APPS_BUILD)/%.prg,$(wildcard sw/apps/*.s))
 GAMES_BUILD := $(BUILD)/games
 GAME_PRGS   := $(patsubst sw/games/%.s,$(GAMES_BUILD)/%.prg,$(wildcard sw/games/*.s))
+ZORK_PRG    := $(BUILD)/zmachine/zork.prg
 MUSIC_BUILD := $(BUILD)/music
 MUSIC_SIDS  := $(patsubst sw/music/%.s,$(MUSIC_BUILD)/%.sid,$(wildcard sw/music/*.s))
 
-examples: $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS)
+examples: $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(ZORK_PRG)
+
+# The Z-machine (Phase 11): Infocom's games. A game-style program at $1000; the
+# story files (third_party/zork) go on the card as /ZORK/ZORK1.Z3 ...
+$(ZORK_PRG): sw/zmachine/zmachine.s sw/games/game.cfg sw/include/mirage64.inc
+	@mkdir -p $(dir $@)
+	ca65 -g -I sw/include -l $(BUILD)/zmachine/zork.lst -o $(BUILD)/zmachine/zork.o $<
+	ld65 -C sw/games/game.cfg -Ln $(BUILD)/zmachine/zork.lbl -o $@ $(BUILD)/zmachine/zork.o
 
 # Games take over the whole machine: loaded at $1000 (sw/games/game.cfg)
 $(GAMES_BUILD)/%.prg: sw/games/%.s sw/games/game.cfg sw/include/mirage64.inc
@@ -264,6 +272,13 @@ $(TOOLS)/m64: sim/tools/m64.cpp $(COMMON)/fat32.cpp $(COMMON)/fat32.h $(COMMON)/
 	@mkdir -p $(TOOLS)
 	g++ -O2 -std=c++17 -Wall -I$(COMMON) -I$(GEN) -o $@ sim/tools/m64.cpp $(COMMON)/fat32.cpp $(COMMON)/sd_card.cpp \
 	    $(COMMON)/link_client.cpp
+
+# The reference Z-machine (sim/tools/zref.h): play a story in the terminal,
+#   build/tools/zref third_party/zork/zork1.z3
+zref: $(TOOLS)/zref
+$(TOOLS)/zref: sim/tools/zref.cpp sim/tools/zref.h
+	@mkdir -p $(TOOLS)
+	g++ -O2 -std=c++17 -Wall -o $@ sim/tools/zref.cpp
 
 # ------------------------------------------------------------ schematic ----
 $(SCH_H): $(RTL) $(SCH_LAYOUT) sw/tools/make_schematic.py
@@ -390,6 +405,8 @@ EM_APP      = $(foreach f,$(wildcard sw/examples/*.bas),--embed-file $(f)@/examp
               $(foreach f,$(EX_PRGS),--embed-file $(f)@/examples/$(notdir $(f))) \
               $(foreach f,$(APP_PRGS),--embed-file $(f)@/apps/$(notdir $(f))) \
               $(foreach f,$(GAME_PRGS),--embed-file $(f)@/games/$(notdir $(f))) \
+              --embed-file $(ZORK_PRG)@/zork/zork.prg \
+              $(foreach n,1 2 3,--embed-file third_party/zork/zork$(n).z3@/zork/zork$(n).z3) \
               $(foreach f,$(MUSIC_SIDS),--embed-file $(f)@/music/$(notdir $(f))) \
               -sSTACK_SIZE=1MB -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8 \
               -sEXPORTED_FUNCTIONS=_main,_mirage_open_file,_mirage_paste,_mirage_status,_mirage_threads,_mirage_keyboard_captured,_mirage_serial_log,_mirage_speed_hz,_mirage_computer_view,_mirage_sd_put
@@ -400,10 +417,10 @@ web: check-env check-emcc rom examples $(SCH_H) $(WEB)/vobj/Vsystem_top.h
 	cp sim/web/index.html sim/web/serve.py $(WEB)/
 	@echo "Built: $(WEB)/index.html   (run: make serve)"
 
-$(WEB)/mirage64-st.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS)
+$(WEB)/mirage64-st.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(ZORK_PRG)
 	em++ $(EM_FLAGS) $(EM_APP) $(WEB_SRC) -o $@
 
-$(WEB)/mirage64-mt.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS)
+$(WEB)/mirage64-mt.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(ZORK_PRG)
 	em++ $(EM_FLAGS) $(EM_THREADS) $(EM_APP) $(WEB_SRC) -o $@
 
 web-bench: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h
@@ -458,6 +475,9 @@ win: check-env rom examples $(SCH_H)
 	mkdir -p $(WIN_DIR)/build/apps $(WIN_DIR)/build/music $(WIN_DIR)/build/games
 	cp $(APP_PRGS) $(WIN_DIR)/build/apps/
 	cp $(GAME_PRGS) $(WIN_DIR)/build/games/
+	mkdir -p $(WIN_DIR)/build/zmachine $(WIN_DIR)/third_party/zork
+	cp $(ZORK_PRG) $(WIN_DIR)/build/zmachine/
+	cp third_party/zork/*.z3 $(WIN_DIR)/third_party/zork/
 	cp $(MUSIC_SIDS) $(WIN_DIR)/build/music/
 	cp sw/include/mirage64.inc $(WIN_DIR)/sw/include/
 	cp sw/examples/*.bas $(WIN_DIR)/sw/examples/
@@ -619,6 +639,18 @@ test-game: check-env rom examples
 	                          $(COMMON)/fat32.cpp)
 	./$(TEST)/game_obj/game_test
 
+test-zork: check-env rom examples
+	@mkdir -p $(TEST)/zork_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/zork_obj -o zork_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(abspath sim/tools)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/zork_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
+	                          $(COMMON)/fat32.cpp)
+	./$(TEST)/zork_obj/zork_test --story 1
+	./$(TEST)/zork_obj/zork_test --story 2
+	./$(TEST)/zork_obj/zork_test --story 3
+
 test-sound: check-env rom examples
 	@mkdir -p $(TEST)/sound_obj
 	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
@@ -630,7 +662,7 @@ test-sound: check-env rom examples
 	./$(TEST)/sound_obj/sound_test
 
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game
+test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing
@@ -674,7 +706,7 @@ lint: check-env
 synth: check-env rom
 	@mkdir -p $(BUILD)/synth
 	yosys -q -l $(BUILD)/synth/yosys.log \
-	      -p "read_verilog $(RTL); rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 13 $(TOP); synth_gowin -top $(TOP); tee -o $(BUILD)/synth/stat.txt stat"
+	      -p "read_verilog $(RTL); rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 13 -set BANKED_BITS 10 $(TOP); synth_gowin -top $(TOP); tee -o $(BUILD)/synth/stat.txt stat"
 	@cat $(BUILD)/synth/stat.txt
 
 clean:

@@ -300,7 +300,11 @@ int main(int argc, char** argv) {
                        {{"/SIDPLAY.PRG", "build/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "build/music/demo.sid"},
                         {"/BARS.PRG", "build/examples/bars.prg"}, {"/HILLS.PRG", "build/examples/hills.prg"},
                         {"/BALLS.PRG", "build/examples/balls.prg"},
-                        {"/GAMES/PATROL.PRG", "build/games/patrol.prg"}})) {
+                        {"/GAMES/PATROL.PRG", "build/games/patrol.prg"},
+                        {"/ZORK.PRG", "build/zmachine/zork.prg"},          // Phase 11: RUN "ZORK"
+                        {"/ZORK/ZORK1.Z3", "third_party/zork/zork1.z3"},
+                        {"/ZORK/ZORK2.Z3", "third_party/zork/zork2.z3"},
+                        {"/ZORK/ZORK3.Z3", "third_party/zork/zork3.z3"}})) {
             args.push_back("--sd");
             args.push_back(card);
         } else {

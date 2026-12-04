@@ -44,6 +44,7 @@ using WaveWriter = VerilatedVcdC;
 constexpr double kClockHz = 25'175'000.0;
 // Clocks in one video frame (800 x 525) — handy for "step one frame".
 constexpr uint64_t kClocksPerFrame = 800 * 525;
+constexpr uint32_t kBankedMask = (1u << 21) - 1;   // banked RAM: 2 MB (system_top BANKED_BITS)
 
 // CPU clock for each SPEED register setting (master clock / 8, 4, 2, 1).
 constexpr double kCpuHz[4] = {kClockHz / 8, kClockHz / 4, kClockHz / 2, kClockHz};

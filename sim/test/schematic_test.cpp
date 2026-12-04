@@ -84,10 +84,16 @@ int main(int argc, char** argv) {
     // ---- 2. Every CPU cycle: the selected chip is the one the drawing says --------
     std::printf("Address ranges on the schematic vs. the address decoder:\n");
     const int addr_net = NetIndex("cpu_addr"), src_net = NetIndex("rd_src");
+    const int bank_net = NetIndex("bank"), rambank_net = NetIndex("ram_bank");
     // (Two lines: BASIC's input line holds ~70 characters. The UART is read at 53513 = $D109,
     // its STATUS: reading DATA would take the next line's first character out of its FIFO.)
     m.Serial().Send("PRINT PEEK(54785);PEEK(53760);PEEK(53513);PEEK(54529);PEEK(54299)\r");
     m.Serial().Send("PRINT PEEK(56324);PEEK(55044):FOR I=1 TO 20:PRINT I;:NEXT\r");
+    // (the banked RAM only answers with the BASIC ROM off: a little routine at $C000 reads it)
+    const uint8_t bank_code[] = {0xA9, 0x01, 0x8D, 0x04, 0xD6, 0xA9, 0x05, 0x8D, 0x05, 0xD6, 0xAD, 0x00, 0xA0,
+                                 0xA9, 0x00, 0x8D, 0x05, 0xD6, 0x8D, 0x04, 0xD6, 0x60};
+    for (size_t i = 0; i < sizeof bank_code; ++i) m.Poke(uint16_t(0xC000 + i), bank_code[i]);
+    m.Serial().Send("SYS 49152\r");
     int mismatches = 0, cycles = 0;
     bool seen[16] = {};
     std::string first_bad;
@@ -96,7 +102,11 @@ int main(int argc, char** argv) {
         m.SettleToCpuEdge();               // (as the lab bench does when paused)
         SampleNets(m.Root(), v.data());
         const unsigned addr = v[size_t(addr_net)], src = v[size_t(src_net)];
-        const int box = BoxForAddress(addr);
+        int box = BoxForAddress(addr);
+        // The window $A000-$BFFF (BANK bit 0 = BASIC ROM off): RAMBANK 0 = main RAM, else banked RAM
+        if ((addr & 0xE000) == 0xA000 && (v[size_t(bank_net)] & 1))
+            for (int b = 0; b < int(std::size(kBoxes)); ++b)
+                if (!std::strcmp(kBoxes[b].id, v[size_t(rambank_net)] ? "banked_ram" : "ram")) box = b;
         const int expect = box >= 0 ? kBoxes[box].activity : 7;   // 7 = "nothing there"
         seen[src & 15] = true;
         ++cycles;

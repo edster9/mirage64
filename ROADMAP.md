@@ -86,8 +86,8 @@ the same place.
 | `$D000–$DFFF` | 4K | I/O: `$D0xx` video chip · `$D1xx` UART · `$D2xx` keyboard controller · `$D4xx` sound · `$D5xx` SPI/SD · `$D6xx` banking/system · `$D7xx` gamepads · `$DCxx` timer (CIA) |
 | `$E000–$FFFF` | 8K | Kernel ROM (I/O routines, screen editor, vectors), *switchable to RAM* |
 
-  There is 64K of physical RAM, and the ROMs overlay it, as on the C64. Turning off the BASIC and kernel ROMs frees roughly 48K of
-  contiguous RAM for the Zork interpreter.
+  There is 64K of physical RAM, and the ROMs overlay it, as on the C64. Beyond it, 2 MB of **banked RAM** shows through
+  the `$A000-$BFFF` window, 8 KB at a time (`RAMBANK` `$D605`, Phase 11): that's where Zork's story lives.
 - **FPGA budget:** the Primer 25K has 56 block RAMs (~126 KB). After Phase 4, 42 are used (64K RAM, two 8K ROMs, UART
   FIFOs). Video memory (128 KB) and banked RAM therefore live in the **SDRAM module** (decided: the user will buy it);
   block RAM keeps the fonts, line buffers, palette and sprite tables.
@@ -321,13 +321,23 @@ Split in four parts (decided 2026-12-03), each with its own lesson and commit: 1
 - PGO trains on MIRAGE PATROL too. Total: +21-28% (model), lean +25% more; lesson `docs/lessons/speed-pass-1.md`.
 - Next ideas: two pixels per clock in the emitters, fewer/bigger blocks in the picture path, event-driven pin helpers.
 
-### Phase 11 — Zork (next)
-- Banked RAM from the SDRAM module (moved here from Phase 10, 2026-12-03): its shape (e.g. an X16-style 8 KB window
-  at `$A000` + a bank register) decided together with Ozmoo's needs.
-- Port Ozmoo (or write our own Z-machine): screen output (80 columns, status line), keyboard input, story-file paging from the SD
-  card, ROMs switched off for maximum RAM.
-- Build or obtain `zork1.z3`, `zork2.z3`, `zork3.z3` and put them on the SD image.
+### Phase 11 — Zork ✔️ (done 2026-12-04)
+- **Decided with the user (2026-12-04):** write our own Z-machine (not a port of Ozmoo), and keep the story in banked
+  RAM (not paged from the SD card).
+- **11a, banked RAM** (`rtl/mem/banked_ram.v`): an 8 KB window at `$A000-$BFFF` (under the BASIC ROM) and `RAMBANK`
+  (`$D605`). Bank 0 = the ordinary RAM there; banks 1-255 = 2 MB. Reads see the bank when the BASIC ROM is off; writes
+  always go to it. On the board: the SDRAM module (with the video memory); `make synth` uses a 1 KB stand-in.
+- **11b, the Z-machine** (`sw/zmachine/zmachine.s`, ~5.9 KB at `$1000`, `RUN "ZORK"`, then 1/2/3): version 3. The story
+  in banks 1-16, a pristine copy of the dynamic memory in banks 17-18 (RESTART, VERIFY), the Z-stack at `$4000-$7FFF`.
+  Word wrap at 79 columns, a status line on the top row (port 0, reversed colors), [MORE] every 28 lines,
+  SAVE/RESTORE to the SD card (`ZORKn.SAV`), the CPU at 25 MHz while it runs.
+- Kernel: `RL_MODE` (`$9BFC`) bit 7 makes K_RDLINE keep lowercase letters.
+- **Testing:** `sim/tools/zref.h`, a reference Z-machine in C++ with the same output rules; `make test-zork` plays the same
+  commands on both (all three games) and compares every character. `build/tools/zref` plays in the terminal.
+- Story files: `third_party/zork/` (MIT, Microsoft 2025), on the lab bench's card as `/ZORK/ZORKn.Z3` (old cards too).
 - ✅ "West of House. You are standing in an open field west of a white house…" on the virtual screen.
+- Later: the remaining version 3 games need `split_window`/`set_window` (Seastalker) and sound effects; versions 4/5
+  (more memory, more opcodes) would be a Phase 11c.
 
 ### Phase 12 — Back to real hardware
 - **Target board (decided 2026-12-02): Tang Primer 25K** (GW5A-25: 23,040 LUT4, 56 block RAMs, 3 PMOD ports, 2×20 header,

@@ -261,6 +261,27 @@ int main(int argc, char** argv) {
     Check(m.Peek(0xC100) == 123 && m.Peek(0xC101) == m.Root()->system_top__DOT__basic_rom__DOT__mem[0],
           Fmt("$A000 with BASIC off: %.0f (the RAM under it); on again: the ROM's %.0f", m.Peek(0xC100), m.Peek(0xC101)));
 
+    // ---- Banked RAM (Phase 11): RAMBANK $D605, the window $A000-$BFFF --------------------
+    std::printf("Banked RAM (RAMBANK $D605, window $A000-$BFFF)\n");
+    Type(m, "POKE 54789,0:POKE 40960,77");                  // bank 0: the main RAM under the ROM
+    Type(m, "FOR B=1 TO 255:POKE 54789,B:POKE 40960,B:POKE 49151,255-B:NEXT:POKE 54789,0");
+    {
+        bool all = true;
+        const auto& mem = m.Root()->system_top__DOT__banked_ram__DOT__mem;
+        for (uint32_t b = 1; b < 256; ++b)
+            if (mem[b << 13] != b || mem[(b << 13) | 0x1FFF] != 255 - b) all = false;
+        Check(all && m.Root()->system_top__DOT__ram__DOT__mem[0xA000] == 77,
+              "255 banks written from BASIC (with the ROM on: writes go to the bank); bank 0 = main RAM");
+    }
+    //   BASIC off, RAMBANK 5: read $A000 and $BFFF; RAMBANK 0: $A000; BASIC on, RAMBANK 0
+    const uint8_t bank_code[] = {0xA9, 0x01, 0x8D, 0x04, 0xD6, 0xA9, 0x05, 0x8D, 0x05, 0xD6, 0xAD, 0x00, 0xA0,
+                                 0x8D, 0x00, 0xC1, 0xAD, 0xFF, 0xBF, 0x8D, 0x01, 0xC1, 0xA9, 0x00, 0x8D, 0x05,
+                                 0xD6, 0xAD, 0x00, 0xA0, 0x8D, 0x02, 0xC1, 0xA9, 0x00, 0x8D, 0x04, 0xD6, 0x60};
+    for (size_t i = 0; i < sizeof bank_code; ++i) m.Poke(uint16_t(0xC000 + i), bank_code[i]);
+    Type(m, "SYS 49152");
+    Check(m.Peek(0xC100) == 5 && m.Peek(0xC101) == 250 && m.Peek(0xC102) == 77,
+          Fmt("the CPU reads bank 5 through the window: $A000 = %.0f, $BFFF = %.0f; bank 0: 77", m.Peek(0xC100), m.Peek(0xC101)));
+
     // ---- SIDPLAY with the demo tune, from an SD card -------------------------------------
     // Twice: demo.sid (a PLAY routine, called 50 times a second), and demo_irq.sid, the same
     // tune the way many C64 tunes are made: no PLAY; INIT starts the timer and installs an

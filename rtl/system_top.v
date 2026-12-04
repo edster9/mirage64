@@ -22,6 +22,7 @@
 // Phase 8b: reset_ctl — a BREAK on the serial line resets the board (Mirage Link).
 // Phase 9: the sound chip at $D400 (SID-compatible), a C64-style timer at
 //          $DC00, the C64 clock (clock_gen), ROMs that switch off (sysctl BANK).
+// Phase 11: banked RAM: 2 MB more, seen 8 KB at a time at $A000 (RAMBANK $D605).
 // Phase 10: interrupts: the timer and the video chip (raster line, end of the
 //           picture) request them on one line, irq_line. The video chip's layers
 //           and sprites. The gamepad controller at $D700.
@@ -50,6 +51,7 @@ module system_top #(
     parameter PAL_LO_FILE = "build/video/palette_lo.hex", // ... and palette
     parameter PAL_HI_FILE = "build/video/palette_hi.hex",
     parameter integer VRAM_BITS = 17,                     // video memory: 17 = 128 KB (SDRAM on the board)
+    parameter integer BANKED_BITS = 21,                   // banked RAM: 21 = 2 MB (SDRAM on the board)
     parameter RAM_FILE = "",                  // optional RAM contents at power-on (test builds)
     parameter [1:0] RESET_SPEED = 2'd0,       // CPU speed after reset (0 = 3.15 MHz; tests use 3)
     // Build profiles (simulation speed): chips that aren't essential can be left
@@ -118,6 +120,7 @@ module system_top #(
     wire        cpu_ce;       // 1 = the CPU advances on this clock (its "phi2")
     wire [1:0]  cpu_speed;    // sysctl's SPEED register -> the clock generator
     wire [7:0]  bank;         // sysctl's BANK register: ROMs off, NTSC
+    wire [7:0]  ram_bank;     // sysctl's RAMBANK: which 8 KB of banked RAM $A000 shows
     wire        c64_tick;     // the C64 clock (~1 MHz): sound chip + timer
     wire        cpu_irq;      // the interrupt request line: any chip asking
     wire        timer_irq, video_irq;   // ... the chips that may ask
@@ -174,7 +177,7 @@ module system_top #(
     // ========================================================================
     // Address decoder: chip selects, write strobes, read commits
     // ========================================================================
-    wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we, sid_we, timer_we;
+    wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we, sid_we, timer_we, banked_we;
     wire [3:0] rd_src;                 // who answers a read
     wire       video_re, uart_re, timer_re;   // read commits (dummy-read protection) ...
     wire [5:0] re_addr;                // ... of this register
@@ -193,6 +196,8 @@ module system_top #(
         .spi_we    (spi_we),
         .sid_we    (sid_we),
         .timer_we  (timer_we),
+        .banked_we (banked_we),
+        .ram_bank  (ram_bank),
         .basic_off (bank[0]),
         .kernal_off(bank[1]),
         .src       (rd_src),
@@ -204,7 +209,7 @@ module system_top #(
 
     // ---- Each chip's data output, gathered by the data selector at the end
     wire [7:0] ram_dout, rom_dout, basic_dout, sysctl_dout, uart_dout, video_dout, kbd_dout, spi_dout,
-               sid_dout, timer_dout, pad_dout;
+               sid_dout, timer_dout, pad_dout, banked_dout;
 
     // ========================================================================
     // Memory
@@ -226,6 +231,17 @@ module system_top #(
         .en   (cpu_ce),
         .addr (cpu_addr[12:0]),
         .dout (rom_dout)
+    );
+
+    // Banked RAM: 2 MB seen through the window $A000-$BFFF, 8 KB at a time (RAMBANK)
+    banked_ram #(.ADDR_BITS(BANKED_BITS)) banked_ram (
+        .clk  (clk),
+        .en   (cpu_ce),
+        .bank (ram_bank),
+        .addr (cpu_addr[12:0]),
+        .we   (banked_we),
+        .din  (cpu_dout),
+        .dout (banked_dout)
     );
 
     // BASIC ROM: 8 KB at $A000 (a second chip, like the C64's BASIC ROM)
@@ -251,6 +267,7 @@ module system_top #(
         .leds     (leds),
         .speed    (cpu_speed),
         .bank     (bank),
+        .ram_bank (ram_bank),
         .switches (sw)
     );
 
@@ -411,6 +428,7 @@ module system_top #(
         .sid    (sid_dout),
         .timer  (timer_dout),
         .pad    (pad_dout),
+        .banked (banked_dout),
         .dout   (cpu_din)
     );
 

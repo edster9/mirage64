@@ -36,6 +36,7 @@ reset:
         lda #0
         sta LEDS                ; all LEDs off
         sta LINK_TYPE           ; nothing "typed" by the PC
+        sta RL_MODE             ; K_RDLINE: capitals, as BASIC likes
         lda #UART_OVERRUN | UART_INTR
         sta UART_STATUS         ; clear the UART's OVERRUN and INTR flags
         lda #<irq_default       ; the interrupt vectors: no handlers yet

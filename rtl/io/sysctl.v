@@ -16,6 +16,10 @@
 //                         bit 7 = NTSC: the C64 clock (sound, timer) runs at
 //                                 1,022,727 Hz instead of 985,248 (PAL)
 //                         (Phase 9; like the C64's $01 port. Reset: 0.)
+//   $D605  RAMBANK   R/W  which 8 KB of the banked RAM (banked_ram.v) the window
+//                         $A000-$BFFF shows: 0 = the ordinary RAM there, 1..255 =
+//                         the banked RAM (Phase 11). Reads see it with the BASIC
+//                         ROM off; writes always go to it. Reset: 0.
 // (The rest of the page mirrors these registers: only addr[2:0] is decoded.)
 // ============================================================================
 
@@ -35,6 +39,7 @@ module sysctl #(
     output reg  [7:0] leds,
     output reg  [1:0] speed,
     output reg  [7:0] bank,       // BANK: bit 0 BASIC off, bit 1 kernel off, bit 7 NTSC
+    output reg  [7:0] ram_bank,   // RAMBANK (Phase 11): which 8 KB of the banked RAM $A000 shows
     input  wire [2:0] switches
 );
 
@@ -43,11 +48,13 @@ module sysctl #(
             leds  <= 8'h00;
             speed <= RESET_SPEED;
             bank  <= 8'h00;
+            ram_bank <= 8'h00;
         end else if (we) begin
             case (addr)
                 3'd0: leds  <= din;
                 3'd1: speed <= din[1:0];
                 3'd4: bank  <= {din[7], 5'd0, din[1:0]};
+                3'd5: ram_bank <= din;
                 default: ;                    // switches and ID are read-only
             endcase
         end
@@ -60,6 +67,7 @@ module sysctl #(
             3'd2: dout <= {5'd0, switches};
             3'd3: dout <= 8'h64;
             3'd4: dout <= bank;
+            3'd5: dout <= ram_bank;
             default: dout <= 8'h00;
         endcase
     end

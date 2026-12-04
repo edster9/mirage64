@@ -139,6 +139,10 @@ SWITCHES  = $D602   ; R    board switches in bits 2..0
 MACHINE_ID = $D603  ; R    always $64 on a Mirage 64
 BANK      = $D604   ; R/W  bit 0 = BASIC ROM off (RAM at $A000), bit 1 = kernel ROM off (RAM at $E000),
                     ;      bit 7 = NTSC C64 clock (sound chip, timer). Like the C64's $01. (Phase 9)
+RAMBANK   = $D605   ; R/W  which 8 KB of banked RAM the window $A000-$BFFF shows: 0 = the ordinary
+                    ;      RAM there, 1..255 = banked RAM (2 MB). Reads see it with BASIC off
+                    ;      (BANK bit 0); writes always go to it. (Phase 11)
+BANK_WINDOW = $A000 ; the banked RAM's window (8 KB)
 BANK_BASIC_OFF = %00000001
 BANK_KERNAL_OFF = %00000010
 BANK_NTSC = %10000000
@@ -276,7 +280,7 @@ CH_DOWN  = $1F
 ; $9B00-$9BFF  the DOS's variables
 ; $9C00-$9DFF  the DOS's block buffer (files, directories)
 ; $9E00-$9FFF  the DOS's FAT buffer
-; $A000-$BFFF  BASIC ROM (writes go to the RAM underneath)
+; $A000-$BFFF  BASIC ROM (writes go to the RAM underneath: RAMBANK 0 = main RAM, 1..255 banked RAM)
 ; $C000-$CFFF  RAM (video memory is NOT here: it's inside the video chip, via VID_DATA)
 ; $D000-$DFFF  I/O: video $D000, UART $D100, keyboard $D200, sound $D400, SPI $D500,
 ;              sysctl $D600, timer $DC00
@@ -311,6 +315,7 @@ SOH       = $01
 DLE       = $10     ; Mirage Link byte stuffing: DLE, x = the byte x XOR $20 (for $03 and $10)
 LINK_BUF  = $0200   ; 128 bytes the PC may use for paths and typed lines (the monitor's
                     ;   input line: free whenever the kernel waits for input)
+RL_MODE   = $9BFC   ; bit 7 = K_RDLINE keeps a-z as typed (else A-Z, as BASIC wants). Power-on: 0
 LINK_TYPE = $9BFB   ; bit 7 = K_CHKIN "types" LINK_BUF (a line ending in CR) before
                     ;   the keyboard; bits 6..0 = how far. POKE 39931,128 types it.
 
