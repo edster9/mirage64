@@ -235,6 +235,17 @@ int main(int argc, char** argv) {
         win_w = std::min(placement.w, usable.w);
         win_h = std::min(placement.h, usable.h);
         if (placement.maximized) win_flags |= SDL_WINDOW_MAXIMIZED;
+        // Only where you can see it: if the saved spot isn't on any screen (a monitor
+        // unplugged, the screen layout changed), its title bar would be out of reach.
+        // Then: centered on the main screen.
+        bool on_screen = false;
+        for (int d = 0; d < SDL_GetNumVideoDisplays(); ++d) {
+            SDL_Rect b{};
+            if (SDL_GetDisplayUsableBounds(d, &b) != 0) continue;
+            const SDL_Point title{win_x + std::min(win_w, 200) / 2, win_y + 10};   // a bit of its title bar
+            if (SDL_PointInRect(&title, &b)) on_screen = true;
+        }
+        if (!on_screen) win_x = win_y = SDL_WINDOWPOS_CENTERED;
     } else {
         win_w = usable.w * 9 / 10;
         win_h = usable.h * 9 / 10;
