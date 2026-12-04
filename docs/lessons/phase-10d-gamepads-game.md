@@ -61,6 +61,15 @@ rising CLK edge, answer on DAT on every falling one, and check that the commands
   the mouse.
 - **F9** (or the checkbox): **the keyboard plays pad 1**: arrows = D-pad, Z ✕, X ○, A □, S △, Enter START, right Shift
   SELECT, Q/W L1/R1, 1/2 L2/R2. Those keys then go to the pad, not to the Mirage 64's keyboard. F9 again: typing.
+- **It switches by itself** (added after Phase 11, at the user's request): when the running program starts reading
+  the gamepads (the lab bench sees the CPU touching `$D7xx` in the chip activity counters), the keyboard plays pad 1;
+  half a second after it stops (back to BASIC), the keyboard types again. A key goes up where it went down, so the
+  Enter of `RUN "GAMES/PATROL"` isn't left "held" on the Mirage 64's keyboard.
+- **The Computer view** shows what your keys do: a **Keys: typing / gamepad 1 (F9)** button in the top bar, and pad 1
+  beside the picture with each button's key written next to it, lighting up as the chip reads it (the picture gets
+  up to 20% smaller to make room; in a narrow window, the keys are listed under the picture instead).
+
+![The Computer view: pad 1 beside MIRAGE PATROL](img/phase-10d-computer-view-pad.png)
 
 ## 3. MIRAGE PATROL (`sw/games/patrol.s`)
 
@@ -158,8 +167,7 @@ it runs at full speed.) This is the strongest argument yet for the planned speed
 
 ```text
 make run
-RUN "GAMES/PATROL"
-F9                 (the keyboard is pad 1)
+RUN "GAMES/PATROL"   (the keyboard becomes pad 1 by itself)
 Enter              (START)
 arrows + Z         (fly, fire)
 ```

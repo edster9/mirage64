@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 static const char* kPatternNames[8] = {
     "Color bars", "Gradient (16 steps)", "Checkerboard", "Border + cross",
@@ -333,9 +334,18 @@ void ForwardKeyEvent(const SDL_Event& ev, UiControls& c) {
         }
         return;
     }
-    if (c.pad_keys && PadBit(code) >= 0) {     // a gamepad key: to pad 1, not to the Mirage 64's keyboard
+    const bool down = ev.type == SDL_KEYDOWN;
+    // A key goes UP where it went down: the mode may have changed while it was held (F9, or a
+    // program that started reading the pads: Enter on RUN "GAMES/PATROL"). Else the Mirage 64's
+    // keyboard would never hear Enter let go, and repeat it.
+    if (!down && code > 0 && code <= 255 && held.count(uint8_t(code))) {
+        held.erase(uint8_t(code));
+        c.key_events.emplace_back(uint8_t(code), false);
+        return;
+    }
+    if (PadBit(code) >= 0 && (c.pad_keys || !down)) {   // a gamepad key: to pad 1, not to the keyboard
         const uint16_t bit = uint16_t(1u << PadBit(code));
-        if (ev.type == SDL_KEYDOWN) c.pad_held[0] |= bit;
+        if (down) c.pad_held[0] |= bit;
         else c.pad_held[0] &= uint16_t(~bit);
         return;
     }
@@ -345,7 +355,6 @@ void ForwardKeyEvent(const SDL_Event& ev, UiControls& c) {
         return;
     }
     if (code <= 0 || code > 255) return;
-    const bool down = ev.type == SDL_KEYDOWN;
     if (down) held.insert(uint8_t(code));
     else held.erase(uint8_t(code));
     c.key_events.emplace_back(uint8_t(code), down);
@@ -471,18 +480,15 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
 // ===========================================================================
 // Board panel
 // ===========================================================================
-// A PS2 pad: its buttons light up as the chip read them ($D700..); hold one with the mouse.
-static void DrawGamepad(int p, UiControls& c, const UiSnapshot& s) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float u = Px(10);                       // layout unit
-    const ImVec2 o = ImGui::GetCursorScreenPos();
-    const ImVec2 size(u * 22, u * 10);
-    const bool present = (s.pad_present >> p) & 1;
-    const uint16_t lit = s.pad_read[p];
-    dl->AddRectFilled(ImVec2(o.x, o.y + u * 1.5f), ImVec2(o.x + size.x, o.y + size.y), IM_COL32(70, 72, 80, 255), u * 3);
-    char label[40];
-    std::snprintf(label, sizeof label, "PAD %d%s", p + 1, present ? "" : "  (not answering)");
-    dl->AddText(ImVec2(o.x + u * 8.2f, o.y + u * 2.0f), IM_COL32(200, 200, 210, 255), label);
+// A PS2 pad, drawn at `o` in units of `u` pixels: 22 x 10 units (plus 1.4 above for the key names).
+// Its buttons light up as the chip read them (`lit`); with `keys`, each button's key is written beside it.
+// Returns the buttons the mouse holds down (if `mouse` and the window is hovered).
+static uint16_t DrawPadPicture(ImDrawList* dl, ImVec2 o, float u, uint16_t lit, const char* title, bool keys,
+                               bool mouse) {
+    if (keys) o.y += u * 1.4f;                    // (room for the shoulder buttons' keys)
+    dl->AddRectFilled(ImVec2(o.x, o.y + u * 1.5f), ImVec2(o.x + u * 22, o.y + u * 10), IM_COL32(70, 72, 80, 255), u * 3);
+    const ImVec2 ts = ImGui::CalcTextSize(title);
+    dl->AddText(ImVec2(o.x + u * 11 - ts.x / 2, o.y + u * 2.0f), IM_COL32(200, 200, 210, 255), title);
     struct Btn { int bit; float x, y, w, h; int shape; };   // shape: 0 rect, 1 circle, 2-5 triangle/circle/cross/square
     static const Btn kBtns[] = {
         {4, 4.0f, 3.6f, 1.6f, 1.8f, 0},  {6, 4.0f, 7.0f, 1.6f, 1.8f, 0},     // UP, DOWN
@@ -493,13 +499,13 @@ static void DrawGamepad(int p, UiControls& c, const UiSnapshot& s) {
         {10, 2.0f, 0.4f, 3.6f, 0.9f, 0},  {8, 6.0f, 0.4f, 2.4f, 0.9f, 0},    // L1, L2
         {11, 16.4f, 0.4f, 3.6f, 0.9f, 0}, {9, 13.6f, 0.4f, 2.4f, 0.9f, 0},   // R1, R2
     };
-    const ImVec2 mouse = ImGui::GetIO().MousePos;
-    const bool mouse_down = ImGui::IsMouseDown(0) && ImGui::IsWindowHovered();
+    const ImVec2 mpos = ImGui::GetIO().MousePos;
+    const bool mouse_down = mouse && ImGui::IsMouseDown(0) && ImGui::IsWindowHovered();
     uint16_t clicked = 0;
     for (const Btn& b : kBtns) {
         const ImVec2 a(o.x + b.x * u, o.y + b.y * u), z(a.x + b.w * u, a.y + b.h * u);
         const bool on = (lit >> b.bit) & 1;
-        if (mouse_down && mouse.x >= a.x && mouse.x < z.x && mouse.y >= a.y && mouse.y < z.y) clicked |= uint16_t(1u << b.bit);
+        if (mouse_down && mpos.x >= a.x && mpos.x < z.x && mpos.y >= a.y && mpos.y < z.y) clicked |= uint16_t(1u << b.bit);
         const ImU32 col = on ? IM_COL32(255, 210, 60, 255)
                              : b.y < 1.5f ? IM_COL32(95, 97, 106, 255)      // (the shoulders: above the body)
                                           : IM_COL32(40, 40, 46, 255);
@@ -520,8 +526,35 @@ static void DrawGamepad(int p, UiControls& c, const UiSnapshot& s) {
             if (b.shape == 5) dl->AddRect(ImVec2(m.x - k, m.y - k), ImVec2(m.x + k, m.y + k), sym, 0, 0, 1.5f);
         }
     }
-    c.pad_click[p] = clicked;
-    ImGui::Dummy(size);
+    if (keys) {                                    // the keyboard's keys for pad 1 (PadBit), beside the buttons
+        struct Key { int bit; const char* name; float x, y; bool centred; };
+        static const Key kKeys[] = {
+            {4, "arrows", 4.8f, 8.95f, true},
+            {0, "R-Shift", 9.5f, 7.0f, true},   {3, "Enter", 12.3f, 8.2f, true},
+            {12, "S", 19.0f, 3.7f, false},      {13, "X", 20.85f, 5.55f, false},
+            {14, "Z", 19.0f, 7.4f, false},      {15, "A", 14.2f, 5.55f, false},
+            {10, "Q", 3.8f, -1.3f, true},       {8, "1", 7.2f, -1.3f, true},
+            {9, "2", 14.8f, -1.3f, true},       {11, "W", 18.2f, -1.3f, true},
+        };
+        for (const Key& k : kKeys) {
+            const bool on = k.bit == 4 ? (lit & 0xF0) != 0 : ((lit >> k.bit) & 1);
+            const float w = k.centred ? ImGui::CalcTextSize(k.name).x / 2 : 0;
+            dl->AddText(ImVec2(o.x + k.x * u - w, o.y + k.y * u),
+                        on ? IM_COL32(255, 210, 60, 255) : IM_COL32(225, 225, 235, 255), k.name);
+        }
+    }
+    return clicked;
+}
+
+// The board panel's pads: hold a button with the mouse.
+static void DrawGamepad(int p, UiControls& c, const UiSnapshot& s) {
+    const float u = Px(10);                       // layout unit
+    const bool present = (s.pad_present >> p) & 1;
+    const uint16_t lit = s.pad_read[p];
+    char label[40];
+    std::snprintf(label, sizeof label, "PAD %d%s", p + 1, present ? "" : "  (not answering)");
+    c.pad_click[p] = DrawPadPicture(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), u, lit, label, false, true);
+    ImGui::Dummy(ImVec2(u * 22, u * 10));
     ImGui::TextDisabled("$%04X%s", lit, (p == 0 && c.pad_keys) ? "   keyboard: on" : "");
 }
 
@@ -1681,6 +1714,48 @@ static void FileMenu(UiControls& c) {
 }
 
 // ===========================================================================
+// The keyboard follows the program: when it starts reading the gamepads ($D700,
+// seen in the chip activity counters), the keyboard plays pad 1; when it stops
+// (back to BASIC), the keyboard types again. F9 still switches by hand.
+// ===========================================================================
+static bool g_pads_in_use = false;     // the running program reads the gamepads
+static void FollowPadUse(UiControls& c, const UiSnapshot& s) {
+    static uint64_t last_count = 0;
+    static double last_change = -10;
+    static bool switched_by_us = false;
+    const double now = ImGui::GetTime();
+    const uint64_t count = s.chip_activity[11];            // (SRC_PAD in addr_decoder.v)
+    if (count != last_count) {
+        last_count = count;
+        last_change = now;
+    }
+    if (!c.running) return;                                // (paused: nothing changes, nothing to follow)
+    const bool reading = now - last_change < 0.5;
+    if (reading && !g_pads_in_use) {
+        g_pads_in_use = true;
+        if (!c.pad_keys) {
+            c.pad_keys = true;
+            c.pad_held[0] = 0;
+            switched_by_us = true;
+            UiStatus("This program reads the gamepads: your keyboard plays pad 1 now (F9: type instead)");
+        }
+    } else if (!reading && g_pads_in_use && now - last_change > 1.0) {
+        g_pads_in_use = false;
+        if (switched_by_us && c.pad_keys) {
+            c.pad_keys = false;
+            c.pad_held[0] = 0;
+            UiStatus("Back to typing");
+        }
+        switched_by_us = false;
+    }
+}
+
+// The pad's keys in one line (when there's no room beside the picture)
+static const char* const kPadKeysLine =
+    "PAD 1:  arrows = D-pad   Z = cross   X = circle   A = square   S = triangle   Enter = START   "
+    "R-Shift = SELECT   Q/W = L1/R1   1/2 = L2/R2";
+
+// ===========================================================================
 // Computer view: just the Mirage 64, filling the window
 // ===========================================================================
 static bool was_computer = false;      // (focus the screen when switching to the Computer view)
@@ -1721,6 +1796,18 @@ static void DrawComputerView(ImTextureID texture, int w, int h, const UiSnapshot
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Save program")) StartSaveProgram(c);
+    ImGui::SameLine();
+    // What the keyboard does: types on the Mirage 64's keyboard, or plays gamepad 1
+    if (c.pad_keys) ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(150, 110, 20, 255));
+    if (ImGui::SmallButton(c.pad_keys ? "Keys: gamepad 1 (F9)###keys" : "Keys: typing (F9)###keys")) {
+        c.pad_keys = !c.pad_keys;
+        c.pad_held[0] = 0;
+    }
+    if (c.pad_keys) ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Your keyboard either TYPES on the Mirage 64's keyboard, or PLAYS gamepad 1.\n"
+                          "F9 (or this button) switches. A program that reads the gamepads switches it by\n"
+                          "itself, and back to typing when it ends.");
     if (g_platform.toggle_fullscreen) {
         ImGui::SameLine();
         if (ImGui::SmallButton("Full screen")) g_platform.toggle_fullscreen();
@@ -1732,23 +1819,80 @@ static void DrawComputerView(ImTextureID texture, int w, int h, const UiSnapshot
         static const double kCpuHzTable[4] = {3.146875e6, 6.29375e6, 12.5875e6, 25.175e6};
         ImGui::TextDisabled("6502 at %.2f MHz  |  simulated at %.0f%% of real speed  |  %s",
                             kCpuHzTable[s.cpu_speed & 3] / 1e6, 100.0 * s.speed_hz / kClockHz,
-                            c.keyboard_capture ? "your keyboard is the Mirage 64's" : "click the screen to type");
+                            !c.keyboard_capture ? "click the screen to type"
+                            : c.pad_keys        ? "your keyboard plays gamepad 1"
+                                                : "your keyboard is the Mirage 64's");
     }
     ImGui::EndGroup();
     const float bar_h = ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y + Px(5);
 
     // ---- The picture: as big as fits. A whole-number scale keeps every pixel the
     //      same size (crisp), so use one if it's nearly as big (85%+) as the best fit.
-    const ImVec2 area(vp->Size.x, vp->Size.y - bar_h);
-    float scale = std::min(area.x / float(w), area.y / float(h));
-    if (scale >= 1.0f && std::floor(scale) / scale >= 0.85f) scale = std::floor(scale);
-    const ImVec2 size(float(w) * scale, float(h) * scale);
-    const ImVec2 pos(vp->Pos.x + (area.x - size.x) * 0.5f, vp->Pos.y + bar_h + (area.y - size.y) * 0.5f);
+    //      With the gamepad in play, pad 1 is drawn beside it (or its keys listed under it).
+    const bool show_pad = c.pad_keys || g_pads_in_use;
+    const float line_h = ImGui::GetTextLineHeightWithSpacing();
+    const float min_u = std::max(Px(8), ImGui::GetFontSize() * 0.95f);   // (the key names must fit)
+    auto fit = [&](ImVec2 area, ImVec2& size, ImVec2& pos) {        // (centred in the window's width)
+        float scale = std::min(area.x / float(w), area.y / float(h));
+        if (scale >= 1.0f && std::floor(scale) / scale >= 0.85f) scale = std::floor(scale);
+        size = ImVec2(float(w) * scale, float(h) * scale);
+        pos = ImVec2(vp->Pos.x + (vp->Size.x - size.x) * 0.5f, vp->Pos.y + bar_h + (area.y - size.y) * 0.5f);
+    };
+    ImVec2 area(vp->Size.x, vp->Size.y - bar_h), size, pos;
+    fit(area, size, pos);
+    bool pad_beside = false;
+    float pad_u = 0;
+    if (show_pad) {
+        // Pad 1 beside the picture: in the margin as it is, or with the picture up to 20% smaller
+        const float need = min_u * 22 + Px(24);            // a margin that fits it
+        if (pos.x - vp->Pos.x < need) {
+            ImVec2 size2, pos2;
+            fit(ImVec2(vp->Size.x - 2 * need, area.y), size2, pos2);
+            if (size2.x >= size.x * 0.8f) { size = size2; pos = pos2; }
+        }
+        pad_u = std::min(Px(16), (pos.x - vp->Pos.x - Px(24)) / 22);
+        pad_beside = pad_u >= min_u;
+        if (!pad_beside) {                                 // no room beside: a line of keys under it
+            area.y -= line_h * 2;
+            fit(area, size, pos);
+        }
+    }
+    const float margin = pos.x - vp->Pos.x;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (s.monitor.state == MonitorStatus::Locked) dl->AddImage(texture, pos, ImVec2(pos.x + size.x, pos.y + size.y));
     else dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0, 0, 0, 255));
+    c.pad_click[0] = 0;
+    if (pad_beside) {                                       // pad 1 in the left margin, middle height
+        const float u = pad_u;
+        const float pw = u * 22, ph = u * 11.4f + line_h * 3;
+        const ImVec2 o(vp->Pos.x + (margin - pw) / 2, pos.y + (size.y - ph) / 2);
+        c.pad_click[0] = DrawPadPicture(dl, o, u, s.pad_read[0], "PAD 1", true, true);
+        const char* const how = c.pad_keys ? "your keyboard plays it" : "F9: play it with your keyboard";
+        const char* const back = c.pad_keys ? "F9: type instead" : "";
+        float y = o.y + u * 11.4f + line_h * 0.5f;
+        for (const char* t : {how, back}) {
+            const ImVec2 ts = ImGui::CalcTextSize(t);
+            dl->AddText(ImVec2(o.x + (pw - ts.x) / 2, y), c.pad_keys ? IM_COL32(255, 210, 60, 255) : IM_COL32(170, 170, 185, 255), t);
+            y += line_h;
+        }
+    } else if (show_pad) {                                  // the keys under the picture (two lines if needed)
+        const std::string t = std::string(kPadKeysLine) + (c.pad_keys ? "   F9: type instead" : "   F9: play with the keyboard");
+        std::vector<std::string> lines = {t};
+        if (ImGui::CalcTextSize(t.c_str()).x > vp->Size.x - Px(16)) {       // split at the middle "   "
+            size_t cut = t.find("   ", t.size() / 2);
+            if (cut == std::string::npos) cut = t.size() / 2;
+            lines = {t.substr(0, cut), t.substr(t.find_first_not_of(' ', cut))};
+        }
+        float y = pos.y + size.y + line_h * 0.3f;
+        for (const std::string& l : lines) {
+            const ImVec2 ts = ImGui::CalcTextSize(l.c_str());
+            dl->AddText(ImVec2(vp->Pos.x + std::max(Px(8), (vp->Size.x - ts.x) / 2), y),
+                        c.pad_keys ? IM_COL32(255, 210, 60, 255) : IM_COL32(170, 170, 185, 255), l.c_str());
+            y += line_h;
+        }
+    }
     ImGui::SetCursorScreenPos(ImVec2(vp->Pos.x, vp->Pos.y + bar_h));
-    ImGui::InvisibleButton("##screen", area);              // clicking the screen focuses the Mirage
+    ImGui::InvisibleButton("##screen", ImVec2(vp->Size.x, vp->Size.y - bar_h));   // clicking the screen focuses the Mirage
 
     c.keyboard_capture = ImGui::IsWindowFocused() && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
     DrawFilePopups(c);
@@ -1768,6 +1912,7 @@ void DrawUi(ImTextureID texture, int w, int h, const UiSnapshot& s, Terminal& te
         seen_msg = s.sd_message_serial;
         if (!s.sd_message.empty()) UiStatus(s.sd_message);
     }
+    FollowPadUse(c, s);
     if (c.computer_view) {
         DrawComputerView(texture, w, h, s, c);
         NoteSettingsChanges(c);
