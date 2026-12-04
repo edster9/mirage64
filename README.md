@@ -178,7 +178,8 @@ default feels like ~1.3 MHz; 25 MHz feels like ~10 MHz. (Under WSL the lab bench
 | 8b | Mirage Link: `m64 put/get/run/reset` to a running Mirage 64 over the serial cable | ✔️ |
 | 9 | SID-compatible sound chip, C64 timer, SIDPLAY: C64 music | ✔️ |
 | 10a | interrupts: timer + raster + VSYNC, the kernel's handler, raster bars, interrupt-driven C64 tunes | ✔️ |
-| 10b–d | graphics layers (tiles, bitmaps, scrolling), sprites, gamepads + a game | next |
+| 10b | graphics layers: two layers of text, tiles or bitmaps, smooth scrolling; the HILLS parallax demo | ✔️ |
+| 10c–d | sprites, gamepads + a game | next |
 | 11 | **Zork** (via a Z-machine interpreter), banked RAM | planned |
 | 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |
 

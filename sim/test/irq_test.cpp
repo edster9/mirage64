@@ -121,6 +121,7 @@ int main(int argc, char** argv) {
         Fat32 fs(dev);
         fs.Mount();
         fs.WriteFile("/BARS.PRG", ReadFile("build/examples/bars.prg"));
+        fs.WriteFile("/HILLS.PRG", ReadFile("build/examples/hills.prg"));
     }
     std::vector<char> path(image.begin(), image.end());
     path.push_back(0);
@@ -241,6 +242,41 @@ int main(int argc, char** argv) {
     Check(m.Root()->system_top__DOT__video__DOT__ien == 0 && cinv == cinv0 && all == backgrounds(50) &&
               m.Root()->system_top__DOT__cpu_speed == speed0,
           "RUN \"BARS\" again: interrupts off, CINV and the background color back");
+
+    // ---- 5. HILLS: layers + scrolling + raster interrupts ---------------------------
+    std::printf("HILLS.PRG (a tile layer, scrolled per band by raster interrupts)\n");
+    {
+        const std::string heard = Type(m, "RUN \"HILLS\"");
+        const bool ready = heard.find("READY.") != std::string::npos;
+        if (!ready) {
+            const CpuState c = m.Cpu();
+            std::printf("    no READY: PC $%04X A $%02X X $%02X Y $%02X S $%02X; heard: %s\n", c.pc, c.a, c.x, c.y, c.s, heard.c_str());
+        }
+        Check(ready && heard.find("HILLS: LAYERS") != std::string::npos, "RUN \"HILLS\": tiles made, back to BASIC");
+        const auto* r = m.Root();
+        Check(r->system_top__DOT__video__DOT__l_config[0] == 0x3A && r->system_top__DOT__video__DOT__ien == 9,
+              "layer 0: 4-bit tiles at 320x240; RASTER + VSYNC on");
+        // One picture, clock by clock: layer 0's HSCROLL as each band's first line starts being drawn
+        m.Run(kClocksPerFrame * 60);                         // (a second: the bands have drifted apart)
+        std::set<unsigned> scrolls;
+        unsigned at_top = 0, at_mountains = 0, at_hills = 0;
+        for (uint64_t i = 0; i < kClocksPerFrame; ++i) {
+            m.Run(1);
+            const unsigned y = r->system_top__DOT__video__DOT__timing__DOT__y, x = r->system_top__DOT__video__DOT__timing__DOT__x;
+            const unsigned hs = r->system_top__DOT__video__DOT__l_hscroll[0];
+            if (x == 0 && y == 524) at_top = hs;             // (line 0 is drawn during line 524)
+            if (x == 0 && y == 143) at_mountains = hs;       // line 144: the mountains' first
+            if (x == 0 && y == 303) at_hills = hs;           // line 304: the hills' first
+            scrolls.insert(hs);
+        }
+        Check(at_top != at_mountains && at_mountains != at_hills && at_top != at_hills,
+              Fmt("three bands, three scroll positions as their lines are drawn: %ld, %ld, %ld", at_top, at_mountains, at_hills));
+        Check(Type(m, "PRINT 6*7").find("42") != std::string::npos, "BASIC works on in front of it");
+        Type(m, "RUN \"HILLS\"");
+        Check(r->system_top__DOT__video__DOT__l_config[0] == 0 && r->system_top__DOT__video__DOT__ien == 0 &&
+                  (m.Peek(0x0314) | m.Peek(0x0315) << 8) == cinv0 && m.Peek(0xFF) == 0x6E,
+              "RUN \"HILLS\" again: layer 0 off, interrupts off, the text's colors back");
+    }
 
     std::printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);
     return g_failures ? 1 : 0;

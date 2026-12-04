@@ -370,7 +370,7 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
     s.instr_pc = m.InstrPc();
     s.last_bus = m.LastBus();
     s.uart = ReadUart(m);
-    for (int i = 0; i < 32; ++i) s.video_regs[i] = ReadVideoRegister(m, i);
+    for (int i = 0; i < 64; ++i) s.video_regs[i] = ReadVideoRegister(m, i);
     {
         const auto* root = m.Root();
         s.video_raster = root->system_top__DOT__video__DOT__raster;
@@ -907,6 +907,31 @@ static void DrawVideoTab(const UiSnapshot& s) {
     std::snprintf(raster, sizeof raster, "line %u", s.video_raster);
     irq_row("RASTER", 0, raster);
     irq_row("VSYNC", 3, "end of each picture");
+
+    // Layers (Phase 10b): $D030 layer 0, $D038 layer 1; BACKDROP $D020
+    ImGui::SeparatorText("Layers ($D030, $D038)");
+    for (int l = 1; l >= 0; --l) {
+        const uint8_t* q = r + 48 + 8 * l;
+        const int mode = q[0] & 3, bpp = 1 << (q[0] >> 2 & 3);
+        const int w = (q[0] & 0x10) ? 320 : 640, h = (q[0] & 0x20) ? 240 : 480;
+        const unsigned hs = q[4] | (q[5] & 3) << 8, vs = q[6] | (q[7] & 3) << 8;
+        const char* who = l ? "front" : "back";
+        if (mode == 0) {
+            ImGui::TextDisabled("Layer %d (%s): off", l, who);
+            continue;
+        }
+        if (mode == 1)
+            ImGui::Text("Layer %d (%s): text, %dx%d, map %dx%d at $%05X, scroll %u,%u", l, who, w, h, 32 << (q[1] & 3),
+                        32 << (q[1] >> 2 & 3), q[2] * 512, hs, vs);
+        else if (mode == 2)
+            ImGui::Text("Layer %d (%s): tiles %dx%d, %d bit%s/pixel, %dx%d; map %dx%d at $%05X, tiles at $%05X, scroll %u,%u",
+                        l, who, (q[0] & 0x40) ? 16 : 8, (q[0] & 0x80) ? 16 : 8, bpp, bpp > 1 ? "s" : "", w, h,
+                        32 << (q[1] & 3), 32 << (q[1] >> 2 & 3), q[2] * 512, q[3] * 512, hs, vs);
+        else
+            ImGui::Text("Layer %d (%s): bitmap %dx%d, %d bit%s/pixel at $%05X, palette offset %d", l, who, w, h, bpp,
+                        bpp > 1 ? "s" : "", q[3] * 512, q[5] >> 4);
+    }
+    ImGui::Text("BACKDROP color %d (where both layers are transparent)", r[32]);
     ImGui::EndGroup();
 
     // ---- Palette: the 16 text colors big, all 256 small ----

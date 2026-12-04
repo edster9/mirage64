@@ -16,12 +16,12 @@
 //                  instant even though video memory is slow to start a read.)
 //   $D004-$D007    port 1, the same (ADDR1_L/M/H, DATA1): the kernel's screen
 //                  driver uses it, so printing never moves a program's ADDR0.
-//   $D008 MODE     bit 0 = 40 columns (else 80); bit 7 = show the test pattern
-//                  (chosen by the board switches) instead of text
-//   $D009 SCROLL   which map row is shown at the top of the screen (0..31)
+//   $D008 MODE     bit 0 = 40 columns (= layer 1's HSCALE); bit 7 = show the
+//                  test pattern (chosen by the board switches) instead
+//   $D009 SCROLL   which text row is shown at the top (0..31) (= layer 1's VSCROLL / 16)
 //   $D00A CURSOR_X column (0..79)          $D00B CURSOR_Y  screen row (0..29)
 //   $D00C CURSOR   bit 0 = on, bit 1 = blink, bit 2 = underline (else block)
-//   $D00D MAPBASE  text map location: video address = MAPBASE * $2000
+//   $D00D MAPBASE  text map location: video address = MAPBASE * $2000 (= layer 1's)
 //   $D00E FRAME    (read) counts frames: +1 every 1/60 s
 //   $D00F LINE     (read) scanline the beam is on, bits 7..0
 //   $D010 LINE_HI  (read) bits 1..0 = scanline bits 9..8
@@ -39,33 +39,45 @@
 //                   bit 7 (read): an enabled interrupt is waiting
 //   $D01A IEN       which of them interrupt the CPU (same bits)
 //
+//   Layers (Phase 10b): two, drawn on top of each other: layer 1 in front
+//   (the text screen at power-on), layer 0 behind it. Each pixel shows layer 1,
+//   unless it is color 0 (transparent): then layer 0; if that is 0 too: BACKDROP.
+//   $D020 BACKDROP  the palette entry where no layer draws (power-on: 0, black)
+//   $D030-$D037     layer 0, $D038-$D03F layer 1, 8 registers each:
+//     +0 CONFIG     bits 1..0 mode: 0 off, 1 text, 2 tiles, 3 bitmap
+//                   bits 3..2 bits per pixel: 0 = 1, 1 = 2, 2 = 4, 3 = 8
+//                   bit 4 HSCALE: pixels twice as wide (320 across)
+//                   bit 5 VSCALE: pixels twice as tall (240 lines)
+//                   bit 6 tiles 16 pixels wide, bit 7 16 tall (else 8)
+//     +1 MAPSIZE    bits 1..0 map width, bits 3..2 height: 32, 64, 128, 256 tiles
+//     +2 MAPBASE    the map at video address MAPBASE * 512
+//     +3 TILEBASE   the tiles (or the bitmap) at TILEBASE * 512
+//     +4 HSCROLL_L  the map's pixel column at the left edge, bits 7..0
+//     +5 HSCROLL_H  bits 1..0 = HSCROLL bits 9..8; bits 7..4 (bitmaps) palette offset
+//     +6 VSCROLL_L  the map's pixel row at the top, bits 7..0
+//     +7 VSCROLL_H  bits 1..0 = VSCROLL bits 9..8
+//   (layer.v describes the modes and the map entries.)
+//
 //   (The registers repeat every 64 bytes: $D040 = $D000.)
 //
 // The video memory is a separate chip on the motherboard (system_top.v): the
 // vram_* pins are its bus. On the real board it is the SDRAM module.
 //
 // Video memory map (17-bit addresses):
-//   $00000-$1DFFF  general video memory (SDRAM on the board); text map at MAPBASE
-//                  text cell (row, col) = MAPBASE*$2000 + row*256 + col*2:
+//   $00000-$1DFFF  general video memory (SDRAM on the board): maps, tiles, bitmaps.
+//                  The text map at power-on: $00000, cell (row, col) = row*256 + col*2:
 //                  +0 = character code, +1 = colors (low nibble foreground,
-//                  high nibble background: palette entries 0..15)
+//                  high nibble background: palette entries 0..15; 0 = transparent)
 //   $1E000-$1EFFF  font: 256 characters x 16 bytes (inside the chip)
 //   $1F000-$1F1FF  palette: 256 colors x 2 bytes: +0 = GGGGBBBB, +1 = 0000RRRR
 //
-// Picture: 640x480 at 60 Hz, 80x30 characters of 8x16 pixels, or 40x30 with
-// every pixel doubled sideways. The map is 32 rows tall: hardware scrolling
-// shows rows SCROLL..SCROLL+29 (wrapping around).
+// How a pixel is made:
 //
-// How a pixel is made (one pixel per clock, 4 pipeline stages):
+//   each layer, one line AHEAD: video memory (+ font) -> palette indices -> its line buffer
+//   the picture: both line buffers -> front layer unless 0 -> [palette] -> 12-bit RGB -> pins
 //
-//   beam (x,y) -> [line buffer] -> char+colors -> [font] -> 8 pixels -> pick one
-//              -> fg or bg color index -> [palette] -> 12-bit RGB -> pins
-//
-// The line buffer is filled one scanline AHEAD by the fetcher, from video
-// memory, through the same single memory port the CPU uses (CPU first). That is
-// what lets the slow SDRAM sit behind it on the real board.
-// Priority for that port: port 1, then port 0, then the fetcher (which has
-// ~500 spare clocks per scanline, so it never misses its deadline).
+// Video memory has one port, shared: the CPU's ports first (port 1, then port
+// 0), then the two layers taking turns.
 // ============================================================================
 
 `default_nettype none
@@ -134,35 +146,65 @@ module video #(
     // ========================================================================
     // Registers
     // ========================================================================
-    reg        mode40, test_mode;
-    reg [4:0]  scroll;
+    reg        test_mode;
     reg [6:0]  cur_x;
     reg [4:0]  cur_y;
     reg        cur_on, cur_blink, cur_under;
-    reg [3:0]  map_base;
     reg [8:0]  raster;           // the raster interrupt's line
     reg [3:0]  ien;              // interrupt enables (bit 0 RASTER, bit 3 VSYNC)
+    reg [7:0]  backdrop;
+    // The layers' registers ([0] = layer 0, [1] = layer 1)
+    reg [7:0]  l_config   [0:1];
+    reg [3:0]  l_mapsize  [0:1];
+    reg [7:0]  l_mapbase  [0:1];
+    reg [7:0]  l_tilebase [0:1];
+    reg [9:0]  l_hscroll  [0:1];
+    reg [9:0]  l_vscroll  [0:1];
+    reg [3:0]  l_bmppal   [0:1];
 
     always @(posedge clk) begin
-        if (reset) begin
-            mode40 <= 1'b0;  test_mode <= 1'b0;
-            scroll <= 5'd0;  map_base <= 4'd0;
-            cur_x <= 7'd0;   cur_y <= 5'd0;
-            cur_on <= 1'b0;  cur_blink <= 1'b1;  cur_under <= 1'b0;
-            raster <= 9'd0;  ien <= 4'd0;
-        end else if (we) begin
+        if (we) begin
             case (addr)
-                6'd8:  begin mode40 <= din[0]; test_mode <= din[7]; end
-                6'd9:  scroll   <= din[4:0];
+                // (the text screen's registers from Phase 5: now names for parts of layer 1's)
+                6'd8:  begin l_config[1][4] <= din[0]; test_mode <= din[7]; end
+                6'd9:  l_vscroll[1] <= {1'b0, din[4:0], 4'd0};
                 6'd10: cur_x    <= din[6:0];
                 6'd11: cur_y    <= din[4:0];
                 6'd12: begin cur_on <= din[0]; cur_blink <= din[1]; cur_under <= din[2]; end
-                6'd13: map_base <= din[3:0];
+                6'd13: l_mapbase[1] <= {din[3:0], 4'd0};
                 6'd17: raster[8]   <= din[7];
                 6'd18: raster[7:0] <= din;
                 6'd26: ien      <= {din[3], 2'd0, din[0]};
+                6'd32: backdrop <= din;
                 default: ;                    // 0-7: the ports (below); others: read-only or unused
             endcase
+            if (addr[5:4] == 2'b11) begin     // $D030-$D03F: the layers
+                case (addr[2:0])
+                    3'd0: l_config[addr[3]]   <= din;
+                    3'd1: l_mapsize[addr[3]]  <= din[3:0];
+                    3'd2: l_mapbase[addr[3]]  <= din;
+                    3'd3: l_tilebase[addr[3]] <= din;
+                    3'd4: l_hscroll[addr[3]][7:0] <= din;
+                    3'd5: begin l_hscroll[addr[3]][9:8] <= din[1:0]; l_bmppal[addr[3]] <= din[7:4]; end
+                    3'd6: l_vscroll[addr[3]][7:0] <= din;
+                    default: l_vscroll[addr[3]][9:8] <= din[1:0];
+                endcase
+            end
+        end
+        if (reset) begin
+            test_mode <= 1'b0;
+            cur_x <= 7'd0;   cur_y <= 5'd0;
+            cur_on <= 1'b0;  cur_blink <= 1'b1;  cur_under <= 1'b0;
+            raster <= 9'd0;  ien <= 4'd0;
+            backdrop <= 8'd0;
+            // layer 1: the text screen (128 x 32 cells at $00000); layer 0: off
+            l_config[1] <= 8'h01;  l_mapsize[1] <= 4'b0010;
+            l_config[0] <= 8'h00;  l_mapsize[0] <= 4'b0000;
+            l_mapbase[0] <= 8'd0;  l_mapbase[1] <= 8'd0;
+            l_tilebase[0] <= 8'd0; l_tilebase[1] <= 8'd0;
+            l_hscroll[0] <= 10'd0; l_hscroll[1] <= 10'd0;
+            l_vscroll[0] <= 10'd0; l_vscroll[1] <= 10'd0;
+            l_bmppal[0] <= 4'd0;   l_bmppal[1] <= 4'd0;
         end
     end
 
@@ -232,21 +274,26 @@ module video #(
     wire        op_pal      = (op_addr[16:9]  == 8'hF8);     // $1F000-$1F1FF
 
     // ========================================================================
-    // Video memory: one port, shared by the CPU ports (first) and the fetcher
+    // Video memory: one port, shared by the CPU ports (first) and the layers
     // ========================================================================
-    wire        fetch_want;
-    wire [16:0] fetch_addr;
-    wire        cpu_vram = op_valid & ~op_internal;
-    assign      vram_req   = cpu_vram | fetch_want;
-    assign      vram_we    = cpu_vram & op_we;
-    assign      vram_addr  = cpu_vram ? op_addr : fetch_addr;
-    assign      vram_wdata = op_wdata;
-    wire        fetch_granted = fetch_want & ~cpu_vram;
+    wire        l0_vreq, l1_vreq, l0_freq, l1_freq;
+    wire [16:0] l0_vaddr, l1_vaddr;
+    wire [11:0] l0_faddr, l1_faddr;
+    reg         turn;                                    // the layers take turns
+    always @(posedge clk) turn <= ~turn;
 
-    // Whose read is coming back next clock: 0 = fetcher, 1 = port 0, 2 = port 1
-    localparam [1:0] OWN_FETCH = 2'd0, OWN_P0 = 2'd1, OWN_P1 = 2'd2;
+    wire        cpu_vram  = op_valid & ~op_internal;
+    wire        l1_vgrant = l1_vreq & ~cpu_vram & (~l0_vreq | turn);
+    wire        l0_vgrant = l0_vreq & ~cpu_vram & ~l1_vgrant;
+    assign      vram_req   = cpu_vram | l0_vreq | l1_vreq;
+    assign      vram_we    = cpu_vram & op_we;
+    assign      vram_addr  = cpu_vram ? op_addr : l1_vgrant ? l1_vaddr : l0_vaddr;
+    assign      vram_wdata = op_wdata;
+
+    // Whose read is coming back next clock: a layer (it knows itself), port 0, port 1
+    localparam [1:0] OWN_LAYER = 2'd0, OWN_P0 = 2'd1, OWN_P1 = 2'd2;
     reg [1:0] rd_owner;
-    always @(posedge clk) rd_owner <= !cpu_vram ? OWN_FETCH : p1_grant ? OWN_P1 : OWN_P0;
+    always @(posedge clk) rd_owner <= !cpu_vram ? OWN_LAYER : p1_grant ? OWN_P1 : OWN_P0;
 
     // (The memory itself, vram.v, sits next to this chip on the motherboard.)
 
@@ -266,7 +313,7 @@ module video #(
     end
 
     wire       int_go = op_valid & op_internal;
-    reg  [7:0] font_cpu_q, pal_lo_cpu_q;
+    reg  [7:0] font_cpu_q, pal_lo_cpu_q, font_q;
     reg  [3:0] pal_hi_cpu_q;
     reg        int_rd_valid;     // an internal read finishes this clock ...
     reg        int_rd_p1;        // ... for port 1 (else port 0)
@@ -276,6 +323,10 @@ module video #(
         if (int_go & op_we & op_font) font_mem[op_addr[11:0]] <= op_wdata;
         font_cpu_q <= font_mem[op_addr[11:0]];
     end
+    // The other port: the layers in TEXT mode, taking turns
+    wire l1_fgrant = l1_freq & (~l0_freq | turn);
+    wire l0_fgrant = l0_freq & ~l1_fgrant;
+    always @(posedge clk) font_q <= font_mem[l1_fgrant ? l1_faddr : l0_faddr];
     always @(posedge clk) begin
         if (int_go & op_we & op_pal & ~op_addr[0]) pal_lo[op_addr[8:1]] <= op_wdata;
         if (int_go & op_we & op_pal &  op_addr[0]) pal_hi[op_addr[8:1]] <= op_wdata[3:0];
@@ -308,12 +359,12 @@ module video #(
                 6'd5:  dout <= p1_addr[15:8];
                 6'd6:  dout <= {p1_step, 3'd0, p1_addr[16]};
                 6'd7:  dout <= p1_data;
-                6'd8:  dout <= {test_mode, 6'd0, mode40};
-                6'd9:  dout <= {3'd0, scroll};
+                6'd8:  dout <= {test_mode, 6'd0, l_config[1][4]};
+                6'd9:  dout <= {3'd0, l_vscroll[1][8:4]};
                 6'd10: dout <= {1'b0, cur_x};
                 6'd11: dout <= {3'd0, cur_y};
                 6'd12: dout <= {5'd0, cur_under, cur_blink, cur_on};
-                6'd13: dout <= {4'd0, map_base};
+                6'd13: dout <= {4'd0, l_mapbase[1][7:4]};
                 6'd14: dout <= frame_count;
                 6'd15: dout <= beam_y[7:0];
                 6'd16: dout <= {6'd0, beam_y[9:8]};
@@ -321,69 +372,52 @@ module video #(
                 6'd18: dout <= beam_y[7:0];
                 6'd25: dout <= {irq, 3'd0, isr};
                 6'd26: dout <= {4'd0, ien};
+                6'd32: dout <= backdrop;
+                6'd48, 6'd56: dout <= l_config[addr[3]];
+                6'd49, 6'd57: dout <= {4'd0, l_mapsize[addr[3]]};
+                6'd50, 6'd58: dout <= l_mapbase[addr[3]];
+                6'd51, 6'd59: dout <= l_tilebase[addr[3]];
+                6'd52, 6'd60: dout <= l_hscroll[addr[3]][7:0];
+                6'd53, 6'd61: dout <= {l_bmppal[addr[3]], 2'd0, l_hscroll[addr[3]][9:8]};
+                6'd54, 6'd62: dout <= l_vscroll[addr[3]][7:0];
+                6'd55, 6'd63: dout <= {6'd0, l_vscroll[addr[3]][9:8]};
                 default: dout <= 8'd0;
             endcase
         end
     end
 
     // ========================================================================
-    // The fetcher: copies the next scanline's text cells into the line buffer
+    // The two layers: each draws the NEXT line into its line buffer (layer.v)
     // ========================================================================
-    // At the start of every scanline, fetch the cells for the NEXT one (char +
-    // colors = 2 bytes each, 80 or 40 cells). Each read waits for rvalid, so a
-    // slower memory just takes longer; 800 clocks per line leave lots of room.
-    reg [15:0] linebuf [0:255];  // two halves: [line bit 0][cell] = {colors, char}
+    wire       start      = (beam_x == 10'd0) && (next_line < 10'd480);
+    wire       cursor_vis = cur_on && (!cur_blink || frame_count[4]);  // blink: 16 frames on, 16 off
+    wire [7:0] l0_q, l1_q;
 
-    reg        fetching, f_wait, f_phase;
-    reg [6:0]  f_idx;
-    /* verilator lint_off UNUSEDSIGNAL */
-    reg [8:0]  f_line;           // the scanline being fetched (only its text row and bit 0 matter)
-    /* verilator lint_on UNUSEDSIGNAL */
-    reg [7:0]  f_char;
-    wire [6:0] cols_m1   = mode40 ? 7'd39 : 7'd79;
-    wire [4:0] f_maprow  = f_line[8:4] + scroll;             // wraps at 32 rows
+    layer layer0 (
+        .clk (clk), .reset (reset),
+        .config_r (l_config[0]), .mapsize (l_mapsize[0]), .mapbase (l_mapbase[0]), .tilebase (l_tilebase[0]),
+        .hscroll (l_hscroll[0]), .vscroll (l_vscroll[0]), .bmp_pal (l_bmppal[0]),
+        .cursor_on (1'b0), .cur_x (cur_x), .cur_y (cur_y), .cur_under (cur_under),
+        .start (start), .line (next_line[8:0]),
+        .vreq (l0_vreq), .vaddr (l0_vaddr), .vgrant (l0_vgrant), .vdata (vram_rdata),
+        .freq (l0_freq), .faddr (l0_faddr), .fgrant (l0_fgrant), .fdata (font_q),
+        .rd_addr ({beam_y[0], l_config[0][4] ? {1'b0, beam_x[9:1]} : beam_x}), .rd_q (l0_q)
+    );
 
-    assign fetch_want = fetching & ~f_wait;
-    assign fetch_addr = {map_base, f_maprow, f_idx, f_phase};
-
-    always @(posedge clk) begin
-        if (reset) begin
-            fetching <= 1'b0;
-            f_wait <= 1'b0;
-        end else begin
-            if (beam_x == 10'd0 && next_line < 10'd480) begin
-                fetching <= 1'b1;
-                f_idx    <= 7'd0;
-                f_phase  <= 1'b0;
-                f_wait   <= 1'b0;
-                f_line   <= next_line[8:0];
-            end else begin
-                if (fetch_granted) f_wait <= 1'b1;
-                if (vram_rvalid && rd_owner == OWN_FETCH && fetching) begin
-                    f_wait <= 1'b0;
-                    if (!f_phase) begin
-                        f_char  <= vram_rdata;
-                        f_phase <= 1'b1;
-                    end else begin
-                        linebuf[{f_line[0], f_idx}] <= {vram_rdata, f_char};
-                        f_phase <= 1'b0;
-                        f_idx   <= f_idx + 7'd1;
-                        if (f_idx == cols_m1) fetching <= 1'b0;
-                    end
-                end
-            end
-        end
-    end
+    layer layer1 (
+        .clk (clk), .reset (reset),
+        .config_r (l_config[1]), .mapsize (l_mapsize[1]), .mapbase (l_mapbase[1]), .tilebase (l_tilebase[1]),
+        .hscroll (l_hscroll[1]), .vscroll (l_vscroll[1]), .bmp_pal (l_bmppal[1]),
+        .cursor_on (cursor_vis), .cur_x (cur_x), .cur_y (cur_y), .cur_under (cur_under),
+        .start (start), .line (next_line[8:0]),
+        .vreq (l1_vreq), .vaddr (l1_vaddr), .vgrant (l1_vgrant), .vdata (vram_rdata),
+        .freq (l1_freq), .faddr (l1_faddr), .fgrant (l1_fgrant), .fdata (font_q),
+        .rd_addr ({beam_y[0], l_config[1][4] ? {1'b0, beam_x[9:1]} : beam_x}), .rd_q (l1_q)
+    );
 
     // ========================================================================
-    // The picture pipeline: 4 stages, one pixel per clock
+    // The picture pipeline: 3 stages, one pixel per clock
     // ========================================================================
-    wire [6:0] col = mode40 ? {1'b0, beam_x[9:4]} : beam_x[9:3];
-    wire [2:0] px   = mode40 ? beam_x[3:1] : beam_x[2:0];
-    wire cursor_here = cur_on && (col == cur_x) && (beam_y[8:4] == cur_y) &&
-                       (!cur_blink || frame_count[4]) &&            // blink: 16 frames on, 16 off
-                       (!cur_under || beam_y[3:0] >= 4'd14);        // underline: bottom 2 lines
-
     wire [3:0] pat_r, pat_g, pat_b;
 
     test_pattern pattern (
@@ -396,63 +430,41 @@ module video #(
         .b     (pat_b)
     );
 
-    // Stage 1: read the cell (char + colors) from the line buffer
-    reg [15:0] s1_cell;
-    reg [2:0]  s1_px;
-    reg [3:0]  s1_line;
-    reg        s1_cur, s1_act, s1_hs, s1_vs;
+    // Stage 1: the layers read their line buffers (above); the beam's signals wait with them
+    reg        s1_act, s1_hs, s1_vs;
     reg [11:0] s1_pat;
     always @(posedge clk) begin
-        s1_cell <= linebuf[{beam_y[0], col}];
-        s1_px   <= px;
-        s1_line <= beam_y[3:0];
-        s1_cur  <= cursor_here;
-        s1_act  <= active;
-        s1_hs   <= hs_n;
-        s1_vs   <= vs_n;
-        s1_pat  <= {pat_r, pat_g, pat_b};
+        s1_act <= active;
+        s1_hs  <= hs_n;
+        s1_vs  <= vs_n;
+        s1_pat <= {pat_r, pat_g, pat_b};
     end
 
-    // Stage 2: read the character's pixel row from the font
-    reg [7:0]  s2_bits, s2_colors;
-    reg [2:0]  s2_px;
-    reg        s2_cur, s2_act, s2_hs, s2_vs;
+    // Stage 2: the front layer's pixel, unless it is 0 (transparent) -> palette
+    wire [7:0] p1 = (l_config[1][1:0] != 2'd0) ? l1_q : 8'd0;
+    wire [7:0] p0 = (l_config[0][1:0] != 2'd0) ? l0_q : 8'd0;
+    wire [7:0] color_idx = (p1 != 8'd0) ? p1 : (p0 != 8'd0) ? p0 : backdrop;
+    reg [7:0]  s2_gb;
+    reg [3:0]  s2_r;
+    reg        s2_act, s2_hs, s2_vs;
     reg [11:0] s2_pat;
     always @(posedge clk) begin
-        s2_bits   <= font_mem[{s1_cell[7:0], s1_line}];
-        s2_colors <= s1_cell[15:8];
-        s2_px     <= s1_px;
-        s2_cur    <= s1_cur;
-        s2_act    <= s1_act;
-        s2_hs     <= s1_hs;
-        s2_vs     <= s1_vs;
-        s2_pat    <= s1_pat;
+        s2_gb  <= pal_lo[color_idx];
+        s2_r   <= pal_hi[color_idx];
+        s2_act <= s1_act;
+        s2_hs  <= s1_hs;
+        s2_vs  <= s1_vs;
+        s2_pat <= s1_pat;
     end
 
-    // Stage 3: pick the pixel, foreground or background color -> palette
-    wire       pixel_on  = s2_bits[3'd7 - s2_px] ^ s2_cur;        // the cursor swaps the two colors
-    wire [7:0] color_idx = {4'd0, pixel_on ? s2_colors[3:0] : s2_colors[7:4]};
-    reg [7:0]  s3_gb;
-    reg [3:0]  s3_r;
-    reg        s3_act, s3_hs, s3_vs;
-    reg [11:0] s3_pat;
-    always @(posedge clk) begin
-        s3_gb  <= pal_lo[color_idx];
-        s3_r   <= pal_hi[color_idx];
-        s3_act <= s2_act;
-        s3_hs  <= s2_hs;
-        s3_vs  <= s2_vs;
-        s3_pat <= s2_pat;
-    end
-
-    // Stage 4: to the pins (registered: no glitches leave the chip). Black
+    // Stage 3: to the pins (registered: no glitches leave the chip). Black
     // outside the visible area, as a monitor expects.
     always @(posedge clk) begin
-        hsync_n <= s3_hs;
-        vsync_n <= s3_vs;
-        if (!s3_act)        {r, g, b} <= 12'h000;
-        else if (test_mode) {r, g, b} <= s3_pat;
-        else                {r, g, b} <= {s3_r, s3_gb};
+        hsync_n <= s2_hs;
+        vsync_n <= s2_vs;
+        if (!s2_act)        {r, g, b} <= 12'h000;
+        else if (test_mode) {r, g, b} <= s2_pat;
+        else                {r, g, b} <= {s2_r, s2_gb};
     end
 
 endmodule

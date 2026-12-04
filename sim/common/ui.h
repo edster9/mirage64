@@ -120,7 +120,7 @@ struct UiSnapshot {
     size_t la_stored = 0;         // samples available to scroll through
 
     UartView uart;                // the UART's registers and FIFOs
-    uint8_t video_regs[32] = {};  // the video chip's registers $D000-$D01F (no side effects)
+    uint8_t video_regs[64] = {};  // the video chip's registers $D000-$D03F (no side effects)
     unsigned video_raster = 0;    // the raster interrupt's line (write-only on the bus)
     // Interrupts (Phase 10)
     bool irq_line = false, irq_timer = false, irq_video = false;   // the IRQ line, and who pulls it

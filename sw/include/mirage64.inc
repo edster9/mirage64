@@ -35,6 +35,32 @@ VID_ISR      = $D019    ; R interrupts that happened (bit 7: an enabled one is w
 VID_IEN      = $D01A    ; R/W which of them interrupt the CPU
 VI_RASTER    = %00000001 ; ... the raster line is next (the line before it has just ended)
 VI_VSYNC     = %00001000 ; ... the picture is finished (line 479 drawn)
+; Layers (Phase 10b): layer 1 in front (the text screen at power-on), layer 0 behind;
+; color 0 = transparent; where both are 0: BACKDROP.
+VID_BACKDROP = $D020    ; R/W the palette entry where no layer draws
+VID_L0       = $D030    ; layer 0's 8 registers (VID_L0 + LR_...)
+VID_L1       = $D038    ; layer 1's
+LR_CONFIG    = 0        ; bits 1..0 mode (LM_*), 3..2 bits per pixel (LD_*), LC_* flags
+LR_MAPSIZE   = 1        ; bits 1..0 width, 3..2 height: 0 = 32, 1 = 64, 2 = 128, 3 = 256 tiles
+LR_MAPBASE   = 2        ; the map at video address MAPBASE * 512
+LR_TILEBASE  = 3        ; tiles / the bitmap at TILEBASE * 512
+LR_HSCROLL   = 4        ; (2 bytes) the map pixel at the left edge (0..1023); high byte bits 7..4:
+                        ;   a bitmap's palette offset
+LR_VSCROLL   = 6        ; (2 bytes) the map pixel at the top (0..1023)
+LM_OFF       = 0
+LM_TEXT      = 1
+LM_TILES     = 2
+LM_BITMAP    = 3
+LD_1BPP      = %0000
+LD_2BPP      = %0100
+LD_4BPP      = %1000
+LD_8BPP      = %1100
+LC_HSCALE    = %00010000 ; pixels twice as wide (320 across)
+LC_VSCALE    = %00100000 ; pixels twice as tall (240 lines)
+LC_TW16      = %01000000 ; tiles 16 wide (else 8)
+LC_TH16      = %10000000 ; tiles 16 tall (else 8)
+; A tile map entry: byte 0 = tile number bits 7..0; byte 1 = bits 1..0 tile number bits 9..8,
+; bit 2 flip sideways, bit 3 flip upside down, bits 7..4 palette offset (color = offset*16 + pixel)
 
 VID_INCR_0   = $00      ; steps for VID_ADDR_H (bits 7..4)
 VID_INCR_1   = $10

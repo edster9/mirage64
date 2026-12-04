@@ -291,13 +291,13 @@ uint8_t ReadVideoRegister(const Machine& m, int reg) {
         case 5: return uint8_t(a1 >> 8);
         case 6: return uint8_t(r->system_top__DOT__video__DOT__port1__DOT__step_code << 4 | (a1 >> 16 & 1));
         case 7: return r->system_top__DOT__video__DOT__port1__DOT__data0;
-        case 8: return uint8_t(r->system_top__DOT__video__DOT__test_mode << 7 | r->system_top__DOT__video__DOT__mode40);
-        case 9: return r->system_top__DOT__video__DOT__scroll;
+        case 8: return uint8_t(r->system_top__DOT__video__DOT__test_mode << 7 | (r->system_top__DOT__video__DOT__l_config[1] >> 4 & 1));
+        case 9: return uint8_t(r->system_top__DOT__video__DOT__l_vscroll[1] >> 4 & 31);
         case 10: return r->system_top__DOT__video__DOT__cur_x;
         case 11: return r->system_top__DOT__video__DOT__cur_y;
         case 12: return uint8_t(r->system_top__DOT__video__DOT__cur_under << 2 | r->system_top__DOT__video__DOT__cur_blink << 1 |
                                 r->system_top__DOT__video__DOT__cur_on);
-        case 13: return r->system_top__DOT__video__DOT__map_base;
+        case 13: return uint8_t(r->system_top__DOT__video__DOT__l_mapbase[1] >> 4);
         case 14: return r->system_top__DOT__video__DOT__frame_count;
         case 15: return uint8_t(y);
         case 16: return uint8_t(y >> 8 & 3);
@@ -308,6 +308,23 @@ uint8_t ReadVideoRegister(const Machine& m, int reg) {
             return uint8_t((isr & ien ? 0x80 : 0) | isr);
         }
         case 26: return r->system_top__DOT__video__DOT__ien;
+        case 32: return r->system_top__DOT__video__DOT__backdrop;
+        default: break;
+    }
+    if (reg >= 48) {                                  // the layers: $D030-$D037, $D038-$D03F
+        const int l = (reg >> 3) & 1;
+        switch (reg & 7) {
+            case 0: return r->system_top__DOT__video__DOT__l_config[l];
+            case 1: return r->system_top__DOT__video__DOT__l_mapsize[l];
+            case 2: return r->system_top__DOT__video__DOT__l_mapbase[l];
+            case 3: return r->system_top__DOT__video__DOT__l_tilebase[l];
+            case 4: return uint8_t(r->system_top__DOT__video__DOT__l_hscroll[l]);
+            case 5: return uint8_t(r->system_top__DOT__video__DOT__l_bmppal[l] << 4 | (r->system_top__DOT__video__DOT__l_hscroll[l] >> 8));
+            case 6: return uint8_t(r->system_top__DOT__video__DOT__l_vscroll[l]);
+            default: return uint8_t(r->system_top__DOT__video__DOT__l_vscroll[l] >> 8);
+        }
+    }
+    switch (reg) {
         default: return 0;
     }
 }

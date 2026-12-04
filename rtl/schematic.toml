@@ -171,7 +171,8 @@ right  = ["vram_req", "vram_we", "vram_addr", "vram_wdata", "vram_rdata", "vram_
 bottom = ["hsync_n", "vsync_n", "r", "g", "b"]
 activity = "src:5"
 click = "tab:4"
-info = """VERA-style video chip: 80x30 / 40x30 text, 256-color palette, hardware scroll.
+info = """VERA-style video chip: two layers (text, tiles or bitmap; 1-8 bits per pixel; 640 or 320
+across; smooth scrolling), each drawing the next line into its own line buffer; 256-color palette.
 The CPU reaches video memory only through its two ports (registers $D000-$D007).
 Draws a 640x480 picture at 60 Hz, one pixel per clock. Interrupts (irq) at a chosen
 raster line and at the end of each picture, with the C64's VIC-II registers ($D012, $D019, $D01A)."""
