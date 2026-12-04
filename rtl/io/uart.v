@@ -18,7 +18,7 @@
 // only need to match within ~2%: ours gives 25,175,000 / 219 = 114,954 baud,
 // 0.2% slow — fine.
 //
-// The bit-level work is done by Russell Merrick's UART_TX / UART_RX (rtl/uart/,
+// The bit-level work is done by serial_tx / serial_rx (after Russell Merrick's UART_TX / UART_RX, rtl/uart/,
 // unmodified). This wrapper adds what a computer needs around them:
 //
 //   - CPU registers, so the 6502 can read and write bytes
@@ -81,7 +81,7 @@ module uart #(
 );
 
     // ========================================================================
-    // Receive: pin -> synchronizer -> UART_RX -> RX FIFO -> CPU
+    // Receive: pin -> synchronizer -> serial_rx -> RX FIFO -> CPU
     // ========================================================================
     // The rx pin changes whenever the PC decides — not in step with our clock.
     // A flip-flop sampling a signal that changes right at the clock edge can
@@ -100,11 +100,11 @@ module uart #(
     wire       rx_valid;          // one-clock pulse: a byte has arrived
     wire [7:0] rx_byte;
 
-    UART_RX #(.CLKS_PER_BIT(CLKS_PER_BIT)) receiver (
-        .i_Clock     (clk),
-        .i_RX_Serial (rx_sync[1]),
-        .o_RX_DV     (rx_valid),
-        .o_RX_Byte   (rx_byte)
+    serial_rx #(.CLKS_PER_BIT(CLKS_PER_BIT)) receiver (
+        .clk   (clk),
+        .rx    (rx_sync[1]),
+        .valid (rx_valid),
+        .data  (rx_byte)
     );
 
     wire       rx_empty, rx_full;
@@ -161,21 +161,20 @@ module uart #(
     end
 
     // ========================================================================
-    // Transmit: CPU -> TX FIFO -> UART_TX -> pin
+    // Transmit: CPU -> TX FIFO -> serial_tx -> pin
     // ========================================================================
     wire       tx_empty, tx_full;
     wire [7:0] tx_dout;
     wire       tx_done;           // one-clock pulse: stop bit finished
     wire       tx_serial;
     /* verilator lint_off UNUSEDSIGNAL */
-    wire       tx_active;         // UART_TX's own "busy" output; our tx_state already knows
     wire [FIFO_BITS:0] tx_count;  // not needed on the transmit side
     /* verilator lint_on UNUSEDSIGNAL */
 
     // A tiny state machine feeds the transmitter from the FIFO:
     //   IDLE  -> FIFO has a byte? ask the FIFO for it (its output is registered)
-    //   FETCH -> the byte is on tx_dout now: hand it to UART_TX (one-clock "go")
-    //   BUSY  -> wait for UART_TX's "done" pulse, then back to IDLE
+    //   FETCH -> the byte is on tx_dout now: hand it to serial_tx (one-clock "go")
+    //   BUSY  -> wait for serial_tx's "done" pulse, then back to IDLE
     localparam [1:0] TX_IDLE = 2'd0, TX_FETCH = 2'd1, TX_BUSY = 2'd2;
     reg [1:0] tx_state;
 
@@ -201,17 +200,16 @@ module uart #(
         .count (tx_count)
     );
 
-    UART_TX #(.CLKS_PER_BIT(CLKS_PER_BIT)) transmitter (
-        .i_Rst_L     (~reset),
-        .i_Clock     (clk),
-        .i_TX_DV     (tx_state == TX_FETCH),
-        .i_TX_Byte   (tx_dout),
-        .o_TX_Active (tx_active),
-        .o_TX_Serial (tx_serial),
-        .o_TX_Done   (tx_done)
+    serial_tx #(.CLKS_PER_BIT(CLKS_PER_BIT)) transmitter (
+        .clk     (clk),
+        .reset   (reset),
+        .send    (tx_state == TX_FETCH),
+        .byte_in (tx_dout),
+        .line    (tx_serial),
+        .done    (tx_done)
     );
 
-    // The pin: idle high whenever we're not mid-byte (UART_TX doesn't drive its
+    // The pin: idle high whenever we're not mid-byte (serial_tx doesn't drive its
     // output during reset, and its power-up value isn't defined). Registered, so
     // the pin is driven straight from a flip-flop — no glitches.
     reg tx_q;

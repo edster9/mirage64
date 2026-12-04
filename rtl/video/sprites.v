@@ -175,7 +175,10 @@ module sprites #(
     reg [5:0]  row;
     reg [2:0]  rb_log;
 
-    always @(posedge clk) if (ENABLE) begin
+    // Only on clocks where something can change (speed pass; see layer.v): drawing,
+    // the pipeline's last write, a byte arriving, a new line, the picture's end, a reset.
+    wire active_now = (state != S_IDLE) | drawing | p_on | w_on | v_pend | vgrant | start | frame_end | reset;
+    always @(posedge clk) if (ENABLE && active_now) begin
         // ---- The pipeline's second step: write, unless a lower-numbered sprite was there
         w_on <= 1'b0;
         if (p_on) begin

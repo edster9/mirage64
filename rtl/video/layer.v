@@ -192,7 +192,14 @@ module layer #(
     reg [7:0]  next_col, col_v;
     reg [16:0] rowaddr_v;
 
-    always @(posedge clk) if (ENABLE) begin
+    // Only on clocks where something can change (speed pass): a byte arriving or
+    // asked for, a group being fetched or emitted, a new line, a reset. On the
+    // other clocks (an off layer; a layer that has finished its line) every
+    // register keeps its value, so skipping the block is the same hardware: the
+    // simulation just doesn't walk through it. (It works because Verilator keeps the
+    // block in one piece: -fno-split, see the Makefile.)
+    wire active_now = v_pend | f_pend | vgrant | fgrant | e_on | f_on | start | reset;
+    always @(posedge clk) if (ENABLE && active_now) begin
         // ---- A byte arrives -------------------------------------------------
         if (v_pend) begin
             case (v_slot)

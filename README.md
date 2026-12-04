@@ -101,6 +101,8 @@ make test-sound                        # the sound chip at the audio pins, the t
 make test-irq                          # interrupts: raster/VSYNC/timer at the pins, the kernel's handler, BARS
 make test-pad                          # the gamepad controller on the wires, every button, unplugging
 make test-game                         # MIRAGE PATROL plays itself through the simulated pads
+make speed                             # simulation speed: BASIC idle, printing, the game (PROFILE=lean too)
+make prof WORKLOAD=game                # where the simulation's time goes, by chip and signal
 make test-web                          # the browser version in headless Chromium (needs Playwright)
 make lint                              # strict Verilog check
 make synth                             # does it build for the Gowin FPGA? (size report)
@@ -183,6 +185,7 @@ default feels like ~1.3 MHz; 25 MHz feels like ~10 MHz. (Under WSL the lab bench
 | 10b | graphics layers: two layers of text, tiles or bitmaps, smooth scrolling; the HILLS parallax demo | ✔️ |
 | 10c | 64 hardware sprites: depth against the layers, collisions; the BALLS demo | ✔️ |
 | 10d | two PS2 gamepads ($D700, the real protocol); MIRAGE PATROL, an original shooter | ✔️ |
+| — | speed pass 1: profiler (`make speed`, `make prof`), `-fno-split`, idle chips skip their work, build profiles (`make run PROFILE=lean`): +21-28%, lean another +25% | ✔️ |
 | 11 | **Zork** (via a Z-machine interpreter), banked RAM | planned |
 | 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |
 

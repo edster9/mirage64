@@ -311,7 +311,17 @@ Split in four parts (decided 2026-12-03), each with its own lesson and commit: 1
 - **MIRAGE PATROL** (`sw/games/patrol.s`, `/GAMES/PATROL.PRG`, chosen by the user 2026-12-04): a side-scrolling shooter
   using everything of Phase 10. Games load at `$1000` (`sw/games/game.cfg`).
 
-### Phase 11 — Zork (next; a simulation speed pass first)
+### Speed pass 1 ✔️ (done 2026-12-04, asked for by the user before Zork)
+- Measuring: `make speed` (three workloads) and `make prof` (a sampling profiler; `sw/tools/prof_lines.py` names the
+  chip and signal per sample). Threads (2, 4) and compiler/Verilator flag variants measured: no gain, dropped.
+- `-fno-split` (+13-17%); whole-block activity guards in the layers, sprites and our own UART (`rtl/io/serial_tx/rx.v`,
+  replacing nandland's, clock-identical); the gamepads count C64 ticks; FIFO, SID pipeline and test pattern idle quietly.
+- **Build profiles (user's idea):** `HAS_SOUND/HAS_SPRITES/HAS_LAYER0/HAS_PADS` on `system_top`; `make run PROFILE=lean`
+  or `NO="..."`; own build folders; the lab bench shows what's left out. Lean: +23-27% on top.
+- PGO trains on MIRAGE PATROL too. Total: +21-28% (model), lean +25% more; lesson `docs/lessons/speed-pass-1.md`.
+- Next ideas: two pixels per clock in the emitters, fewer/bigger blocks in the picture path, event-driven pin helpers.
+
+### Phase 11 — Zork (next)
 - Banked RAM from the SDRAM module (moved here from Phase 10, 2026-12-03): its shape (e.g. an X16-style 8 KB window
   at `$A000` + a bank register) decided together with Ozmoo's needs.
 - Port Ozmoo (or write our own Z-machine): screen output (80 columns, status line), keyboard input, story-file paging from the SD
