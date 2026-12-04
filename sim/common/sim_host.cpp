@@ -208,6 +208,8 @@ bool SimHost::Exchange(UiControls& controls, UiSnapshot& snap, Picture& pic, std
         auto keys = s.key_events;
         keys.insert(keys.end(), controls.key_events.begin(), controls.key_events.end());
         std::string serial_in = s.serial_in + controls.serial_in;
+        auto sd_requests = s.sd_requests;
+        sd_requests.insert(sd_requests.end(), controls.sd_requests.begin(), controls.sd_requests.end());
         s = controls;
         s.step_clocks = clocks;
         s.step_cpu = cpu;
@@ -218,7 +220,9 @@ bool SimHost::Exchange(UiControls& controls, UiSnapshot& snap, Picture& pic, std
         s.pokes = std::move(pokes);
         s.serial_in = std::move(serial_in);
         s.key_events = std::move(keys);
+        s.sd_requests = std::move(sd_requests);
         controls.serial_in.clear();
+        controls.sd_requests.clear();          // (once: re-sending a "change into ZORK" each frame looped)
         controls.key_events.clear();
         controls.step_clocks = 0;
         controls.step_cpu = controls.step_instr = controls.step_over = controls.step_out = 0;

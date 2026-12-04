@@ -27,7 +27,7 @@
 //   SDL_VIDEODRIVER=offscreen mirage64 --ui-shot out.ppm [--ui-frames N]
 //        [--ui-tab 0..3] [--ui-break ADDR] [--ui-span N]
 //        [--ui-type TEXT] [--ui-type-frame N] [--ui-size WxH] [--ui-scale 1.5]
-//        [--ui-computer 0|1] [--ui-open FILE] [--ui-la 0|1] [--ui-nodraw 1] [--ui-focus PANEL] [--ui-schematic 1] [--ui-keys TEXT] [--ui-keys-frame N]   (types on the KEYBOARD: real SDL key
+//        [--ui-sd-cd FOLDER] [--ui-computer 0|1] [--ui-open FILE] [--ui-la 0|1] [--ui-nodraw 1] [--ui-focus PANEL] [--ui-schematic 1] [--ui-keys TEXT] [--ui-keys-frame N]   (types on the KEYBOARD: real SDL key
 //                                                events into the focused monitor panel)   (TEXT: "\n" = Enter)
 // ============================================================================
 
@@ -130,6 +130,7 @@ int main(int argc, char** argv) {
     int ui_la = -1;                        // 0/1: logic analyzer recording off/on (speed A/B tests)
     bool ui_nodraw = false;                // speed A/B tests: exchange with the sim thread, draw nothing
     std::string ui_open;                   // open this program file at frame --ui-type-frame
+    std::string ui_sd_cd;                  // the SD card panel: change into this folder (like a double-click)
     double ui_seconds = 0;                 // > 0: quit after this long (speed measurements)
     long ui_break = -1;
     std::string ui_type, ui_keys;
@@ -153,6 +154,7 @@ int main(int argc, char** argv) {
         else if (a == "--ui-la") ui_la = std::stoi(argv[++i]);
         else if (a == "--ui-nodraw") ui_nodraw = std::stoi(argv[++i]) != 0;
         else if (a == "--ui-open") ui_open = argv[++i];
+        else if (a == "--ui-sd-cd") ui_sd_cd = argv[++i];
         else if (a == "--ui-schematic") SchematicDevFullWindow(std::stoi(argv[++i]) != 0);
         else if (a == "--ui-tools") ToolsDevFullWindow(std::stoi(argv[++i]) != 0);
     }
@@ -323,7 +325,7 @@ int main(int argc, char** argv) {
     if (ui_la >= 0) controls.la_enabled = ui_la != 0;
     if (ui_break >= 0) controls.stops.breakpoints.push_back(uint16_t(ui_break));
     if (ui_span > 0) controls.la_span = ui_span;
-    if (ui_tab >= 0) SelectToolsTab(ui_tab);
+    if (ui_tab >= 0) { SelectToolsTab(ui_tab); controls.show_tools = true; }
     Terminal term;
     int frame_count = 0;
     UiSnapshot snap;
@@ -378,6 +380,12 @@ int main(int argc, char** argv) {
 
         // Developer option: "type" the --ui-type text at GUI frame N.
         if (!ui_type.empty() && frame_count == ui_type_frame) controls.serial_in += PasteToSerial(ui_type.c_str());
+        if (!ui_sd_cd.empty() && frame_count == ui_type_frame) {
+            SdRequest r;
+            r.kind = SdRequest::ChangeDir;
+            r.path = ui_sd_cd;
+            controls.sd_requests.push_back(std::move(r));
+        }
         if (!ui_open.empty() && frame_count == ui_type_frame) {
             std::vector<uint8_t> bytes;
             if (FILE* f = std::fopen(ui_open.c_str(), "rb")) {
