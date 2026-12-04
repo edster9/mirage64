@@ -122,6 +122,7 @@ int main(int argc, char** argv) {
         fs.Mount();
         fs.WriteFile("/BARS.PRG", ReadFile("build/examples/bars.prg"));
         fs.WriteFile("/HILLS.PRG", ReadFile("build/examples/hills.prg"));
+        fs.WriteFile("/BALLS.PRG", ReadFile("build/examples/balls.prg"));
     }
     std::vector<char> path(image.begin(), image.end());
     path.push_back(0);
@@ -276,6 +277,28 @@ int main(int argc, char** argv) {
         Check(r->system_top__DOT__video__DOT__l_config[0] == 0 && r->system_top__DOT__video__DOT__ien == 0 &&
                   (m.Peek(0x0314) | m.Peek(0x0315) << 8) == cinv0 && m.Peek(0xFF) == 0x6E,
               "RUN \"HILLS\" again: layer 0 off, interrupts off, the text's colors back");
+    }
+
+    // ---- 6. BALLS: sprites, moved by VSYNC, collisions counted on the LEDs --------------
+    std::printf("BALLS.PRG (32 sprites)\n");
+    {
+        const std::string heard = Type(m, "RUN \"BALLS\"");
+        const auto* r = m.Root();
+        Check(heard.find("BALLS: 32 SPRITES") != std::string::npos && r->system_top__DOT__video__DOT__spr_ctrl == 3,
+              "RUN \"BALLS\": sprites on (320x240), back to BASIC");
+        const uint8_t x0 = m.Peek(0xCC00), y0 = m.Peek(0xCC40);   // ball 0's X and Y (its variables)
+        const uint8_t sx0 = PeekVram(m, 0x1F802);
+        m.Run(kClocksPerFrame * 30);
+        Check(m.Peek(0xCC00) != x0 || m.Peek(0xCC40) != y0, "the balls move (VSYNC interrupt)");
+        Check(PeekVram(m, 0x1F802) == m.Peek(0xCC00) && PeekVram(m, 0x1F802) != sx0,
+              "... by writing X and Y into the sprites' attributes ($1F800)");
+        m.Run(kClocksPerFrame * 240);                        // 4 seconds: balls touch
+        Check(m.Leds() > 0, Fmt("collisions (SPRCOL) counted on the LEDs: %ld", m.Leds()));
+        Check(Type(m, "PRINT 6*7").find("42") != std::string::npos, "BASIC works on, balls and all");
+        Type(m, "RUN \"BALLS\"");
+        Check(r->system_top__DOT__video__DOT__spr_ctrl == 0 && r->system_top__DOT__video__DOT__ien == 0 &&
+                  (m.Peek(0x0314) | m.Peek(0x0315) << 8) == cinv0 && m.Peek(0xFF) == 0x6E,
+              "RUN \"BALLS\" again: sprites off, interrupts off, the text's colors back");
     }
 
     std::printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);

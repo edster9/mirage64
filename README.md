@@ -179,7 +179,8 @@ default feels like ~1.3 MHz; 25 MHz feels like ~10 MHz. (Under WSL the lab bench
 | 9 | SID-compatible sound chip, C64 timer, SIDPLAY: C64 music | ✔️ |
 | 10a | interrupts: timer + raster + VSYNC, the kernel's handler, raster bars, interrupt-driven C64 tunes | ✔️ |
 | 10b | graphics layers: two layers of text, tiles or bitmaps, smooth scrolling; the HILLS parallax demo | ✔️ |
-| 10c–d | sprites, gamepads + a game | next |
+| 10c | 64 hardware sprites: depth against the layers, collisions; the BALLS demo | ✔️ |
+| 10d | gamepads + a game | next |
 | 11 | **Zork** (via a Z-machine interpreter), banked RAM | planned |
 | 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |
 

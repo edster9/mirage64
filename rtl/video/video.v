@@ -58,6 +58,14 @@
 //     +7 VSCROLL_H  bits 1..0 = VSCROLL bits 9..8
 //   (layer.v describes the modes and the map entries.)
 //
+//   Sprites (Phase 10c): 64 of them (sprites.v has the attribute layout)
+//   $D021 SPRITES  bit 0 = on; bit 1 = coordinates 320x240, pixels doubled
+//   $D01E COLLIDE  (read) the collision masks that met in the last picture
+//   ISR/IEN bit 2 SPRCOL: two sprites' pixels met (with a common mask bit) in
+//   the picture that just ended
+//   Attributes at video address $1F800-$1F9FF (inside the chip), 8 bytes each.
+//   Depth: Z 3 in front of everything, layer 1, Z 2, layer 0, Z 1, the backdrop.
+//
 //   (The registers repeat every 64 bytes: $D040 = $D000.)
 //
 // The video memory is a separate chip on the motherboard (system_top.v): the
@@ -70,6 +78,7 @@
 //                  high nibble background: palette entries 0..15; 0 = transparent)
 //   $1E000-$1EFFF  font: 256 characters x 16 bytes (inside the chip)
 //   $1F000-$1F1FF  palette: 256 colors x 2 bytes: +0 = GGGGBBBB, +1 = 0000RRRR
+//   $1F800-$1F9FF  sprite attributes: 64 x 8 bytes (inside the chip)
 //
 // How a pixel is made:
 //
@@ -153,6 +162,9 @@ module video #(
     reg [8:0]  raster;           // the raster interrupt's line
     reg [3:0]  ien;              // interrupt enables (bit 0 RASTER, bit 3 VSYNC)
     reg [7:0]  backdrop;
+    reg [1:0]  spr_ctrl;         // SPRITES: bit 0 on, bit 1 doubled
+    wire [3:0] spr_coll;         // the sprites' collision masks that met in the last picture
+    wire       spr_meeting;      // ... in this one, so far
     // The layers' registers ([0] = layer 0, [1] = layer 1)
     reg [7:0]  l_config   [0:1];
     reg [3:0]  l_mapsize  [0:1];
@@ -174,8 +186,9 @@ module video #(
                 6'd13: l_mapbase[1] <= {din[3:0], 4'd0};
                 6'd17: raster[8]   <= din[7];
                 6'd18: raster[7:0] <= din;
-                6'd26: ien      <= {din[3], 2'd0, din[0]};
+                6'd26: ien      <= {din[3], din[2], 1'b0, din[0]};
                 6'd32: backdrop <= din;
+                6'd33: spr_ctrl <= din[1:0];
                 default: ;                    // 0-7: the ports (below); others: read-only or unused
             endcase
             if (addr[5:4] == 2'b11) begin     // $D030-$D03F: the layers
@@ -197,6 +210,7 @@ module video #(
             cur_on <= 1'b0;  cur_blink <= 1'b1;  cur_under <= 1'b0;
             raster <= 9'd0;  ien <= 4'd0;
             backdrop <= 8'd0;
+            spr_ctrl <= 2'd0;
             // layer 1: the text screen (128 x 32 cells at $00000); layer 0: off
             l_config[1] <= 8'h01;  l_mapsize[1] <= 4'b0010;
             l_config[0] <= 8'h00;  l_mapsize[0] <= 4'b0000;
@@ -228,9 +242,10 @@ module video #(
     // written later), so an interrupt is never lost: the lesson of the timer
     // (Phase 9), where a read cleared a flag that had just been set again.
     always @(posedge clk) begin
-        if (we && addr == 6'd25) isr <= isr & ~{din[3], 2'd0, din[0]};
+        if (we && addr == 6'd25) isr <= isr & ~{din[3], din[2], 1'b0, din[0]};
         if (raster_hit) isr[0] <= 1'b1;
         if (vsync_hit)  isr[3] <= 1'b1;
+        if (vsync_hit && spr_meeting) isr[2] <= 1'b1;      // sprites met in the picture just finished
         if (reset)      isr <= 4'd0;
     end
 
@@ -272,6 +287,7 @@ module video #(
     wire        op_internal = (op_addr[16:13] == 4'hF);      // $1E000-$1FFFF: inside the chip
     wire        op_font     = (op_addr[16:12] == 5'h1E);     // $1E000-$1EFFF
     wire        op_pal      = (op_addr[16:9]  == 8'hF8);     // $1F000-$1F1FF
+    wire        op_spr      = (op_addr[16:9]  == 8'hFC);     // $1F800-$1F9FF
 
     // ========================================================================
     // Video memory: one port, shared by the CPU ports (first) and the layers
@@ -279,15 +295,23 @@ module video #(
     wire        l0_vreq, l1_vreq, l0_freq, l1_freq;
     wire [16:0] l0_vaddr, l1_vaddr;
     wire [11:0] l0_faddr, l1_faddr;
-    reg         turn;                                    // the layers take turns
+    wire        spr_vreq;
+    wire [16:0] spr_vaddr;
+    reg         turn;                                    // the layers take turns (the font too)
     always @(posedge clk) turn <= ~turn;
+    reg  [1:0]  rot;                                     // video memory: the three take turns
+    always @(posedge clk) rot <= (rot == 2'd2) ? 2'd0 : rot + 2'd1;
 
     wire        cpu_vram  = op_valid & ~op_internal;
-    wire        l1_vgrant = l1_vreq & ~cpu_vram & (~l0_vreq | turn);
-    wire        l0_vgrant = l0_vreq & ~cpu_vram & ~l1_vgrant;
-    assign      vram_req   = cpu_vram | l0_vreq | l1_vreq;
+    // Who goes first this clock: rot 0: layer 1, layer 0, sprites; 1: layer 0, sprites,
+    // layer 1; 2: sprites, layer 1, layer 0. (A fixed order would starve the last one.)
+    wire        free      = ~cpu_vram;
+    wire        l1_vgrant = free & l1_vreq & ((rot == 2'd0) | ((rot == 2'd1) & ~l0_vreq & ~spr_vreq) | ((rot == 2'd2) & ~spr_vreq));
+    wire        l0_vgrant = free & l0_vreq & ((rot == 2'd1) | ((rot == 2'd2) & ~spr_vreq & ~l1_vreq) | ((rot == 2'd0) & ~l1_vreq));
+    wire        spr_vgrant = free & spr_vreq & ~l1_vgrant & ~l0_vgrant;
+    assign      vram_req   = cpu_vram | l0_vreq | l1_vreq | spr_vreq;
     assign      vram_we    = cpu_vram & op_we;
-    assign      vram_addr  = cpu_vram ? op_addr : l1_vgrant ? l1_vaddr : l0_vaddr;
+    assign      vram_addr  = cpu_vram ? op_addr : l1_vgrant ? l1_vaddr : l0_vgrant ? l0_vaddr : spr_vaddr;
     assign      vram_wdata = op_wdata;
 
     // Whose read is coming back next clock: a layer (it knows itself), port 0, port 1
@@ -317,7 +341,8 @@ module video #(
     reg  [3:0] pal_hi_cpu_q;
     reg        int_rd_valid;     // an internal read finishes this clock ...
     reg        int_rd_p1;        // ... for port 1 (else port 0)
-    reg  [1:0] int_kind;         // 0 font, 1 palette low byte, 2 palette high byte, 3 nothing
+    reg  [2:0] int_kind;         // 0 font, 1 palette low byte, 2 palette high byte, 3 nothing, 4 sprites
+    wire [7:0] spr_cpu_q;
 
     always @(posedge clk) begin
         if (int_go & op_we & op_font) font_mem[op_addr[11:0]] <= op_wdata;
@@ -337,12 +362,13 @@ module video #(
         if (reset) int_rd_valid <= 1'b0;
         else       int_rd_valid <= int_go & ~op_we;
         int_rd_p1 <= p1_grant;
-        int_kind  <= op_font ? 2'd0 : (op_pal & ~op_addr[0]) ? 2'd1 : op_pal ? 2'd2 : 2'd3;
+        int_kind  <= op_font ? 3'd0 : (op_pal & ~op_addr[0]) ? 3'd1 : op_pal ? 3'd2 : op_spr ? 3'd4 : 3'd3;
     end
 
-    wire [7:0] int_value = (int_kind == 2'd0) ? font_cpu_q :
-                           (int_kind == 2'd1) ? pal_lo_cpu_q :
-                           (int_kind == 2'd2) ? {4'd0, pal_hi_cpu_q} : 8'd0;
+    wire [7:0] int_value = (int_kind == 3'd0) ? font_cpu_q :
+                           (int_kind == 3'd1) ? pal_lo_cpu_q :
+                           (int_kind == 3'd2) ? {4'd0, pal_hi_cpu_q} :
+                           (int_kind == 3'd4) ? spr_cpu_q : 8'd0;
     assign rd_value = int_rd_valid ? int_value : vram_rdata;
     assign p0_done  = (int_rd_valid & ~int_rd_p1) | (vram_rvalid & rd_owner == OWN_P0);
     assign p1_done  = (int_rd_valid &  int_rd_p1) | (vram_rvalid & rd_owner == OWN_P1);
@@ -372,7 +398,9 @@ module video #(
                 6'd18: dout <= beam_y[7:0];
                 6'd25: dout <= {irq, 3'd0, isr};
                 6'd26: dout <= {4'd0, ien};
+                6'd30: dout <= {4'd0, spr_coll};
                 6'd32: dout <= backdrop;
+                6'd33: dout <= {6'd0, spr_ctrl};
                 6'd48, 6'd56: dout <= l_config[addr[3]];
                 6'd49, 6'd57: dout <= {4'd0, l_mapsize[addr[3]]};
                 6'd50, 6'd58: dout <= l_mapbase[addr[3]];
@@ -416,6 +444,22 @@ module video #(
     );
 
     // ========================================================================
+    // The sprites: also one line ahead, into their own line buffer (sprites.v)
+    // ========================================================================
+    wire [9:0] spr_q;
+
+    sprites sprites (
+        .clk (clk), .reset (reset),
+        .enable (spr_ctrl[0]), .double (spr_ctrl[1]),
+        .start (start), .line (next_line[8:0]),
+        .cpu_en (int_go & op_spr), .cpu_we (int_go & op_we & op_spr), .cpu_addr (op_addr[8:0]), .cpu_wdata (op_wdata), .cpu_rdata (spr_cpu_q),
+        .vreq (spr_vreq), .vaddr (spr_vaddr), .vgrant (spr_vgrant), .vdata (vram_rdata),
+        .disp_buf (beam_y[0]), .disp_x (spr_ctrl[1] ? {1'b0, beam_x[9:1]} : beam_x),
+        .disp_clear (active && (!spr_ctrl[1] || beam_x[0])), .disp_q (spr_q),
+        .frame_end (vsync_hit), .collided (spr_coll), .meeting (spr_meeting)
+    );
+
+    // ========================================================================
     // The picture pipeline: 3 stages, one pixel per clock
     // ========================================================================
     wire [3:0] pat_r, pat_g, pat_b;
@@ -441,9 +485,13 @@ module video #(
     end
 
     // Stage 2: the front layer's pixel, unless it is 0 (transparent) -> palette
+    // Front to back: sprites with Z 3, layer 1, sprites Z 2, layer 0, sprites Z 1, the backdrop
     wire [7:0] p1 = (l_config[1][1:0] != 2'd0) ? l1_q : 8'd0;
     wire [7:0] p0 = (l_config[0][1:0] != 2'd0) ? l0_q : 8'd0;
-    wire [7:0] color_idx = (p1 != 8'd0) ? p1 : (p0 != 8'd0) ? p0 : backdrop;
+    wire [1:0] sz = spr_ctrl[0] ? spr_q[9:8] : 2'd0;
+    wire [7:0] ps = spr_q[7:0];
+    wire [7:0] color_idx = (sz == 2'd3) ? ps : (p1 != 8'd0) ? p1 : (sz == 2'd2) ? ps :
+                           (p0 != 8'd0) ? p0 : (sz == 2'd1) ? ps : backdrop;
     reg [7:0]  s2_gb;
     reg [3:0]  s2_r;
     reg        s2_act, s2_hs, s2_vs;

@@ -308,7 +308,9 @@ uint8_t ReadVideoRegister(const Machine& m, int reg) {
             return uint8_t((isr & ien ? 0x80 : 0) | isr);
         }
         case 26: return r->system_top__DOT__video__DOT__ien;
+        case 30: return r->system_top__DOT__video__DOT__sprites__DOT__collided;
         case 32: return r->system_top__DOT__video__DOT__backdrop;
+        case 33: return r->system_top__DOT__video__DOT__spr_ctrl;
         default: break;
     }
     if (reg >= 48) {                                  // the layers: $D030-$D037, $D038-$D03F
@@ -333,6 +335,8 @@ uint8_t PeekVram(const Machine& m, uint32_t addr) {
     const Vsystem_top___024root* r = m.Root();
     addr &= 0x1FFFF;
     if ((addr & 0x1F000) == 0x1E000) return r->system_top__DOT__video__DOT__font_mem[addr & 0xFFF];
+    if ((addr & 0x1FE00) == 0x1F800)                 // sprite attributes (inside the chip)
+        return uint8_t(r->system_top__DOT__video__DOT__sprites__DOT__attr[(addr >> 3) & 63] >> (8 * (addr & 7)));
     if ((addr & 0x1FE00) == 0x1F000)
         return (addr & 1) ? r->system_top__DOT__video__DOT__pal_hi[(addr >> 1) & 0xFF]
                           : r->system_top__DOT__video__DOT__pal_lo[(addr >> 1) & 0xFF];

@@ -292,8 +292,17 @@ Split in four parts (decided 2026-12-03), each with its own lesson and commit: 1
   interrupts, BASIC in front. Lab bench: the layers in Tools > Video chip.
 - Simulation cost ~15-20% (shadow copies from cross-chip combinational paths; a speed pass after 10c).
 
-#### 10c–10d (next)
-- Hardware sprites (64, in front of / between / behind the layers, collision interrupt).
+#### 10c — Sprites ✔️ (done 2026-12-03: `make test-video` PASS)
+- `rtl/video/sprites.v`: 64 sprites, VERA's attribute layout at `$1F800` (inside the chip), 8-64 pixels square, 4 or 8
+  bits per pixel, flips, palette offset, Z (behind / between / in front of the layers), collision masks.
+- One line ahead into a line buffer ({Z, mask, color}), read-before-write (sprite 0 on top; collisions), cleared by the
+  picture just after showing. Budget: 800 clocks per line, shared memory: e.g. 7 sprites 64 wide at 256 colors.
+- `$D021` SPRITES (on, 320x240), `$D01E` COLLIDE, ISR/IEN bit 2 SPRCOL (VIC-II's bit). Video memory: three-way turns
+  (layer 1, layer 0, sprites) after the CPU.
+- `BALLS.PRG` (32 sprites, depth, collisions on the LEDs); Tools > Video chip: the sprite table with images.
+- Simulation: ~7.3 MHz (10a) -> ~5.5 MHz: a speed pass before 10d.
+
+#### 10d (next)
 - **Gamepads (decided 2026-12-02):** a real PS2/DualShock-protocol controller in Verilog at `$D700` that polls both pads once
   per video frame over the PMOD wires (select, command, data, clock, acknowledge). The simulator plays two PS2 pads **on those
   same wires**, the way it plays a USB-serial adapter, so our controller logic is debugged before the hardware arrives. In the lab

@@ -109,6 +109,35 @@ static uint8_t LayerIndex(const Machine& m, int L, int x, int y) {
     return color(pixel(row, tx), m1 >> 4);
 }
 
+// The sprites (Phase 10c): the first sprite (lowest number) with a pixel here; {Z, index}
+static std::pair<int, uint8_t> SpritePixel(const Machine& m, int x, int y) {
+    const int ctrl = Reg(m, 33);
+    if (!(ctrl & 1)) return {0, 0};
+    const int sx = (ctrl & 2) ? x >> 1 : x, sy = (ctrl & 2) ? y >> 1 : y;
+    for (int n = 0; n < 64; ++n) {
+        uint8_t b[8];
+        for (int k = 0; k < 8; ++k) b[k] = PeekVram(m, 0x1F800 + uint32_t(n * 8 + k));
+        const int z = b[6] >> 2 & 3;
+        if (!z) continue;
+        const int w = 8 << (b[7] >> 4 & 3), h = 8 << (b[7] >> 6), X = b[2] | (b[3] & 3) << 8, Y = b[4] | (b[5] & 3) << 8;
+        const int dx = (sx - X) & 1023, dy = (sy - Y) & 1023;
+        if (dx >= w || dy >= h) continue;
+        const int row = (b[6] & 2) ? h - 1 - dy : dy, col = (b[6] & 1) ? w - 1 - dx : dx;
+        const bool bpp8 = b[1] & 0x80;
+        const uint32_t image = uint32_t(b[1] & 15) << 13 | uint32_t(b[0]) << 5;
+        uint8_t idx;
+        if (bpp8) {
+            idx = RawVram(m, image + uint32_t(row * w + col));
+        } else {
+            const uint8_t byte = RawVram(m, image + uint32_t(row * w / 2 + col / 2));
+            const int nib = (col & 1) ? (byte & 15) : (byte >> 4);
+            idx = nib ? uint8_t((b[7] & 15) * 16 + nib) : 0;
+        }
+        if (idx) return {z, idx};
+    }
+    return {0, 0};
+}
+
 static int LayeredMismatches(const Machine& m, int* first_x = nullptr, int* first_y = nullptr) {
     const auto& frame = m.Monitor().Frame();
     const bool text1 = (Reg(m, 56) & 3) == 1;
@@ -118,7 +147,9 @@ static int LayeredMismatches(const Machine& m, int* first_x = nullptr, int* firs
         for (int x = 0; x < 640; ++x) {
             if (text1 && x / cw == cx && y / 16 == cy) continue;   // (the cursor blinks)
             const uint8_t i1 = LayerIndex(m, 1, x, y), i0 = LayerIndex(m, 0, x, y);
-            const uint32_t want = PaletteRgb(m, i1 ? i1 : i0 ? i0 : Reg(m, 32));
+            const auto [sz, si] = SpritePixel(m, x, y);
+            const uint8_t idx = sz == 3 ? si : i1 ? i1 : sz == 2 ? si : i0 ? i0 : sz == 1 ? si : Reg(m, 32);
+            const uint32_t want = PaletteRgb(m, idx);
             if ((frame[size_t(y) * 640 + size_t(x)] & 0xFFFFFF) != want && bad++ == 0 && first_x) {
                 *first_x = x;
                 *first_y = y;
@@ -139,7 +170,9 @@ static void CheckLayers(Machine& m, const std::string& what) {
             int n = 0;
             for (int x = 0; x < 640; ++x) {
                 const uint8_t i1 = LayerIndex(m, 1, x, y), i0 = LayerIndex(m, 0, x, y);
-                n += (m.Monitor().Frame()[size_t(y) * 640 + size_t(x)] & 0xFFFFFF) != PaletteRgb(m, i1 ? i1 : i0 ? i0 : Reg(m, 32));
+                const auto [sz, si] = SpritePixel(m, x, y);
+                const uint8_t idx = sz == 3 ? si : i1 ? i1 : sz == 2 ? si : i0 ? i0 : sz == 1 ? si : Reg(m, 32);
+                n += (m.Monitor().Frame()[size_t(y) * 640 + size_t(x)] & 0xFFFFFF) != PaletteRgb(m, idx);
             }
             if (n) std::printf(" %d:%d", y, n);
         }
@@ -357,6 +390,82 @@ int main(int argc, char** argv) {
           "registers set");
     Type(m, "POKE 255,110:PRINT CHR$(12);\"TEXT AGAIN\"");
     CheckLayers(m, "layer 1 back to text, layer 0 off");
+
+    // ---- Sprites (Phase 10c) ----------------------------------------------------------
+    std::printf("Sprites ($D021 on, attributes at $1F800):\n");
+    WriteVram(m, 0x12000, Random(0x4000, 7));                 // images: 16 KB of random pixels at $12000
+    WriteVram(m, 0x10000, Random(38400, 8));                  // layer 0: a 320x240 4-bit bitmap behind them
+    Type(m, "POKE 255,14:PRINT CHR$(12);\"SPRITES\"");          // text: transparent background
+    Check(Pokes(m, {{53299, 128}, {53301, 0}, {53296, 3 | 2 << 2 | 0x30}}), "registers set");
+    // 12 random sprites: sizes 8..32, 4 or 8 bits, flips, Z 1..3, palette offsets, masks
+    auto sprite = [](std::vector<uint8_t>& a, int n, uint32_t image, int x, int y, int flags, int size, bool bpp8) {
+        uint8_t* b = &a[size_t(n) * 8];
+        b[0] = uint8_t(image >> 5);
+        b[1] = uint8_t((image >> 13 & 15) | (bpp8 ? 0x80 : 0));
+        b[2] = uint8_t(x);
+        b[3] = uint8_t(x >> 8 & 3);
+        b[4] = uint8_t(y);
+        b[5] = uint8_t(y >> 8 & 3);
+        b[6] = uint8_t(flags);
+        b[7] = uint8_t(size);
+    };
+    std::vector<uint8_t> attrs(512, 0);
+    {
+        std::vector<uint8_t> r = Random(12 * 8, 9);
+        for (int n = 0; n < 12; ++n) {
+            const uint8_t* q = &r[size_t(n) * 8];
+            const int z = 1 + q[0] % 3;
+            sprite(attrs, n, 0x12000 + uint32_t(q[1] % 64) * 128, q[2] * 640 / 256, q[3] * 480 / 256,
+                   (q[4] & 0xF3) | z << 2, q[5] & 0x2F, q[6] & 1);
+        }
+        sprite(attrs, 12, 0x12000, 1016, 100, 0x0C, 0x5A, false);     // X 1016: 8 pixels left of the edge
+        sprite(attrs, 13, 0x12400, 300, 1018, 0x0D, 0x5B, true);      // Y 1018: above the top
+        sprite(attrs, 14, 0x12800, 630, 200, 0x0E, 0x6C, false);      // over the right edge
+    }
+    WriteVram(m, 0x1F800, attrs);
+    Check(PeekVram(m, 0x1F800 + 12 * 8 + 2) == uint8_t(1016 & 255), "attributes written through the port ($1F800)");
+    Type(m, "POKE 53281,1");
+    CheckLayers(m, "15 sprites: random sizes, depths, flips, 4/8 bits, over the edges, over the layers");
+    Type(m, "POKE 53281,3");
+    CheckLayers(m, "the same, coordinates 320x240 (pixels doubled)");
+
+    // Collisions: sprites 20 and 21 overlap, their masks share bit 1; sprite 22 overlaps nothing
+    std::fill(attrs.begin(), attrs.end(), 0);
+    std::vector<uint8_t> solid(64, 0x11);                       // 4-bit pixels, all 1: solid
+    WriteVram(m, 0x16000, solid);
+    sprite(attrs, 20, 0x16000, 100, 100, 0x30 | 0x0C, 0x50, false);  // mask 0011, 16x16... (64 bytes: 16x8)
+    sprite(attrs, 21, 0x16000, 108, 104, 0x60 | 0x0C, 0x10, false);  // mask 0110
+    sprite(attrs, 22, 0x16000, 400, 300, 0xF0 | 0x0C, 0x10, false);
+    WriteVram(m, 0x1F800, attrs);
+    Type(m, "POKE 53273,4:POKE 53281,1");
+    RunMs(m, 50);
+    Check(Reg(m, 30) == 0x2 && (Reg(m, 25) & 4), "two sprites overlap: SPRCOL ($D019 bit 2), COLLIDE ($D01E) = their common mask %0010");
+    CheckLayers(m, "overlapping sprites: the lower number on top");
+    attrs[21 * 8 + 2] = 200;                                    // apart now
+    WriteVram(m, 0x1F800, attrs);
+    RunMs(m, 20);                                               // (the picture they moved in still had them overlap)
+    Type(m, "POKE 53273,4");
+    RunMs(m, 50);
+    Check(Reg(m, 30) == 0 && !(Reg(m, 25) & 4), "apart: no collision (COLLIDE " + std::to_string(Reg(m, 30)) + ", ISR " + std::to_string(Reg(m, 25)) + ")");
+
+    // The budget: 64 sprites 64 pixels wide (8 bits) on the same lines: the first ones are drawn,
+    // the last ones don't get their turn
+    std::fill(attrs.begin(), attrs.end(), 0);
+    for (int n = 0; n < 64; ++n) sprite(attrs, n, 0x12000, (n * 9) % 576, 240, 0x0C, 0x30, true);
+    WriteVram(m, 0x1F800, attrs);
+    RunMs(m, 50);
+    int drawn = 0;
+    for (int n = 0; n < 64; ++n) {                              // is sprite n's own pixel visible (not under 0..n-1)?
+        const int x = (n * 9) % 576 + 63;
+        bool covered = false;
+        for (int k = 0; k < n; ++k) covered |= x >= (k * 9) % 576 && x < (k * 9) % 576 + 64;
+        if (covered) continue;
+        if ((m.Monitor().Frame()[size_t(240) * 640 + size_t(x)] & 0xFFFFFF) == PaletteRgb(m, RawVram(m, 0x12000 + 63))) ++drawn;
+    }
+    Check(drawn >= 5 && drawn < 64 && LayeredMismatches(m) > 0,
+          "64 sprites 64 wide on one line: " + std::to_string(drawn) + " drawn, the rest don't get their turn");
+    Type(m, "POKE 53281,0");
+    CheckLayers(m, "sprites off");
 
     std::printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);
     return g_failures ? 1 : 0;

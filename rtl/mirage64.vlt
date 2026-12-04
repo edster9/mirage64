@@ -21,6 +21,7 @@ lint_off -rule BLKSEQ -file "*rtl/audio/*.v"
 lint_off -rule BLKSEQ -file "*rtl/glue/clock_gen.v"
 // (The layers work out a new line's settings the same way: only on the clock a line starts.)
 lint_off -rule BLKSEQ -file "*rtl/video/layer.v"
+lint_off -rule BLKSEQ -file "*rtl/video/sprites.v"
 
 // ---- 2. Debug probes ("logic analyzer clips") -------------------------------
 // Make these internal signals readable from C++ for the debugger panels.
@@ -88,6 +89,9 @@ public_flat_rd -module "video" -var "l_tilebase"
 public_flat_rd -module "video" -var "l_hscroll"
 public_flat_rd -module "video" -var "l_vscroll"
 public_flat_rd -module "video" -var "l_bmppal"
+public_flat_rd -module "video" -var "spr_ctrl"
+public_flat_rd -module "sprites" -var "attr"
+public_flat_rd -module "sprites" -var "collided"
 public_flat_rd -module "video" -var "raster"
 public_flat_rd -module "video" -var "ien"
 public_flat_rd -module "video" -var "isr"

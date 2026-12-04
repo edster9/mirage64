@@ -83,7 +83,7 @@ module layer (
 
     // ---- The line buffer: two lines of 640 pixels (one drawn, one shown) -----
     reg [7:0] lb [0:2047];
-    always @(posedge clk) rd_q <= lb[rd_addr];
+    always @(posedge clk) if (config_r[1:0] != M_OFF) rd_q <= lb[rd_addr];   // (an off layer rests)
 
     // ---- This line's settings (taken at `start`) -----------------------------
     reg [1:0]  l_mode, l_depth;

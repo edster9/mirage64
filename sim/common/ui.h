@@ -126,6 +126,8 @@ struct UiSnapshot {
     bool irq_line = false, irq_timer = false, irq_video = false;   // the IRQ line, and who pulls it
     uint16_t cinv = 0, cbinv = 0; // the kernel's RAM vectors ($0314 IRQ, $0316 BRK)
     uint16_t palette[256] = {};   // 0x0RGB
+    uint8_t sprite_attr[512] = {};          // the 64 sprites' attributes ($1F800)
+    std::vector<uint8_t> sprite_image[64];  // each shown sprite's image (from video memory)
     uint8_t font[4096] = {};      // 256 characters x 16 rows
     uint64_t serial_sent = 0, serial_received = 0, serial_errors = 0;
     size_t serial_queued = 0;     // typed bytes the adapter hasn't sent yet

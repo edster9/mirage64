@@ -59,6 +59,25 @@ LC_HSCALE    = %00010000 ; pixels twice as wide (320 across)
 LC_VSCALE    = %00100000 ; pixels twice as tall (240 lines)
 LC_TW16      = %01000000 ; tiles 16 wide (else 8)
 LC_TH16      = %10000000 ; tiles 16 tall (else 8)
+; Sprites (Phase 10c): 64, attributes at video address $1F800 + 8 x n (SPR_*)
+VID_SPRITES  = $D021    ; R/W bit 0 = on, bit 1 = coordinates 320x240 (pixels doubled)
+VID_COLLIDE  = $D01E    ; R   collision masks that met in the last picture
+VI_SPRCOL    = %00000100 ; ISR/IEN: sprites collided in the picture that just ended
+VRAM_SPRITES = $1F800
+SPR_ADDR     = 0        ; image address bits 12..5 (image address / 32)
+SPR_MODE     = 1        ; bits 3..0 image address bits 16..13; bit 7: 8 bits per pixel (else 4)
+SPR_X        = 2        ; (2 bytes) 0..1023
+SPR_Y        = 4        ; (2 bytes) 0..1023
+SPR_FLAGS    = 6        ; bits 7..4 collision mask, 3..2 Z (SZ_*), bit 1 flip upside down, bit 0 sideways
+SPR_SIZE     = 7        ; bits 7..6 height, 5..4 width (SS_*), 3..0 palette offset
+SZ_OFF       = %0000
+SZ_BACK      = %0100    ; behind layer 0
+SZ_MIDDLE    = %1000    ; between the layers
+SZ_FRONT     = %1100    ; in front of everything
+SS_8         = 0
+SS_16        = 1
+SS_32        = 2
+SS_64        = 3
 ; A tile map entry: byte 0 = tile number bits 7..0; byte 1 = bits 1..0 tile number bits 9..8,
 ; bit 2 flip sideways, bit 3 flip upside down, bits 7..4 palette offset (color = offset*16 + pixel)
 

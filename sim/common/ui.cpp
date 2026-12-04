@@ -383,6 +383,16 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
     for (int i = 0; i < 256; ++i)
         s.palette[i] = uint16_t((PeekVram(m, 0x1F001 + 2 * uint32_t(i)) & 15) << 8 | PeekVram(m, 0x1F000 + 2 * uint32_t(i)));
     for (int i = 0; i < 4096; ++i) s.font[i] = PeekVram(m, 0x1E000 + uint32_t(i));
+    for (int i = 0; i < 512; ++i) s.sprite_attr[i] = PeekVram(m, 0x1F800 + uint32_t(i));
+    for (int n = 0; n < 64; ++n) {                          // the images of the sprites that are on
+        const uint8_t* b = s.sprite_attr + n * 8;
+        s.sprite_image[n].clear();
+        if (!(b[6] & 0x0C)) continue;
+        const uint32_t image = uint32_t(b[1] & 15) << 13 | uint32_t(b[0]) << 5;
+        const size_t bytes = size_t(8 << (b[7] >> 4 & 3)) * size_t(8 << (b[7] >> 6)) / ((b[1] & 0x80) ? 1 : 2);
+        const auto& vram = m.Root()->system_top__DOT__vram__DOT__mem;
+        for (size_t i = 0; i < bytes; ++i) s.sprite_image[n].push_back(vram[(image + i) & 0x1FFFF]);
+    }
     SampleSchematic(m, s.net_values);
     for (int i = 0; i < 16; ++i) s.chip_activity[i] = m.ChipActivity(i);
     s.vram_busy = m.VramBusy();
@@ -933,6 +943,65 @@ static void DrawVideoTab(const UiSnapshot& s) {
     }
     ImGui::Text("BACKDROP color %d (where both layers are transparent)", r[32]);
     ImGui::EndGroup();
+
+    // ---- Sprites (Phase 10c): the ones that are on, with their images ----
+    int shown = 0;
+    for (int n = 0; n < 64; ++n) shown += (s.sprite_attr[n * 8 + 6] & 0x0C) != 0;
+    char title[120];
+    std::snprintf(title, sizeof title, "Sprites ($D021: %s%s), %d of 64 shown; collisions in the last picture: mask %d",
+                  (r[33] & 1) ? "on" : "OFF", (r[33] & 2) ? ", 320x240" : "", shown, r[30]);
+    ImGui::SeparatorText(title);
+    if (shown && ImGui::BeginTable("sprites", 9, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit |
+                                                     ImGuiTableFlags_ScrollY,
+                                   ImVec2(0, Px(260)))) {
+        static const char* const kZ[4] = {"off", "back", "middle", "front"};
+        for (const char* h : {"#", "image", "X", "Y", "size", "colors", "Z", "flip", "image at / mask"})
+            ImGui::TableSetupColumn(h);
+        ImGui::TableHeadersRow();
+        ImDrawList* sdl = ImGui::GetWindowDrawList();
+        for (int n = 0; n < 64; ++n) {
+            const uint8_t* b = s.sprite_attr + n * 8;
+            if (!(b[6] & 0x0C)) continue;
+            const int w = 8 << (b[7] >> 4 & 3), h = 8 << (b[7] >> 6);
+            const bool bpp8 = b[1] & 0x80;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::Text("%d", n);
+            ImGui::TableNextColumn();
+            const float px = std::max(1.0f, std::floor(Px(32) / float(std::max(w, h))));
+            const ImVec2 o = ImGui::GetCursorScreenPos();
+            const auto& img = s.sprite_image[n];
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    int v;
+                    if (bpp8) v = size_t(y * w + x) < img.size() ? img[size_t(y * w + x)] : 0;
+                    else {
+                        const size_t i = size_t(y * w / 2 + x / 2);
+                        const int nib = i < img.size() ? ((x & 1) ? img[i] & 15 : img[i] >> 4) : 0;
+                        v = nib ? (b[7] & 15) * 16 + nib : 0;
+                    }
+                    if (v)
+                        sdl->AddRectFilled(ImVec2(o.x + float(x) * px, o.y + float(y) * px),
+                                           ImVec2(o.x + float(x + 1) * px, o.y + float(y + 1) * px), Rgb12(s.palette[v]));
+                }
+            ImGui::Dummy(ImVec2(float(w) * px, float(h) * px));
+            ImGui::TableNextColumn();
+            ImGui::Text("%d", b[2] | (b[3] & 3) << 8);
+            ImGui::TableNextColumn();
+            ImGui::Text("%d", b[4] | (b[5] & 3) << 8);
+            ImGui::TableNextColumn();
+            ImGui::Text("%dx%d", w, h);
+            ImGui::TableNextColumn();
+            ImGui::Text(bpp8 ? "256" : "16, offset %d", b[7] & 15);
+            ImGui::TableNextColumn();
+            ImGui::Text("%s", kZ[b[6] >> 2 & 3]);
+            ImGui::TableNextColumn();
+            ImGui::Text("%s%s", (b[6] & 1) ? "H" : "", (b[6] & 2) ? "V" : "");
+            ImGui::TableNextColumn();
+            ImGui::Text("$%05X  %d", (b[1] & 15) << 13 | b[0] << 5, b[6] >> 4);
+        }
+        ImGui::EndTable();
+    }
 
     // ---- Palette: the 16 text colors big, all 256 small ----
     ImGui::SameLine(0, Px(30));
