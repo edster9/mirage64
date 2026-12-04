@@ -51,7 +51,15 @@ module system_top #(
     parameter PAL_HI_FILE = "build/video/palette_hi.hex",
     parameter integer VRAM_BITS = 17,                     // video memory: 17 = 128 KB (SDRAM on the board)
     parameter RAM_FILE = "",                  // optional RAM contents at power-on (test builds)
-    parameter [1:0] RESET_SPEED = 2'd0        // CPU speed after reset (0 = 3.15 MHz; tests use 3)
+    parameter [1:0] RESET_SPEED = 2'd0,       // CPU speed after reset (0 = 3.15 MHz; tests use 3)
+    // Build profiles (simulation speed): chips that aren't essential can be left
+    // out of a simulation build (`make run PROFILE=lean`, or NO="sound sprites").
+    // 0 = the chip is still there (its registers, its pins) but does nothing, and
+    // the simulator drops its logic. The FPGA always gets the whole machine.
+    parameter HAS_SOUND   = 1,                // the sound chip: silent
+    parameter HAS_SPRITES = 1,                // the video chip's sprites: none drawn
+    parameter HAS_LAYER0  = 1,                // the video chip's layer 0: off (layer 1, the text, stays)
+    parameter HAS_PADS    = 1                 // the gamepad controller: no pads answer
 ) (
     input  wire       clk,        // master clock: 25.175 MHz (the VGA pixel clock)
     input  wire       reset,      // active-high: while 1, the board is held in reset
@@ -293,7 +301,7 @@ module system_top #(
     );
 
     // Sound chip at $D400 (SID-compatible): samples out on the audio pins
-    sid sid (
+    sid #(.ENABLE(HAS_SOUND)) sid (
         .clk          (clk),
         .reset        (sys_reset),
         .en           (cpu_ce),
@@ -323,10 +331,11 @@ module system_top #(
     );
 
     // Gamepads at $D700: two PS2 pads, asked for their buttons ~90 times a second
-    gamepad gamepad (
+    gamepad #(.ENABLE(HAS_PADS)) gamepad (
         .clk     (clk),
         .reset   (sys_reset),
         .en      (cpu_ce),
+        .tick    (c64_tick),
         .addr    (cpu_addr[2:0]),
         .dout    (pad_dout),
         .att_n   (pad_att_n),
@@ -343,6 +352,8 @@ module system_top #(
     wire [7:0]  vram_wdata, vram_rdata;
 
     video #(
+        .HAS_SPRITES (HAS_SPRITES),
+        .HAS_LAYER0  (HAS_LAYER0),
         .FONT_FILE   (FONT_FILE),
         .PAL_LO_FILE (PAL_LO_FILE),
         .PAL_HI_FILE (PAL_HI_FILE)

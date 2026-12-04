@@ -2,6 +2,7 @@
 // Mirage 64 — lab bench panels (sim/common/ui.cpp)
 // ============================================================================
 #include "ui.h"
+#include "build_profile.h"
 
 #include "audio_out.h"
 #include "wav.h"
@@ -578,6 +579,11 @@ void DrawBoardPanel(UiControls& c, const UiSnapshot& s) {
     ImGui::Checkbox("Show frame in progress when paused", &c.show_live_frame);
 
     ImGui::SeparatorText("Simulation");
+    if (build::kFull) ImGui::TextDisabled("Build: the whole machine");
+    else ImGui::TextColored(ImVec4(1, 0.7f, 0.3f, 1), "Build: left out: %s", build::LeftOut().c_str());
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("make run PROFILE=lean     (no sound, sprites, layer 0, gamepads: faster)\n"
+                          "make run NO=\"sound pads\"  (any of: sound sprites layer0 pads)\nmake run              (everything)");
     ImGui::Text("Master clock: %.2f MHz", s.speed_hz / 1e6);
     char pct[48];
     std::snprintf(pct, sizeof pct, "%.0f%% of real hardware", 100.0 * s.speed_hz / kClockHz);

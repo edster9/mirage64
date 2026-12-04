@@ -32,7 +32,7 @@ pad:    --    $41 (digital) $5A       buttons 0-7  buttons 8-15     (0 = pressed
               $73 (analog)  "here they come"
 ```
 
-The controller does this on its own, for both pads, **~90 times a second**. The bit clock is 257 kHz (pads accept up
+The controller does this on its own, for both pads, **~90 times a second**. The bit clock is 246 kHz, counted in ticks of the ~1 MHz C64 clock (pads accept up
 to ~500), with a pause of 20 µs before each byte (pads need time to think). The CPU only reads the results, turned
 around to 1 = pressed:
 

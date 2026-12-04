@@ -36,7 +36,9 @@
 
 `default_nettype none
 
-module sprites (
+module sprites #(
+    parameter ENABLE = 1                // 0: no sprites, ever (build profiles, system_top.v)
+) (
     input  wire        clk,
     input  wire        reset,
 
@@ -103,7 +105,7 @@ module sprites (
     // (Only while sprites are on: switched off, the buffers rest. In the FPGA these
     // are the block RAMs' enables; in the simulation, work not done on every clock.)
     wire draw0 = drawing && !l_buf, draw1 = drawing && l_buf;
-    wire busy  = enable | drawing;
+    wire busy  = ENABLE && (enable | drawing);
     always @(posedge clk) if (busy) begin
         q0 <= sb0[draw0 ? rmw_addr : disp_x];
         if (draw0 ? w_on : (c_on && !disp_buf_q)) sb0[draw0 ? w_addr : c_addr] <= draw0 ? w_data : 14'd0;
@@ -148,7 +150,7 @@ module sprites (
     reg [2:0]  f_cnt;
     reg        v_pend;
 
-    assign vreq  = (state == S_DRAW) && (f_left != 7'd0) && (f_cnt + {2'd0, v_pend} < 3'd3);
+    assign vreq  = ENABLE && (state == S_DRAW) && (f_left != 7'd0) && (f_cnt + {2'd0, v_pend} < 3'd3);
     assign vaddr = d_addr;
 
     // The next pixel, from the front of the queue
@@ -173,7 +175,7 @@ module sprites (
     reg [5:0]  row;
     reg [2:0]  rb_log;
 
-    always @(posedge clk) begin
+    always @(posedge clk) if (ENABLE) begin
         // ---- The pipeline's second step: write, unless a lower-numbered sprite was there
         w_on <= 1'b0;
         if (p_on) begin

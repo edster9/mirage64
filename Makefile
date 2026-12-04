@@ -33,7 +33,27 @@ TOP       := system_top
 RTL       := $(abspath rtl/system_top.v $(wildcard rtl/*/*.v))
 VLT       := $(abspath rtl/mirage64.vlt)    # Verilator config: lint waivers + debug probes
 BUILD     := build
-NATIVE    := $(BUILD)/native
+
+# ---- Build profiles (simulation speed) ----------------------------------------
+# Chips that aren't essential can be left out of a lab bench build: the computer
+# still works (BASIC, the DOS, the text screen), the simulation runs faster.
+#   make run PROFILE=lean            no sound, sprites, layer 0, gamepads
+#   make run NO="sound sprites"      any of: sound sprites layer0 pads
+# Each combination builds in its own folder (build/native-no-...), so switching
+# is quick after the first time. Tests and the FPGA always use the whole machine.
+NO        ?=
+PROFILE   ?= full
+NO_ALL    := $(sort $(NO) $(if $(filter lean,$(PROFILE)),sound sprites layer0 pads))
+FEATURES  := sound sprites layer0 pads
+$(foreach f,$(NO_ALL),$(if $(filter $(f),$(FEATURES)),,$(error NO: unknown chip "$(f)" (one of: $(FEATURES)))))
+empty     :=
+space     := $(empty) $(empty)
+PROFILE_TAG := $(if $(NO_ALL),-no-$(subst $(space),-,$(NO_ALL)))
+FEATURE_PARAMS := $(if $(filter sound,$(NO_ALL)),-GHAS_SOUND=0) $(if $(filter sprites,$(NO_ALL)),-GHAS_SPRITES=0) \
+                  $(if $(filter layer0,$(NO_ALL)),-GHAS_LAYER0=0) $(if $(filter pads,$(NO_ALL)),-GHAS_PADS=0)
+FEATURE_DEFS   := $(if $(filter sound,$(NO_ALL)),-DMIRAGE_NO_SOUND) $(if $(filter sprites,$(NO_ALL)),-DMIRAGE_NO_SPRITES) \
+                  $(if $(filter layer0,$(NO_ALL)),-DMIRAGE_NO_LAYER0) $(if $(filter pads,$(NO_ALL)),-DMIRAGE_NO_PADS)
+NATIVE    := $(BUILD)/native$(PROFILE_TAG)
 
 # The Schematic tab's drawing, generated from the Verilog (Yosys lists the chips,
 # pins and nets) + rtl/schematic.toml (where each chip goes). The generator stops
@@ -88,7 +108,10 @@ SDL_LIBS   := $(shell sdl2-config --libs)
 #   -O3                : optimize the generated model hard (speed matters!)
 #   --x-assign/--x-initial fast : don't spend effort modelling unknown 'X' values
 #   -Wall              : all warnings on — keep the hardware clean
-VERILATOR_OPTS  := -O3 --x-assign fast --x-initial fast -Wall --top-module $(TOP)
+#   -fno-split         : keep each always block in one piece. Verilator normally splits
+#                        blocks into a piece per register, each re-checking its own
+#                        conditions on every clock. Measured (speed pass): +13-17%.
+VERILATOR_OPTS  := -O3 -fno-split --x-assign fast --x-initial fast -Wall --top-module $(TOP)
 
 # C++ compiler speed flags for the native build (measured: +~10% simulation speed):
 #   -march=native : use every instruction THIS computer's CPU supports
@@ -105,7 +128,7 @@ NATIVE_OPT := -O3 -march=native -flto=auto
 # Re-recorded automatically when the hardware or the simulator core changes.
 # `make sim PGO=0`: a plain build.
 PGO       ?= 1
-PGO_DATA  := $(abspath $(BUILD)/pgo)
+PGO_DATA  := $(abspath $(BUILD)/pgo$(PROFILE_TAG))
 PGO_STAMP := $(PGO_DATA)/profile.stamp
 
 # The lab bench's compiler (measured, both with PGO: clang 18 ~5-7% faster than gcc 13).
@@ -134,13 +157,13 @@ endif
 # Gotcha: Verilator's generated Makefile appends its own optimization level
 # (-Os, "optimize for size") AFTER our flags on our own .cpp files, and with
 # g++ the LAST -O wins. Override its OPT_* variables so everything gets -O3.
-VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) \
+VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEATURE_PARAMS) \
                    -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3 $(SIM_CXX)" \
                    --Mdir $(NATIVE) -o $(EXE) \
-                   -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
+                   -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -270,18 +293,55 @@ $(PGO_STAMP): NATIVE_PGO = $(PGO_GEN)        # (this step builds with the record
 # the real build: the profile files are named after the object files' paths.)
 $(PGO_STAMP): $(NATIVE)/compiler.txt $(RTL) $(VLT) $(COMMON)/machine.cpp $(COMMON)/machine.h $(COMMON)/vga_monitor.cpp \
               $(COMMON)/sd_card.cpp $(COMMON)/sd_card.h \
-              $(COMMON)/serial_port.h $(COMMON)/logic_analyzer.h $(SW_BUILD)/rom.hex $(SCH_H)
+              $(COMMON)/serial_port.h $(COMMON)/logic_analyzer.h $(SW_BUILD)/rom.hex $(SCH_H) $(TOOLS)/m64 $(GAME_PRGS)
 	@echo "PGO: recording a speed profile (instrumented build + a short benchmark)..."
 	rm -rf $(PGO_DATA) && mkdir -p $(PGO_DATA) $(NATIVE)
 	find $(NATIVE) -name '*.o' -delete
 	verilator $(VERILATOR_FLAGS) $(VLT) $(RTL) $(NATIVE_SRC) $(IMGUI_SRC) > $(PGO_DATA)/build.log
 	./$(NATIVE)/$(EXE) --bench --short
+	# ... and a game: MIRAGE PATROL's title screen (layers, raster splits, a sprite, music)
+	$(TOOLS)/m64 img new $(PGO_DATA)/card.img 64 > /dev/null
+	$(TOOLS)/m64 img mkdir $(PGO_DATA)/card.img /GAMES > /dev/null
+	$(TOOLS)/m64 img put $(PGO_DATA)/card.img $(GAMES_BUILD)/patrol.prg /GAMES/PATROL.PRG > /dev/null
+	./$(NATIVE)/$(EXE) --sd $(PGO_DATA)/card.img --no-sound --type 'RUN "GAMES/PATROL"\n' --frames 360 \
+	  --screenshot $(PGO_DATA)/game.ppm > /dev/null
 	$(PGO_MERGE)
 	find $(NATIVE) -name '*.o' -delete     # step 2 (make sim) recompiles everything with the profile
 	touch $@
 
 run: sim
 	./$(NATIVE)/$(EXE)
+
+# ----------------------------------------------------- speed measurement ----
+# `make speed`: the model alone (no window), three workloads: BASIC idle, BASIC
+# printing, MIRAGE PATROL playing (sim/test/bench_main.cpp). Same compiler and
+# flags as the lab bench, without PGO: for comparing one change with the next.
+# `make prof`: the same, built for gprof with Verilator's --prof-cfuncs (one C++
+# function per always block / assign, named after its source line): the report
+# (build/prof/report.txt) says which parts of the Verilog cost the most.
+SPEED := $(BUILD)/speed$(PROFILE_TAG)
+speed: check-env rom examples
+	@mkdir -p $(SPEED)
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3 $(SIM_CXX)" $(ROM_PARAMS) $(FEATURE_PARAMS) \
+	  --Mdir $(SPEED) -o speed -CFLAGS "$(SIM_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(SIM_OPT) $(SIM_LD)" \
+	  $(VLT) $(RTL) $(abspath sim/test/bench_main.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp \
+	                          $(COMMON)/sd_card.cpp $(COMMON)/fat32.cpp) > $(SPEED)/build.log
+	./$(SPEED)/speed
+
+#   (gprof's own instrumentation made the model ~100x slower; this samples instead:
+#   a timer notes where the program is ~1000 times a second, at almost full speed.)
+#   `make prof WORKLOAD=game` profiles one workload (idle, basic, game).
+PROF := $(BUILD)/prof
+prof: check-env rom examples
+	@mkdir -p $(PROF)
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) --output-split-cfuncs 60 \
+	  -MAKEFLAGS "OPT_FAST=-O2 OPT_SLOW=-O2 OPT_GLOBAL=-O2" $(ROM_PARAMS) \
+	  --Mdir $(PROF) -o prof -CFLAGS "-O2 -g -fno-inline-functions -fno-inline-small-functions -DSAMPLE_PROFILE -std=c++17 -I$(COMMON)" \
+	  $(VLT) $(RTL) $(abspath sim/test/bench_main.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp \
+	                          $(COMMON)/sd_card.cpp $(COMMON)/fat32.cpp) > $(PROF)/build.log
+	SPEED_SECONDS=2 PROF_OUT=$(PROF)/samples.txt ./$(PROF)/prof $(WORKLOAD)
+	python3 sw/tools/prof_report.py $(PROF)/prof $(PROF)/samples.txt $(PROF) 40 | tee $(PROF)/report.txt
 
 bench: sim
 	@for s in 0 1 2 3; do echo "--- switches=$$s"; ./$(NATIVE)/$(EXE) --bench --switches $$s; done

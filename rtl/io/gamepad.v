@@ -14,9 +14,11 @@
 //   host:  $01   $42   $00      $00        $00
 //   pad:   --    ID    $5A      buttons    buttons     (ID $41: digital, $73: analog)
 //
-// The buttons come as 16 bits, 0 = pressed. This chip asks both pads about 96
+// The buttons come as 16 bits, 0 = pressed. This chip asks both pads about 90
 // times a second, all by itself, and keeps the answers for the CPU, turned
-// around: 1 = pressed.
+// around: 1 = pressed. It counts time in ticks of the C64 clock (~1 MHz, from
+// clock_gen): plenty for a 246 kHz bit clock, and 25 times less work than
+// counting the 25 MHz master clock (lesson "speed").
 //
 //   $D700 PAD1     bit 0 SELECT  1 L3  2 R3  3 START  4 UP  5 RIGHT  6 DOWN  7 LEFT
 //   $D701 PAD1_HI  bit 0 L2  1 R2  2 L1  3 R1  4 TRIANGLE  5 CIRCLE  6 CROSS  7 SQUARE
@@ -32,10 +34,13 @@
 
 `default_nettype none
 
-module gamepad (
+module gamepad #(
+    parameter ENABLE = 1               // 0: no pads ever answer (build profiles, system_top.v)
+) (
     input  wire       clk,
     input  wire       reset,
     input  wire       en,          // CPU clock enable (register reads)
+    input  wire       tick,        // the C64 clock, ~985 kHz: the controller's time base
     input  wire [2:0] addr,
     output reg  [7:0] dout,
 
@@ -45,10 +50,10 @@ module gamepad (
     input  wire       dat          // (pulled up on the board: 1 when no pad answers)
 );
 
-    // ---- Timing (25.175 MHz master clock) ------------------------------------------
-    localparam [5:0]  HALF  = 6'd48;       // half a bit: 49 clocks (48..0) -> a 257 kHz clock
-    localparam [9:0]  GAP   = 10'd500;     // ~20 us after ATT, between bytes, after the last
-    localparam [17:0] EVERY = 18'h3FFFF;   // ask again every 2^18 clocks: ~90 times a second
+    // ---- Timing, in ticks of the C64 clock (985,248 a second) ------------------------
+    localparam [5:0]  HALF  = 6'd1;        // half a bit: 2 ticks -> a 246 kHz bit clock
+    localparam [9:0]  GAP   = 10'd20;      // ~20 us after ATT, between bytes, after the last
+    localparam [17:0] EVERY = 18'd10250;   // ask again every ~10.4 ms: ~90 times a second
 
     reg [17:0] wait_cnt;
     reg [9:0]  gap_cnt;
@@ -74,7 +79,7 @@ module gamepad (
     endfunction
 
     always @(posedge clk) begin
-        case (state)
+        if (ENABLE && tick) case (state)
             S_WAIT: begin                  // between exchanges: both pads deselected
                 wait_cnt <= wait_cnt + 18'd1;
                 if (wait_cnt == EVERY) begin
@@ -90,7 +95,7 @@ module gamepad (
                     if (byte_i == 3'd5) begin          // all 5 done: let go of the pad
                         att_n    <= 2'b11;
                         state    <= S_WAIT;
-                        wait_cnt <= pad ? 18'd0 : EVERY - 18'd600;   // pad 2 right after pad 1
+                        wait_cnt <= pad ? 18'd0 : EVERY - 18'd25;    // pad 2 right after pad 1
                         pad      <= ~pad;
                     end else begin
                         tx       <= command(byte_i);

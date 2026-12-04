@@ -33,7 +33,9 @@
 
 `default_nettype none
 
-module sid (
+module sid #(
+    parameter ENABLE = 1                // 0: a silent chip (build profiles, system_top.v)
+) (
     input  wire        clk,
     input  wire        reset,
     input  wire        en,          // CPU clock enable (register read path)
@@ -47,6 +49,10 @@ module sid (
     output reg  signed [15:0] sample,     // the sound: 48,000 samples per second (signed)
     output reg         sample_valid       // one-clock pulse: a new sample
 );
+
+    // Switched off (ENABLE = 0), the chip never sees a tick: nothing moves, no
+    // samples come out. Verilator then drops all the logic that only acts on ticks.
+    wire tk = ENABLE ? tick : 1'b0;
 
     // ========================================================================
     // Registers
@@ -80,7 +86,7 @@ module sid (
             sid_voice osc (
                 .clk      (clk),
                 .reset    (reset),
-                .tick     (tick),
+                .tick     (tk),
                 .freq     ({r[B + 1], r[B]}),
                 .pw       ({r[B + 3][3:0], r[B + 2]}),
                 .ctrl     (r[B + 4]),
@@ -93,7 +99,7 @@ module sid (
             sid_env envelope (
                 .clk   (clk),
                 .reset (reset),
-                .tick  (tick),
+                .tick  (tk),
                 .gate  (r[B + 4][0]),
                 .ad    (r[B + 5]),
                 .sr    (r[B + 6]),
@@ -107,7 +113,7 @@ module sid (
     // ========================================================================
     reg [7:0] stage;
     always @(posedge clk) begin
-        stage <= {stage[6:0], tick};
+        if (tk || stage != 8'd0) stage <= {stage[6:0], tk};   // (only while a tick travels through)
         if (reset) stage <= 8'd0;
     end
 

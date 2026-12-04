@@ -38,7 +38,9 @@
 
 `default_nettype none
 
-module layer (
+module layer #(
+    parameter ENABLE = 1                // 0: always off (build profiles, system_top.v)
+) (
     input  wire        clk,
     input  wire        reset,
 
@@ -83,7 +85,7 @@ module layer (
 
     // ---- The line buffer: two lines of 640 pixels (one drawn, one shown) -----
     reg [7:0] lb [0:2047];
-    always @(posedge clk) if (config_r[1:0] != M_OFF) rd_q <= lb[rd_addr];   // (an off layer rests)
+    always @(posedge clk) if (ENABLE && config_r[1:0] != M_OFF) rd_q <= lb[rd_addr];   // (an off layer rests)
 
     // ---- This line's settings (taken at `start`) -----------------------------
     reg [1:0]  l_mode, l_depth;
@@ -128,9 +130,9 @@ module layer (
     wire [16:0] data_addr = row_addr + ((l_mode == M_TILE && half_eff) ? {13'd0, nbytes} : 17'd0) + {14'd0, f_k};
 
     wire want_data = (f_step == S_DATA) && (l_mode != M_TEXT) && ((l_mode == M_BMP) || maps_in);
-    assign vreq  = f_on && !g_done && ((f_step == S_MAP0) || (f_step == S_MAP1) || want_data);
+    assign vreq  = ENABLE && f_on && !g_done && ((f_step == S_MAP0) || (f_step == S_MAP1) || want_data);
     assign vaddr = (f_step == S_MAP0) ? map_addr : (f_step == S_MAP1) ? {map_addr[16:1], 1'b1} : data_addr;
-    assign freq  = f_on && !g_done && (l_mode == M_TEXT) && (f_step == S_DATA) && g_gotm[0];
+    assign freq  = ENABLE && f_on && !g_done && (l_mode == M_TEXT) && (f_step == S_DATA) && g_gotm[0];
     assign faddr = {g_m0, l_trow};
 
     // ---- Emitting a group -----------------------------------------------------
@@ -190,7 +192,7 @@ module layer (
     reg [7:0]  next_col, col_v;
     reg [16:0] rowaddr_v;
 
-    always @(posedge clk) begin
+    always @(posedge clk) if (ENABLE) begin
         // ---- A byte arrives -------------------------------------------------
         if (v_pend) begin
             case (v_slot)

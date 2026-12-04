@@ -298,9 +298,9 @@ at = [294, 24]
 w  = 26
 bottom = ["addr", "dout"]
 top    = ["att_n", "pad_clk", "cmd", "dat"]
-left   = ["clk", "reset", "en"]
+left   = ["clk", "reset", "en", "tick"]
 activity = "src:11"
-info = """Two PlayStation (PS2/DualShock) gamepads: about 96 times a second it asks each pad for its
+info = """Two PlayStation (PS2/DualShock) gamepads: about 90 times a second it asks each pad for its
 buttons over 4 wires (ATT, CLK, CMD, DAT: a serial protocol like SPI) and keeps the answers
 for the CPU ($D700-$D703, 1 = pressed). On the board: the Sipeed Game Module on PMOD 3."""
 

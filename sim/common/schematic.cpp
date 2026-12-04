@@ -12,6 +12,7 @@
 //   drag/wheel pan and zoom
 // ============================================================================
 #include "schematic.h"
+#include "build_profile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -403,8 +404,8 @@ void DrawSchematicPanel(UiControls& c, const UiSnapshot& s) {
         if (b.kind == sch::kPlanned && !c.sch_planned) continue;
         const ImVec2 p0 = g_view.W(b.x, b.y), p1 = g_view.W(b.x + b.w, b.y + b.h);
         const float round = b.kind == kConnector ? 0.8f * g_view.scale : 0.2f * g_view.scale;
-        if (b.kind == sch::kPlanned) {
-            DashedRect(b.x, b.y, b.w, b.h, kPlannedCol);
+        if (b.kind == sch::kPlanned || !build::Fitted(b.id)) {
+            DashedRect(b.x, b.y, b.w, b.h, kPlannedCol);   // (also: a chip this build left out)
         } else {
             ImU32 fill = b.kind == kConnector ? kConnFill : kChipFill;
             if (c.sch_activity && b.activity >= 0) fill = Mix(fill, kGlow, g_glow[i]);
@@ -416,9 +417,12 @@ void DrawSchematicPanel(UiControls& c, const UiSnapshot& s) {
             g_dl->AddRect(p0, p1, edge, round, 0, std::max(1.0f, thick * g_view.scale));
         }
         const float ty = b.y + (b.hdr - 4) + 0.5f;
-        const ImU32 tcol = b.kind == sch::kPlanned ? kPlannedCol : kText;
+        const bool absent = b.kind == sch::kPlanned || !build::Fitted(b.id);
+        const ImU32 tcol = absent ? kPlannedCol : kText;
         Text(b.x + b.w / 2, ty, 1.45f, tcol, b.title, 0.5f);
-        if (b.subtitle) Text(b.x + b.w / 2, ty + 1.75f, 1.05f, b.kind == sch::kPlanned ? kPlannedCol : kTextDim, b.subtitle, 0.5f);
+        if (b.kind != sch::kPlanned && !build::Fitted(b.id))
+            Text(b.x + b.w / 2, ty + 1.75f, 1.05f, kPlannedCol, "not fitted in this build", 0.5f);
+        else if (b.subtitle) Text(b.x + b.w / 2, ty + 1.75f, 1.05f, absent ? kPlannedCol : kTextDim, b.subtitle, 0.5f);
     }
 
     // Pins
@@ -499,6 +503,10 @@ void DrawSchematicPanel(UiControls& c, const UiSnapshot& s) {
         ImGui::BeginTooltip();
         ImGui::TextUnformatted(b.title);
         if (b.kind == sch::kPlanned) ImGui::TextDisabled("planned: not built yet");
+        else if (!build::Fitted(b.id)) ImGui::TextColored(ImVec4(1, 0.7f, 0.3f, 1), "left out of this simulation build (make run PROFILE=... / NO=...)");
+        else if (!std::strcmp(b.id, "video") && (!build::kSprites || !build::kLayer0))
+            ImGui::TextColored(ImVec4(1, 0.7f, 0.3f, 1), "this simulation build: %s%s", build::kSprites ? "" : "no sprites ",
+                               build::kLayer0 ? "" : "no layer 0");
         else if (b.module) ImGui::TextDisabled("module %s, instance %s  (%s)", b.module, b.id, b.file ? b.file : "");
         if (b.range) ImGui::Text("addresses %s", b.range);
         else ImGui::TextDisabled("connector: the edge of the board");

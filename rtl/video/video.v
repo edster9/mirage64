@@ -92,6 +92,8 @@
 `default_nettype none
 
 module video #(
+    parameter HAS_SPRITES = 1,                 // (build profiles: see system_top.v)
+    parameter HAS_LAYER0  = 1,
     parameter FONT_FILE   = "build/video/font.hex",
     parameter PAL_LO_FILE = "build/video/palette_lo.hex",
     parameter PAL_HI_FILE = "build/video/palette_hi.hex"
@@ -421,7 +423,7 @@ module video #(
     wire       cursor_vis = cur_on && (!cur_blink || frame_count[4]);  // blink: 16 frames on, 16 off
     wire [7:0] l0_q, l1_q;
 
-    layer layer0 (
+    layer #(.ENABLE(HAS_LAYER0)) layer0 (
         .clk (clk), .reset (reset),
         .config_r (l_config[0]), .mapsize (l_mapsize[0]), .mapbase (l_mapbase[0]), .tilebase (l_tilebase[0]),
         .hscroll (l_hscroll[0]), .vscroll (l_vscroll[0]), .bmp_pal (l_bmppal[0]),
@@ -448,7 +450,7 @@ module video #(
     // ========================================================================
     wire [9:0] spr_q;
 
-    sprites sprites (
+    sprites #(.ENABLE(HAS_SPRITES)) sprites (
         .clk (clk), .reset (reset),
         .enable (spr_ctrl[0]), .double (spr_ctrl[1]),
         .start (start), .line (next_line[8:0]),
@@ -465,6 +467,8 @@ module video #(
     wire [3:0] pat_r, pat_g, pat_b;
 
     test_pattern pattern (
+        .clk   (clk),
+        .en    (test_mode),
         .x     (beam_x),
         .y     (beam_y),
         .frame (frame_count),
@@ -474,21 +478,20 @@ module video #(
         .b     (pat_b)
     );
 
-    // Stage 1: the layers read their line buffers (above); the beam's signals wait with them
+    // Stage 1: the layers read their line buffers (above), the test pattern its color
+    // (pat_*: registered inside it); the beam's signals wait with them
     reg        s1_act, s1_hs, s1_vs;
-    reg [11:0] s1_pat;
     always @(posedge clk) begin
         s1_act <= active;
         s1_hs  <= hs_n;
         s1_vs  <= vs_n;
-        s1_pat <= {pat_r, pat_g, pat_b};
     end
 
     // Stage 2: the front layer's pixel, unless it is 0 (transparent) -> palette
     // Front to back: sprites with Z 3, layer 1, sprites Z 2, layer 0, sprites Z 1, the backdrop
     wire [7:0] p1 = (l_config[1][1:0] != 2'd0) ? l1_q : 8'd0;
-    wire [7:0] p0 = (l_config[0][1:0] != 2'd0) ? l0_q : 8'd0;
-    wire [1:0] sz = spr_ctrl[0] ? spr_q[9:8] : 2'd0;
+    wire [7:0] p0 = (HAS_LAYER0 && l_config[0][1:0] != 2'd0) ? l0_q : 8'd0;
+    wire [1:0] sz = (HAS_SPRITES && spr_ctrl[0]) ? spr_q[9:8] : 2'd0;
     wire [7:0] ps = spr_q[7:0];
     wire [7:0] color_idx = (sz == 2'd3) ? ps : (p1 != 8'd0) ? p1 : (sz == 2'd2) ? ps :
                            (p0 != 8'd0) ? p0 : (sz == 2'd1) ? ps : backdrop;
@@ -502,7 +505,7 @@ module video #(
         s2_act <= s1_act;
         s2_hs  <= s1_hs;
         s2_vs  <= s1_vs;
-        s2_pat <= s1_pat;
+        s2_pat <= {pat_r, pat_g, pat_b};
     end
 
     // Stage 3: to the pins (registered: no glitches leave the chip). Black

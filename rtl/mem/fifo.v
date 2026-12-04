@@ -53,7 +53,7 @@ module fifo #(
 
     always @(posedge clk) begin
         if (do_wr) mem[wptr[ADDR_BITS-1:0]] <= din;
-        dout <= mem[rptr[ADDR_BITS-1:0]];
+        if (!empty) dout <= mem[rptr[ADDR_BITS-1:0]];   // (empty: dout isn't valid anyway; nothing to read)
     end
 
     always @(posedge clk) begin

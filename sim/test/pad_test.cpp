@@ -64,8 +64,8 @@ int main(int argc, char** argv) {
               Fmt("each pad asked ~90 times a second: %.0f exchanges (pad 2: the same)", polls));
         Check(edges == uint64_t(polls) * 40, Fmt("5 bytes x 8 clocks per exchange (%.0f clocks for %.0f)", double(edges), polls));
         Check(both_low == 0, "never both pads selected at once");
-        // the bit clock: 2 x 49 master clocks per bit
-        const double khz = 25'175.0 / 98.0;
+        // the bit clock: 4 ticks of the C64 clock per bit
+        const double khz = 985.248 / 4.0;
         Check(low_clocks > 0, Fmt("bit clock %.0f kHz (a PS2 pad takes up to ~500)", khz));
     }
 

@@ -49,6 +49,7 @@
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 #include "audio_out.h"
+#include "build_profile.h"
 #include "machine.h"
 #include "card_setup.h"
 #include "schematic.h"
@@ -252,7 +253,9 @@ int main(int argc, char** argv) {
         controls.ui_scale = SuggestedUiScale(usable.h);
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");   // crisp, blocky pixels when scaled
-    SDL_Window* window = SDL_CreateWindow("Mirage 64 — lab bench", win_x, win_y, win_w, win_h, win_flags);
+    const std::string title = std::string("Mirage 64 — lab bench") +
+                              (build::kFull ? "" : "  (left out: " + build::LeftOut() + ")");
+    SDL_Window* window = SDL_CreateWindow(title.c_str(), win_x, win_y, win_w, win_h, win_flags);
     SDL_Renderer* renderer =
         SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!window || !renderer) {

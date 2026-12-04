@@ -303,7 +303,7 @@ Split in four parts (decided 2026-12-03), each with its own lesson and commit: 1
 - Simulation: ~7.3 MHz (10a) -> ~5.5 MHz: a speed pass before 10d.
 
 #### 10d — Gamepads + a game ✔️ (done 2026-12-04: `make test-pad`, `make test-game` PASS)
-- `rtl/io/gamepad.v` at `$D700`: the PS2 protocol (ATT x2, CLK 257 kHz, CMD, DAT; LSB first), both pads polled ~90
+- `rtl/io/gamepad.v` at `$D700`: the PS2 protocol (ATT x2, CLK 246 kHz, CMD, DAT; LSB first), both pads polled ~90
   times a second; buttons 1 = pressed (`$D700-$D703`), STATUS `$D704`, IDs `$D705/$D706`. Pins `pad_att_n[1:0]`,
   `pad_clk`, `pad_cmd`, `pad_dat` (no ACK: to confirm the Sipeed Game Module's wiring on arrival).
 - Simulated pads on the pins (`sim/common/gamepads.h`); lab bench: F9 = the keyboard plays pad 1, the pads drawn on the

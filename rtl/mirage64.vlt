@@ -22,6 +22,7 @@ lint_off -rule BLKSEQ -file "*rtl/glue/clock_gen.v"
 // (The layers work out a new line's settings the same way: only on the clock a line starts.)
 lint_off -rule BLKSEQ -file "*rtl/video/layer.v"
 lint_off -rule BLKSEQ -file "*rtl/video/sprites.v"
+lint_off -rule BLKSEQ -file "*rtl/video/test_pattern.v"
 
 // ---- 2. Debug probes ("logic analyzer clips") -------------------------------
 // Make these internal signals readable from C++ for the debugger panels.
