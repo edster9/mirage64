@@ -26,6 +26,7 @@
 #include "Vsystem_top.h"
 #include "Vsystem_top___024root.h"   // internal signals made public by rtl/mirage64.vlt
 #include "logic_analyzer.h"
+#include "gamepads.h"
 #include "sd_card.h"
 #include "serial_port.h"
 #include "vga_monitor.h"
@@ -160,6 +161,8 @@ public:
         top_->uart_rx = serial_.Clock(top_->uart_tx, !top_->uart_rts_n);
         // The virtual SD card watches the SPI pins and answers on MISO.
         top_->sd_miso = sd_.Clock(top_->sd_cs_n, top_->sd_sck, top_->sd_mosi);
+        // The two virtual gamepads answer on DAT.
+        top_->pad_dat = pads_.Clock(top_->pad_att_n, top_->pad_clk, top_->pad_cmd);
         // Key events onto the keyboard pins: a one-clock pulse each, a little apart.
         if (top_->key_valid) top_->key_valid = 0;
         else if (!keys_.empty() && ++key_gap_ >= kKeyGap) PresentKey();
@@ -241,6 +244,9 @@ public:
     // The SD card socket: Sd().Insert(image) / Sd().Eject(). The card-detect pin
     // follows (call SyncCardDetect() after inserting/ejecting).
     SdCard& Sd() { return sd_; }
+    // The two gamepads on the PMOD pins: Pads().buttons[0] = pad 1 (1 = pressed).
+    Gamepads& Pads() { return pads_; }
+    const Gamepads& Pads() const { return pads_; }
     const SdCard& Sd() const { return sd_; }
     void SyncCardDetect() { top_->sd_cd_n = sd_.Present() ? 0 : 1; }
 
@@ -286,6 +292,7 @@ public:
     const LogicAnalyzer& Analyzer() const { return la_; }
 
     Vsystem_top___024root* Root() const { return root_; }   // probes (read-only use!)
+    Vsystem_top* Top() const { return top_; }               // the pins (tests: watch the wires)
 
     // Save the monitor's current picture as a PPM image file.
     bool SaveScreenshot(const std::string& path) const;
@@ -320,6 +327,7 @@ private:
     VgaMonitor monitor_{kClockHz};
     SerialPort serial_{kClockHz, kSerialBaud};
     SdCard sd_;
+    Gamepads pads_;
     std::vector<int16_t> audio_;
 
     struct KeyEvent { uint8_t code; bool down; };

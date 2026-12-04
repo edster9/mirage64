@@ -262,7 +262,7 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   (discussed 2026-12-03); a one-pin sigma-delta analog output too if a spare pin turns up. USB speakers: ruled out.
 - Simulation cost measured and cut from 22% to ~12% (lesson 9, section 5).
 
-### Phase 10 — Interrupts, graphics (next)
+### Phase 10 — Interrupts, graphics, gamepads ✔️ (done 2026-12-04)
 Split in four parts (decided 2026-12-03), each with its own lesson and commit: 10a interrupts, 10b graphics layers,
 10c sprites, 10d gamepads + a game. Graphics: VERA-style (decided 2026-12-03). Banked RAM moved to Phase 11.
 
@@ -302,15 +302,16 @@ Split in four parts (decided 2026-12-03), each with its own lesson and commit: 1
 - `BALLS.PRG` (32 sprites, depth, collisions on the LEDs); Tools > Video chip: the sprite table with images.
 - Simulation: ~7.3 MHz (10a) -> ~5.5 MHz: a speed pass before 10d.
 
-#### 10d (next)
-- **Gamepads (decided 2026-12-02):** a real PS2/DualShock-protocol controller in Verilog at `$D700` that polls both pads once
-  per video frame over the PMOD wires (select, command, data, clock, acknowledge). The simulator plays two PS2 pads **on those
-  same wires**, the way it plays a USB-serial adapter, so our controller logic is debugged before the hardware arrives. In the lab
-  bench the pads' buttons come from **keyboard mappings** (no USB gamepads, no usbipd in software). On hardware: the Sipeed
-  Game Module on PMOD 3 (a USB-to-PS2 gamepad adapter would also plug in there).
-- ✅ A small game or demo in BASIC or assembly.
+#### 10d — Gamepads + a game ✔️ (done 2026-12-04: `make test-pad`, `make test-game` PASS)
+- `rtl/io/gamepad.v` at `$D700`: the PS2 protocol (ATT x2, CLK 257 kHz, CMD, DAT; LSB first), both pads polled ~90
+  times a second; buttons 1 = pressed (`$D700-$D703`), STATUS `$D704`, IDs `$D705/$D706`. Pins `pad_att_n[1:0]`,
+  `pad_clk`, `pad_cmd`, `pad_dat` (no ACK: to confirm the Sipeed Game Module's wiring on arrival).
+- Simulated pads on the pins (`sim/common/gamepads.h`); lab bench: F9 = the keyboard plays pad 1, the pads drawn on the
+  board panel (mouse holds buttons).
+- **MIRAGE PATROL** (`sw/games/patrol.s`, `/GAMES/PATROL.PRG`, chosen by the user 2026-12-04): a side-scrolling shooter
+  using everything of Phase 10. Games load at `$1000` (`sw/games/game.cfg`).
 
-### Phase 11 — Zork
+### Phase 11 — Zork (next; a simulation speed pass first)
 - Banked RAM from the SDRAM module (moved here from Phase 10, 2026-12-03): its shape (e.g. an X16-style 8 KB window
   at `$A000` + a bank register) decided together with Ozmoo's needs.
 - Port Ozmoo (or write our own Z-machine): screen output (80 columns, status line), keyboard input, story-file paging from the SD
@@ -334,7 +335,7 @@ Split in four parts (decided 2026-12-03), each with its own lesson and commit: 1
   | SD card | Sipeed **PMOD_TF-CARD** | **PMOD 2** | `sd_*` (Phase 8) |
   | Sound | over **HDMI** (PMOD_DVI) — PMOD 3 now goes to the gamepads | PMOD 1 | (Phase 9) |
   | Serial console | the board's USB-C port, if its debugger chip bridges a UART to FPGA pins (*to verify*); else a 3.3 V USB-serial adapter **with RTS/CTS** on PMOD 3 (needed for pasting programs) | — / PMOD 3 | `uart_rx`, `uart_tx` (Phase 3), `uart_rts_n` (Phase 4) |
-  | **Gamepads** (decided 2026-12-02) | the user's Sipeed dual-gamepad PMOD + 2 retro gamepads (from the Tang Nano kit) | **PMOD 3** | `pad_att_n`, `pad_cmd`, `pad_clk`, `pad_dat`, `pad_ack_n` (Phase 10) |
+  | **Gamepads** (decided 2026-12-02) | the user's Sipeed dual-gamepad PMOD + 2 retro gamepads (from the Tang Nano kit) | **PMOD 3** | `pad_att_n[1:0]`, `pad_cmd`, `pad_clk`, `pad_dat` (Phase 10d) |
   | Reset, switches, LEDs | dock buttons / onboard LEDs | — | `reset`, `sw`, `leds` (mapped as available) |
 
 - **Parts ordered (2026-12-03):** Sipeed SDRAM V1.3 (2x W9825G6KH, 64 MB) for the header; Sipeed "Game Module"

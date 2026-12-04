@@ -161,6 +161,15 @@ SID_OSC3    = $D41B ; R  voice 3's waveform (top 8 bits): random numbers with no
 SID_ENV3    = $D41C ; R  voice 3's envelope level
 SID_MODEL   = $D41D ; Mirage 64 only: bit 0 = 8580 model (0 = 6581)
 
+; ---- Gamepads ($D700): two PS2 pads, asked ~90 times a second (Phase 10d) -------
+PAD1      = $D700   ; R    pad 1, 1 = pressed: bit 0 SELECT 1 L3 2 R3 3 START 4 UP 5 RIGHT 6 DOWN 7 LEFT
+PAD1H     = $D701   ; R    bit 0 L2 1 R2 2 L1 3 R1 4 TRIANGLE 5 CIRCLE 6 CROSS 7 SQUARE
+PAD2      = $D702   ; R    pad 2, the same
+PAD2H     = $D703
+PAD_STATUS = $D704  ; R    bit 0: pad 1 answers (is connected), bit 1: pad 2
+PAD_ID1   = $D705   ; R    $41 digital pad, $73 analog (0: none)
+PAD_ID2   = $D706
+
 ; ---- Timer ($DC00): the C64 CIA's timer A (Phase 9) ---------------------------------
 TIMER_LO  = $DC04   ; W latch / R counter, low byte  (counts the C64 clock: 985,248 Hz)
 TIMER_HI  = $DC05   ; W latch / R counter, high byte

@@ -140,7 +140,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -202,10 +202,18 @@ EX_PRGS   := $(patsubst sw/examples/%.s,$(EX_BUILD)/%.prg,$(wildcard sw/examples
 # Tools (sw/apps: SIDPLAY, at $0320) and music (sw/music: .sid files, PSID format).
 APPS_BUILD  := $(BUILD)/apps
 APP_PRGS    := $(patsubst sw/apps/%.s,$(APPS_BUILD)/%.prg,$(wildcard sw/apps/*.s))
+GAMES_BUILD := $(BUILD)/games
+GAME_PRGS   := $(patsubst sw/games/%.s,$(GAMES_BUILD)/%.prg,$(wildcard sw/games/*.s))
 MUSIC_BUILD := $(BUILD)/music
 MUSIC_SIDS  := $(patsubst sw/music/%.s,$(MUSIC_BUILD)/%.sid,$(wildcard sw/music/*.s))
 
-examples: $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS)
+examples: $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS)
+
+# Games take over the whole machine: loaded at $1000 (sw/games/game.cfg)
+$(GAMES_BUILD)/%.prg: sw/games/%.s sw/games/game.cfg sw/include/mirage64.inc
+	@mkdir -p $(GAMES_BUILD)
+	ca65 -g -I sw/include -l $(GAMES_BUILD)/$*.lst -o $(GAMES_BUILD)/$*.o $<
+	ld65 -C sw/games/game.cfg -Ln $(GAMES_BUILD)/$*.lbl -o $@ $(GAMES_BUILD)/$*.o
 
 $(APPS_BUILD)/%.prg: sw/apps/%.s sw/apps/apps.cfg sw/include/mirage64.inc
 	@mkdir -p $(APPS_BUILD)
@@ -321,6 +329,7 @@ WEB_SRC     = $(WEB)/vobj/*.cpp $(VL_INC)/verilated.cpp $(VL_INC)/verilated_thre
 EM_APP      = $(foreach f,$(wildcard sw/examples/*.bas),--embed-file $(f)@/examples/$(notdir $(f))) \
               $(foreach f,$(EX_PRGS),--embed-file $(f)@/examples/$(notdir $(f))) \
               $(foreach f,$(APP_PRGS),--embed-file $(f)@/apps/$(notdir $(f))) \
+              $(foreach f,$(GAME_PRGS),--embed-file $(f)@/games/$(notdir $(f))) \
               $(foreach f,$(MUSIC_SIDS),--embed-file $(f)@/music/$(notdir $(f))) \
               -sSTACK_SIZE=1MB -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8 \
               -sEXPORTED_FUNCTIONS=_main,_mirage_open_file,_mirage_paste,_mirage_status,_mirage_threads,_mirage_keyboard_captured,_mirage_serial_log,_mirage_speed_hz,_mirage_computer_view,_mirage_sd_put
@@ -331,10 +340,10 @@ web: check-env check-emcc rom examples $(SCH_H) $(WEB)/vobj/Vsystem_top.h
 	cp sim/web/index.html sim/web/serve.py $(WEB)/
 	@echo "Built: $(WEB)/index.html   (run: make serve)"
 
-$(WEB)/mirage64-st.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS)
+$(WEB)/mirage64-st.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS)
 	em++ $(EM_FLAGS) $(EM_APP) $(WEB_SRC) -o $@
 
-$(WEB)/mirage64-mt.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS)
+$(WEB)/mirage64-mt.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS)
 	em++ $(EM_FLAGS) $(EM_THREADS) $(EM_APP) $(WEB_SRC) -o $@
 
 web-bench: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h
@@ -386,8 +395,9 @@ win: check-env rom examples $(SCH_H)
 	cp $(SW_BUILD)/rom.hex $(SW_BUILD)/basic.hex $(SW_BUILD)/rom.lbl $(WIN_DIR)/build/sw/
 	cp $(VIDEO_BUILD)/*.hex $(WIN_DIR)/build/video/
 	cp $(EX_PRGS) $(WIN_DIR)/build/examples/
-	mkdir -p $(WIN_DIR)/build/apps $(WIN_DIR)/build/music
+	mkdir -p $(WIN_DIR)/build/apps $(WIN_DIR)/build/music $(WIN_DIR)/build/games
 	cp $(APP_PRGS) $(WIN_DIR)/build/apps/
+	cp $(GAME_PRGS) $(WIN_DIR)/build/games/
 	cp $(MUSIC_SIDS) $(WIN_DIR)/build/music/
 	cp sw/include/mirage64.inc $(WIN_DIR)/sw/include/
 	cp sw/examples/*.bas $(WIN_DIR)/sw/examples/
@@ -530,6 +540,25 @@ test-irq: check-env rom examples
 	                          $(COMMON)/fat32.cpp)
 	./$(TEST)/irq_obj/irq_test
 
+test-pad: check-env rom
+	@mkdir -p $(TEST)/pad_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/pad_obj -o pad_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/pad_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
+	./$(TEST)/pad_obj/pad_test
+
+test-game: check-env rom examples
+	@mkdir -p $(TEST)/game_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/game_obj -o game_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/game_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
+	                          $(COMMON)/fat32.cpp)
+	./$(TEST)/game_obj/game_test
+
 test-sound: check-env rom examples
 	@mkdir -p $(TEST)/sound_obj
 	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
@@ -541,7 +570,7 @@ test-sound: check-env rom examples
 	./$(TEST)/sound_obj/sound_test
 
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq
+test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing

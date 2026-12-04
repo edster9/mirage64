@@ -20,6 +20,7 @@ Machine::Machine(int argc, char** argv) {
     top_->reset = 0;
     top_->sw = 0;
     top_->uart_rx = 1;               // an idle serial line is high
+    top_->pad_dat = 1;               // no pad pulling DAT low: high
     top_->key_valid = 0;
     // --sd FILE: an SD card image in the socket (no option: the socket is empty).
     for (int i = 1; i + 1 < argc; ++i)
@@ -267,6 +268,19 @@ uint8_t Machine::Peek(uint16_t addr) const {
         }
         if ((addr & 0xFF00) == 0xD400) return ReadSidRegister(*this, addr & 0x1F);
         if ((addr & 0xFF00) == 0xDC00) return ReadTimerRegister(*this, addr & 0x0F);
+        if ((addr & 0xFF00) == 0xD700) {             // gamepads (8 registers, mirrored)
+            const auto* g = root_;
+            switch (addr & 7) {
+                case 0: return uint8_t(g->system_top__DOT__gamepad__DOT__buttons[0]);
+                case 1: return uint8_t(g->system_top__DOT__gamepad__DOT__buttons[0] >> 8);
+                case 2: return uint8_t(g->system_top__DOT__gamepad__DOT__buttons[1]);
+                case 3: return uint8_t(g->system_top__DOT__gamepad__DOT__buttons[1] >> 8);
+                case 4: return g->system_top__DOT__gamepad__DOT__present;
+                case 5: return g->system_top__DOT__gamepad__DOT__id[0];
+                case 6: return g->system_top__DOT__gamepad__DOT__id[1];
+                default: return 0;
+            }
+        }
         return 0xFF;                                 // nothing answers: open bus
     }
     return root_->system_top__DOT__ram__DOT__mem[addr];

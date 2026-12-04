@@ -11,6 +11,7 @@
 //   $E000-$FFFF  kernel ROM   $D400-$D4FF  sound chip (SID)
 //                             $D500-$D5FF  SPI (SD card)
 //                             $D600-$D6FF  sysctl
+//                             $D700-$D7FF  gamepads
 //                             $DC00-$DCFF  timer (like the C64's CIA)
 //
 // Phase 9: either ROM can be switched off (sysctl's BANK register, like the
@@ -76,6 +77,7 @@ module addr_decoder (
     wire sel_spi    = (addr[15:8]  == 8'hD5);      // $D500-$D5FF
     wire sel_timer  = (addr[15:8]  == 8'hDC);      // $DC00-$DCFF
     wire sel_sysctl = (addr[15:8]  == 8'hD6);      // $D600-$D6FF
+    wire sel_pad    = (addr[15:8]  == 8'hD7);      // $D700-$D7FF
 
     // ---- Write strobes: a write happens at the END of a CPU cycle -----------
     wire bus_write = we & ce;
@@ -92,7 +94,7 @@ module addr_decoder (
     // (The same codes as data_mux.v's inputs.)
     localparam [3:0] SRC_RAM = 4'd0, SRC_ROM = 4'd1, SRC_SYS = 4'd2, SRC_UART = 4'd3, SRC_BASIC = 4'd4,
                      SRC_VIDEO = 4'd5, SRC_KBD = 4'd6, SRC_NONE = 4'd7, SRC_SPI = 4'd8,
-                     SRC_SID = 4'd9, SRC_TIMER = 4'd10;
+                     SRC_SID = 4'd9, SRC_TIMER = 4'd10, SRC_PAD = 4'd11;
     always @(*) begin
         if      (sel_rom)    src = SRC_ROM;
         else if (sel_basic)  src = SRC_BASIC;
@@ -103,6 +105,7 @@ module addr_decoder (
         else if (sel_spi)    src = SRC_SPI;
         else if (sel_sid)    src = SRC_SID;
         else if (sel_timer)  src = SRC_TIMER;
+        else if (sel_pad)    src = SRC_PAD;
         else if (sel_io)     src = SRC_NONE;       // unused I/O addresses
         else                 src = SRC_RAM;
     end

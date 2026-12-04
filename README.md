@@ -99,6 +99,8 @@ make test-sd                           # the SD card + FAT32 DOS, on two kinds o
 make test-link                         # Mirage Link: memory, calls, files, reset by BREAK
 make test-sound                        # the sound chip at the audio pins, the timer, ROMs off, SIDPLAY
 make test-irq                          # interrupts: raster/VSYNC/timer at the pins, the kernel's handler, BARS
+make test-pad                          # the gamepad controller on the wires, every button, unplugging
+make test-game                         # MIRAGE PATROL plays itself through the simulated pads
 make test-web                          # the browser version in headless Chromium (needs Playwright)
 make lint                              # strict Verilog check
 make synth                             # does it build for the Gowin FPGA? (size report)
@@ -180,7 +182,7 @@ default feels like ~1.3 MHz; 25 MHz feels like ~10 MHz. (Under WSL the lab bench
 | 10a | interrupts: timer + raster + VSYNC, the kernel's handler, raster bars, interrupt-driven C64 tunes | ✔️ |
 | 10b | graphics layers: two layers of text, tiles or bitmaps, smooth scrolling; the HILLS parallax demo | ✔️ |
 | 10c | 64 hardware sprites: depth against the layers, collisions; the BALLS demo | ✔️ |
-| 10d | gamepads + a game | next |
+| 10d | two PS2 gamepads ($D700, the real protocol); MIRAGE PATROL, an original shooter | ✔️ |
 | 11 | **Zork** (via a Z-machine interpreter), banked RAM | planned |
 | 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |
 

@@ -23,7 +23,8 @@
 // Phase 9: the sound chip at $D400 (SID-compatible), a C64-style timer at
 //          $DC00, the C64 clock (clock_gen), ROMs that switch off (sysctl BANK).
 // Phase 10: interrupts: the timer and the video chip (raster line, end of the
-//           picture) request them on one line, irq_line.
+//           picture) request them on one line, irq_line. The video chip's layers
+//           and sprites. The gamepad controller at $D700.
 //
 // Memory map (Phase 4):
 //   $0000-$9FFF  RAM
@@ -35,6 +36,7 @@
 //                            $D400-$D4FF: sound chip (SID-compatible)
 //                            $D500-$D5FF: SPI — the SD card
 //                            $D600-$D6FF: sysctl — LEDs, speed, switches, ID, BANK
+//                            $D700-$D7FF: gamepads (two PS2 pads)
 //                            $DC00-$DCFF: timer (the C64 CIA's timer A))
 //   $E000-$FFFF  kernel ROM (reads). Writes land in the RAM underneath.
 // ============================================================================
@@ -87,7 +89,13 @@ module system_top #(
     // Sound: 16-bit samples, 48,000 per second. The board wrapper sends them on
     // (HDMI audio on the Primer 25K); the lab bench plays them on the PC.
     output wire [15:0] audio_sample,
-    output wire        audio_valid  // one-clock pulse: a new sample
+    output wire        audio_valid, // one-clock pulse: a new sample
+
+    // Two PlayStation (PS2) gamepads. On the board: the Sipeed Game Module on PMOD 3.
+    output wire [1:0]  pad_att_n,   // "attention", one per pad (low = the chip is talking to it)
+    output wire        pad_clk,
+    output wire        pad_cmd,     // chip -> pad
+    input  wire        pad_dat      // pad -> chip (pulled up: 1 when nothing answers)
 );
 
     // A motherboard is just wiring: every block below is a chip (a module),
@@ -188,7 +196,7 @@ module system_top #(
 
     // ---- Each chip's data output, gathered by the data selector at the end
     wire [7:0] ram_dout, rom_dout, basic_dout, sysctl_dout, uart_dout, video_dout, kbd_dout, spi_dout,
-               sid_dout, timer_dout;
+               sid_dout, timer_dout, pad_dout;
 
     // ========================================================================
     // Memory
@@ -314,6 +322,19 @@ module system_top #(
         .irq     (timer_irq)
     );
 
+    // Gamepads at $D700: two PS2 pads, asked for their buttons ~90 times a second
+    gamepad gamepad (
+        .clk     (clk),
+        .reset   (sys_reset),
+        .en      (cpu_ce),
+        .addr    (cpu_addr[2:0]),
+        .dout    (pad_dout),
+        .att_n   (pad_att_n),
+        .pad_clk (pad_clk),
+        .cmd     (pad_cmd),
+        .dat     (pad_dat)
+    );
+
     // ========================================================================
     // Video: the video chip at $D000 and its own memory
     // ========================================================================
@@ -378,6 +399,7 @@ module system_top #(
         .spi    (spi_dout),
         .sid    (sid_dout),
         .timer  (timer_dout),
+        .pad    (pad_dout),
         .dout   (cpu_din)
     );
 

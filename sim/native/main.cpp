@@ -296,7 +296,8 @@ int main(int argc, char** argv) {
         if (EnsureCard(card, {"sw/examples", "build/examples"}, 64, &err,
                        {{"/SIDPLAY.PRG", "build/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "build/music/demo.sid"},
                         {"/BARS.PRG", "build/examples/bars.prg"}, {"/HILLS.PRG", "build/examples/hills.prg"},
-                        {"/BALLS.PRG", "build/examples/balls.prg"}})) {
+                        {"/BALLS.PRG", "build/examples/balls.prg"},
+                        {"/GAMES/PATROL.PRG", "build/games/patrol.prg"}})) {
             args.push_back("--sd");
             args.push_back(card);
         } else {

@@ -79,6 +79,11 @@ struct UiControls {
     bool fit_monitor_request = false;   // one-shot: size the monitor panel to the picture
     bool reset_layout = false;          // one-shot: View > Reset layout
 
+    // Gamepads (Phase 10d): the keyboard can play pad 1 (F9); the mouse holds buttons down
+    bool pad_keys = false;              // keyboard -> pad 1 (those keys then don't reach the Mirage 64)
+    uint16_t pad_held[2] = {0, 0};      // buttons held by keys
+    uint16_t pad_click[2] = {0, 0};     // buttons held by the mouse (on the board panel's pads)
+
     // Keyboard: while the VGA monitor panel has focus, your keys are the Mirage 64's
     bool keyboard_capture = false;                         // set by the monitor panel each frame
     std::vector<std::pair<uint8_t, bool>> key_events;      // one-shot: (USB HID code, pressed)
@@ -126,6 +131,8 @@ struct UiSnapshot {
     bool irq_line = false, irq_timer = false, irq_video = false;   // the IRQ line, and who pulls it
     uint16_t cinv = 0, cbinv = 0; // the kernel's RAM vectors ($0314 IRQ, $0316 BRK)
     uint16_t palette[256] = {};   // 0x0RGB
+    uint16_t pad_read[2] = {0, 0};          // the gamepads' buttons as the chip last read them ($D700)
+    uint8_t pad_present = 0;
     uint8_t sprite_attr[512] = {};          // the 64 sprites' attributes ($1F800)
     std::vector<uint8_t> sprite_image[64];  // each shown sprite's image (from video memory)
     uint8_t font[4096] = {};      // 256 characters x 16 rows

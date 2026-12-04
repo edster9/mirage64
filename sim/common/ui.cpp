@@ -296,15 +296,48 @@ void LoadSymbols(Symbols& syms, const std::string& rom_lbl, const std::string& i
     if (!syms.LoadIncludeEquates(inc_file)) std::fprintf(stderr, "note: no include file %s\n", inc_file.c_str());
 }
 
+// The keyboard as gamepad 1 (F9 switches): key (SDL scancode = USB HID usage) -> button bit
+static int PadBit(int code) {
+    switch (code) {
+        case SDL_SCANCODE_UP: return 4;         case SDL_SCANCODE_RIGHT: return 5;
+        case SDL_SCANCODE_DOWN: return 6;       case SDL_SCANCODE_LEFT: return 7;
+        case SDL_SCANCODE_RETURN: return 3;     // START
+        case SDL_SCANCODE_RSHIFT: return 0;     // SELECT
+        case SDL_SCANCODE_Z: return 14;         // CROSS
+        case SDL_SCANCODE_X: return 13;         // CIRCLE
+        case SDL_SCANCODE_A: return 15;         // SQUARE
+        case SDL_SCANCODE_S: return 12;         // TRIANGLE
+        case SDL_SCANCODE_Q: return 10;         // L1
+        case SDL_SCANCODE_W: return 11;         // R1
+        case SDL_SCANCODE_1: return 8;          // L2
+        case SDL_SCANCODE_2: return 9;          // R2
+        default: return -1;
+    }
+}
+
 void ForwardKeyEvent(const SDL_Event& ev, UiControls& c) {
     static std::set<uint8_t> held;
     if (!c.keyboard_capture) {             // lost focus: let go of everything
         for (uint8_t k : held) c.key_events.emplace_back(k, false);
         held.clear();
+        c.pad_held[0] = 0;
         return;
     }
     if ((ev.type != SDL_KEYDOWN && ev.type != SDL_KEYUP) || ev.key.repeat) return;   // (the chip repeats)
     const int code = ev.key.keysym.scancode;   // SDL scancode = USB HID usage ID
+    if (code == SDL_SCANCODE_F9) {             // F9: the keyboard plays gamepad 1, or types again
+        if (ev.type == SDL_KEYDOWN) {
+            c.pad_keys = !c.pad_keys;
+            c.pad_held[0] = 0;
+        }
+        return;
+    }
+    if (c.pad_keys && PadBit(code) >= 0) {     // a gamepad key: to pad 1, not to the Mirage 64's keyboard
+        const uint16_t bit = uint16_t(1u << PadBit(code));
+        if (ev.type == SDL_KEYDOWN) c.pad_held[0] |= bit;
+        else c.pad_held[0] &= uint16_t(~bit);
+        return;
+    }
     // Ctrl+V pastes your PC's clipboard (typed in over serial) instead of reaching the Mirage 64.
     if (code == SDL_SCANCODE_V && (ev.key.keysym.mod & KMOD_CTRL)) {
         if (ev.type == SDL_KEYDOWN) DoPaste(c);
@@ -319,6 +352,7 @@ void ForwardKeyEvent(const SDL_Event& ev, UiControls& c) {
 
 StopEvent ApplyRequests(Machine& m, UiControls& c) {
     for (const auto& [code, down] : c.key_events) m.Key(code, down);
+    for (int p = 0; p < 2; ++p) m.Pads().buttons[p] = uint16_t(c.pad_held[p] | c.pad_click[p]);
     c.key_events.clear();
     for (const auto& [addr, value] : c.pokes) m.Poke(addr, value);
     c.pokes.clear();
@@ -383,6 +417,9 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
     for (int i = 0; i < 256; ++i)
         s.palette[i] = uint16_t((PeekVram(m, 0x1F001 + 2 * uint32_t(i)) & 15) << 8 | PeekVram(m, 0x1F000 + 2 * uint32_t(i)));
     for (int i = 0; i < 4096; ++i) s.font[i] = PeekVram(m, 0x1E000 + uint32_t(i));
+    s.pad_read[0] = uint16_t(m.Peek(0xD700) | m.Peek(0xD701) << 8);
+    s.pad_read[1] = uint16_t(m.Peek(0xD702) | m.Peek(0xD703) << 8);
+    s.pad_present = m.Peek(0xD704);
     for (int i = 0; i < 512; ++i) s.sprite_attr[i] = PeekVram(m, 0x1F800 + uint32_t(i));
     for (int n = 0; n < 64; ++n) {                          // the images of the sprites that are on
         const uint8_t* b = s.sprite_attr + n * 8;
@@ -433,6 +470,60 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
 // ===========================================================================
 // Board panel
 // ===========================================================================
+// A PS2 pad: its buttons light up as the chip read them ($D700..); hold one with the mouse.
+static void DrawGamepad(int p, UiControls& c, const UiSnapshot& s) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float u = Px(10);                       // layout unit
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    const ImVec2 size(u * 22, u * 10);
+    const bool present = (s.pad_present >> p) & 1;
+    const uint16_t lit = s.pad_read[p];
+    dl->AddRectFilled(ImVec2(o.x, o.y + u * 1.5f), ImVec2(o.x + size.x, o.y + size.y), IM_COL32(70, 72, 80, 255), u * 3);
+    char label[40];
+    std::snprintf(label, sizeof label, "PAD %d%s", p + 1, present ? "" : "  (not answering)");
+    dl->AddText(ImVec2(o.x + u * 8.2f, o.y + u * 2.0f), IM_COL32(200, 200, 210, 255), label);
+    struct Btn { int bit; float x, y, w, h; int shape; };   // shape: 0 rect, 1 circle, 2-5 triangle/circle/cross/square
+    static const Btn kBtns[] = {
+        {4, 4.0f, 3.6f, 1.6f, 1.8f, 0},  {6, 4.0f, 7.0f, 1.6f, 1.8f, 0},     // UP, DOWN
+        {7, 2.2f, 5.3f, 1.8f, 1.6f, 0},  {5, 5.6f, 5.3f, 1.8f, 1.6f, 0},     // LEFT, RIGHT
+        {0, 8.6f, 6.0f, 1.8f, 0.8f, 0},  {3, 11.4f, 6.0f, 1.8f, 0.8f, 0},    // SELECT, START
+        {12, 17.0f, 3.6f, 1.8f, 1.8f, 2}, {13, 18.9f, 5.3f, 1.8f, 1.8f, 3},  // TRIANGLE, CIRCLE
+        {14, 17.0f, 7.0f, 1.8f, 1.8f, 4}, {15, 15.1f, 5.3f, 1.8f, 1.8f, 5},  // CROSS, SQUARE
+        {10, 2.0f, 0.4f, 3.6f, 0.9f, 0},  {8, 6.0f, 0.4f, 2.4f, 0.9f, 0},    // L1, L2
+        {11, 16.4f, 0.4f, 3.6f, 0.9f, 0}, {9, 13.6f, 0.4f, 2.4f, 0.9f, 0},   // R1, R2
+    };
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const bool mouse_down = ImGui::IsMouseDown(0) && ImGui::IsWindowHovered();
+    uint16_t clicked = 0;
+    for (const Btn& b : kBtns) {
+        const ImVec2 a(o.x + b.x * u, o.y + b.y * u), z(a.x + b.w * u, a.y + b.h * u);
+        const bool on = (lit >> b.bit) & 1;
+        if (mouse_down && mouse.x >= a.x && mouse.x < z.x && mouse.y >= a.y && mouse.y < z.y) clicked |= uint16_t(1u << b.bit);
+        const ImU32 col = on ? IM_COL32(255, 210, 60, 255)
+                             : b.y < 1.5f ? IM_COL32(95, 97, 106, 255)      // (the shoulders: above the body)
+                                          : IM_COL32(40, 40, 46, 255);
+        const ImU32 sym = on ? IM_COL32(40, 30, 0, 255) : IM_COL32(170, 170, 185, 255);
+        const ImVec2 m((a.x + z.x) / 2, (a.y + z.y) / 2);
+        const float r = b.w * u / 2;
+        if (b.shape == 0) {
+            dl->AddRectFilled(a, z, col, u * 0.25f);
+        } else {
+            dl->AddCircleFilled(m, r, col);
+            const float k = r * 0.45f;
+            if (b.shape == 2) dl->AddTriangle(ImVec2(m.x, m.y - k), ImVec2(m.x - k, m.y + k * 0.7f), ImVec2(m.x + k, m.y + k * 0.7f), sym, 1.5f);
+            if (b.shape == 3) dl->AddCircle(m, k, sym, 12, 1.5f);
+            if (b.shape == 4) {
+                dl->AddLine(ImVec2(m.x - k, m.y - k), ImVec2(m.x + k, m.y + k), sym, 1.5f);
+                dl->AddLine(ImVec2(m.x - k, m.y + k), ImVec2(m.x + k, m.y - k), sym, 1.5f);
+            }
+            if (b.shape == 5) dl->AddRect(ImVec2(m.x - k, m.y - k), ImVec2(m.x + k, m.y + k), sym, 0, 0, 1.5f);
+        }
+    }
+    c.pad_click[p] = clicked;
+    ImGui::Dummy(size);
+    ImGui::TextDisabled("$%04X%s", lit, (p == 0 && c.pad_keys) ? "   keyboard: on" : "");
+}
+
 void DrawBoardPanel(UiControls& c, const UiSnapshot& s) {
     if (!c.show_board) return;
     ImGui::SetNextWindowSize(ImVec2(Px(340), Px(440)), ImGuiCond_FirstUseEver);   // (when floating)
@@ -462,6 +553,14 @@ void DrawBoardPanel(UiControls& c, const UiSnapshot& s) {
         if (bit) ImGui::SameLine();
     }
     ImGui::TextDisabled("video: %s", kPatternNames[c.switches & 7]);
+
+    ImGui::SeparatorText("Gamepads ($D700)");
+    if (ImGui::Checkbox("Keyboard plays pad 1 (F9)", &c.pad_keys)) c.pad_held[0] = 0;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("arrows: D-pad   Z: cross   X: circle   A: square   S: triangle\n"
+                          "Enter: START   right Shift: SELECT   Q/W: L1/R1   1/2: L2/R2\n"
+                          "(those keys then go to the pad, not to the Mirage 64's keyboard)");
+    for (int p = 0; p < 2; ++p) DrawGamepad(p, c, s);
 
     ImGui::SeparatorText("Clock");
     ImGui::Checkbox("Running", &c.running);
