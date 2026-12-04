@@ -22,12 +22,14 @@
 // Phase 8b: reset_ctl — a BREAK on the serial line resets the board (Mirage Link).
 // Phase 9: the sound chip at $D400 (SID-compatible), a C64-style timer at
 //          $DC00, the C64 clock (clock_gen), ROMs that switch off (sysctl BANK).
+// Phase 10: interrupts: the timer and the video chip (raster line, end of the
+//           picture) request them on one line, irq_line.
 //
 // Memory map (Phase 4):
 //   $0000-$9FFF  RAM
 //   $A000-$BFFF  BASIC ROM (reads). Writes land in the RAM underneath, C64-style.
 //   $C000-$CFFF  RAM
-//   $D000-$DFFF  I/O page   ($D000-$D0FF: video chip — ports into video memory
+//   $D000-$DFFF  I/O page   ($D000-$D0FF: video chip — ports into video memory, interrupts
 //                            $D100-$D1FF: UART — data, status
 //                            $D200-$D2FF: keyboard — key events, key state
 //                            $D400-$D4FF: sound chip (SID-compatible)
@@ -101,6 +103,8 @@ module system_top #(
     wire [1:0]  cpu_speed;    // sysctl's SPEED register -> the clock generator
     wire [7:0]  bank;         // sysctl's BANK register: ROMs off, NTSC
     wire        c64_tick;     // the C64 clock (~1 MHz): sound chip + timer
+    wire        cpu_irq;      // the interrupt request line: any chip asking
+    wire        timer_irq, video_irq;   // ... the chips that may ask
 
     // ========================================================================
     // Reset controller: the reset button, or a BREAK on the serial line
@@ -137,9 +141,18 @@ module system_top #(
         .DI    (cpu_din),
         .DO    (cpu_dout),
         .WE    (cpu_we),
-        .IRQ   (1'b0),        // no interrupt sources yet
+        .IRQ   (cpu_irq),     // the interrupt request line (irq_line below)
         .NMI   (1'b0),
         .RDY   (cpu_ce)       // RDY = 0 freezes the CPU: our clock enable
+    );
+
+    // ========================================================================
+    // The interrupt request line: every chip's request, merged into one
+    // ========================================================================
+    irq_line irq_line (
+        .timer (timer_irq),
+        .video (video_irq),
+        .irq   (cpu_irq)
     );
 
     // ========================================================================
@@ -148,7 +161,7 @@ module system_top #(
     wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we, sid_we, timer_we;
     wire [3:0] rd_src;                 // who answers a read
     wire       video_re, uart_re, timer_re;   // read commits (dummy-read protection) ...
-    wire [4:0] re_addr;                // ... of this register
+    wire [5:0] re_addr;                // ... of this register
 
     addr_decoder decoder (
         .clk       (clk),
@@ -287,9 +300,6 @@ module system_top #(
     );
 
     // Timer at $DC00 (the C64 CIA's timer A): the beat for music players
-    /* verilator lint_off UNUSEDSIGNAL */
-    wire timer_irq;                    // (the CPU's IRQ input: Phase 10)
-    /* verilator lint_on UNUSEDSIGNAL */
     timer timer (
         .clk     (clk),
         .reset   (sys_reset),
@@ -319,13 +329,14 @@ module system_top #(
         .clk         (clk),
         .reset       (sys_reset),
         .en          (cpu_ce),
-        .addr        (cpu_addr[4:0]),
+        .addr        (cpu_addr[5:0]),
         .re          (video_re),
-        .re_addr     (re_addr[4:0]),
+        .re_addr     (re_addr),
         .we          (video_we),
         .din         (cpu_dout),
         .dout        (video_dout),
         .sw          (sw),
+        .irq         (video_irq),
         .vram_req    (vram_req),
         .vram_we     (vram_we),
         .vram_addr   (vram_addr),

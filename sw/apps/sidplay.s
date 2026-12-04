@@ -16,19 +16,39 @@
 ; Two things make a C64 tune at home here:
 ;   - Zero page: tunes use it freely, and so does our kernel ($E0-$FF). So
 ;     around every call the kernel's part is SWAPPED with the tune's own copy
-;     ($0300-$031F). (The rest, BASIC's, is the tune's: BASIC isn't running.)
+;     (ZP_SAVE). (The rest, BASIC's, is the tune's: BASIC isn't running.)
 ;   - ROMs: a tune may live at $A000-$BFFF or $E000-$FFFF, where the C64 has RAM
 ;     and we have ROMs. During its calls those ROMs are switched off (BANK).
 ;
-; Not playable (yet): RSID tunes (they need a whole C64: raster interrupts,
-; the CIA's other parts) and tunes without a PLAY routine (they install an
-; interrupt: Phase 10), and tunes that overlap $9B00-$9FFF (our DOS) or I/O.
+; Tunes without a PLAY routine (Phase 10) install their own interrupt handler
+; at $0314 (CINV), as on a C64. SIDPLAY plays the part of the interrupt: on
+; every beat it does what the 6502 and the C64's kernel do (push a return
+; address, the flags, A, X, Y; jump through $0314), and puts the C64 kernel's
+; ending at $EA31/$EA7E/$EA81 in the RAM under our kernel ROM.
+;
+; Not playable: RSID tunes (they need a whole C64: the VIC-II's raster
+; interrupts, the CIA's other parts), tunes that overlap $9B00-$9FFF (our DOS) or I/O.
 ; ============================================================================
 .setcpu "6502"
 .include "mirage64.inc"
 
-ZPBUF     = $0300               ; the tune's $E0-$FF while the kernel's are in place
+ZPBUF     = ZP_SAVE             ; the tune's $E0-$FF while the kernel's are in place
 HDR       = LINK_BUF            ; the header, read here ($0200: free once the file is open)
+
+; Variables: in the free RAM at $0300 (our program fills $0320-$07FF)
+load_at   = $0300               ; (2) where the tune's code starts
+init_addr = $0302               ; (2) INIT
+play_addr = $0304               ; (2) PLAY (0: through the tune's interrupt vector)
+banks     = $0306               ; ROMs to switch off during calls (BANK), and the NTSC bit
+model     = $0307
+song      = $0308
+last_frame = $0309
+frames    = $030A
+seconds   = $030B
+minutes   = $030C
+old_cinv  = $030D               ; (2) the interrupt vector before the tune changed it
+old_ien   = $030F               ; the video chip's interrupt enables before
+divisor   = $0310               ; (decimal)
 
 ptr       = $02                 ; our zero page (BASIC's: free, BASIC isn't running)
 
@@ -36,7 +56,14 @@ ptr       = $02                 ; our zero page (BASIC's: free, BASIC isn't runn
         .word start
 
 .segment "CODE"
-start:  lda #<banner
+start:  sei                     ; no interrupts while we play: the beat is polled
+        lda CINV
+        sta old_cinv
+        lda CINV+1
+        sta old_cinv+1
+        lda VID_IEN
+        sta old_ien
+        lda #<banner
         ldx #>banner
         jsr K_PUTS
 ask:    lda #<prompt
@@ -106,13 +133,7 @@ load:   ldy #0
 @bad:   lda #<msg_bad
         ldx #>msg_bad
         jmp fail
-@psid:  lda HDR+12              ; PLAY = 0: the tune wants an interrupt
-        ora HDR+13
-        bne @play
-        lda #<msg_irq
-        ldx #>msg_irq
-        jmp fail
-@play:  lda HDR+9               ; the load address (0: the first 2 data bytes)
+@psid:  lda HDR+9               ; the load address (0: the first 2 data bytes)
         sta ptr
         lda HDR+8
         sta ptr+1
@@ -169,10 +190,29 @@ load:   ldy #0
         lda #1
         sta banks
 @nobasic:
-        lda ptr+1
+        lda HDR+12              ; PLAY = 0: an interrupt-driven tune; its handler
+        ora HDR+13              ; ends at the C64 kernel's $EA31/$EA7E/$EA81: put
+        bne @irqok              ; them in the RAM under our kernel ROM ...
+        lda #>fake_irq          ; (PLAY: we act as the interrupt, see fake_irq)
+        sta HDR+12
+        lda #<fake_irq
+        sta HDR+13
+        ldx #8
+@ea:    lda ea7e,x
+        sta $EA7E,x
+        dex
+        bpl @ea
+        lda #$4C                ; $EA31: JMP $EA7E
+        sta $EA31
+        lda #$7E
+        sta $EA32
+        lda #$EA
+        sta $EA33
+        bne @kern               ; ... and switch the kernel ROM off during calls
+@irqok: lda ptr+1
         cmp #$E0
         bcc @nokern
-        lda banks
+@kern:  lda banks
         ora #2
         sta banks
 @nokern:
@@ -316,6 +356,30 @@ jmp_to: jmp $FFFF               ; (the address is filled in above)
 init_via: jmp (init_addr)
 play_via: jmp (play_addr)
 
+; An interrupt, done in software: what the 6502 pushes (a return address, P),
+; then what the C64 kernel pushes (A, X, Y), then the jump through $0314. The
+; tune's handler ends with RTI (itself, or at $EA81), which lands at irq_back.
+fake_irq:
+        lda #>irq_back
+        pha
+        lda #<irq_back
+        pha
+        php
+        pha
+        pha
+        pha
+        jmp (CINV)
+irq_back:
+        rts
+
+ea7e:   lda $DC0D               ; the C64 kernel's $EA7E: acknowledge the timer ...
+        pla                     ; ... $EA81: pull Y, X, A; return from the interrupt
+        tay
+        pla
+        tax
+        pla
+        rti
+
 swap_zp:                        ; exchange $E0-$FF with ZPBUF (only A, X, Y used)
         ldx #$E0
 @loop:  lda $00,x
@@ -452,43 +516,38 @@ show_time:
         lda #':'
         jsr K_CHROUT
         lda seconds
-        cmp #10
-        bcs @two
-        lda #'0'
-        jsr K_CHROUT
-        lda seconds
-@two:   jmp decimal
+        jmp decimal2
 
-decimal:                        ; print A (0-255) in decimal
-        ldx #0
-@h:     cmp #100
-        bcc @t
-        sbc #100
-        inx
-        bne @h
-@t:     pha
-        txa
-        beq @tens
-        ora #'0'
-        jsr K_CHROUT
-        ldx #$FF                ; (hundreds printed: print the tens even if 0)
-@tens:  pla
-        ldy #0
-@t2:    cmp #10
-        bcc @u
-        sbc #10
-        iny
-        bne @t2
-@u:     pha
-        tya
-        bne @digit
-        cpx #$FF
-        bne @unit
-@digit: ora #'0'
-        jsr K_CHROUT
-@unit:  pla
+decimal:                        ; print A (0-255) in decimal, no leading zeros
+        ldy #0                  ; (Y = 1: a digit has been printed, print zeros too)
+        ldx #100
+        jsr dec_digit
+dec_tens:
+        ldx #10
+        jsr dec_digit
         ora #'0'
         jmp K_CHROUT
+decimal2:                       ; print A (0-99) as two digits
+        ldy #1
+        bne dec_tens
+dec_digit:
+        stx divisor             ; the digit = how often the divisor fits
+        ldx #'0'-1
+@sub:   inx
+        sec
+        sbc divisor
+        bcs @sub
+        adc divisor             ; (one subtraction too many)
+        cpx #'0'
+        bne @print
+        cpy #0
+        beq @skip
+@print: pha
+        txa
+        jsr K_CHROUT
+        pla
+        ldy #1
+@skip:  rts
 
 getc:   jsr K_READ              ; a header byte; the end of the file here = a broken file
         bcs @short
@@ -511,32 +570,30 @@ leave:  jsr silence
         sta TIMER_CRA
         sta SID_MODEL
         sta BANK
+        lda #$7F                ; the timer's interrupt off (the tune may have set it)
+        sta TIMER_ICR
+        lda old_ien             ; the video chip's interrupts and the vector as they were
+        sta VID_IEN
+        lda old_cinv
+        sta CINV
+        lda old_cinv+1
+        sta CINV+1
+        cli
         jsr K_CRLF
         jmp BASIC_COLD          ; (SIDPLAY overwrote BASIC's program area: start fresh)
 
-banner:    .byte FF, "SIDPLAY: C64 MUSIC ON THE MIRAGE 64", CR, LF, 0
+banner:    .byte FF, "SIDPLAY: C64 MUSIC", CR, LF, 0
 prompt:    .byte CR, LF, "SID FILE? ", 0
 dot_sid:   .byte ".SID", 0
 msg_bad:   .byte "?NOT A SID FILE", 0
-msg_rsid:  .byte "?RSID: NEEDS A WHOLE C64", 0
-msg_irq:   .byte "?NEEDS INTERRUPTS", 0
+msg_rsid:  .byte "?RSID TUNE", 0
 msg_fit:   .byte "?DOESN'T FIT", 0
-msg_load:  .byte "  LOADED $", 0
+msg_load:  .byte "  AT $", 0
 msg_model: .byte ", 6581", CR, LF, 0
 msg_8580:  .byte ", 8580", CR, LF, 0
-msg_keys:  .byte "  N/P: NEXT/PREVIOUS SONG  Q: QUIT", CR, LF, 0
+msg_keys:  .byte "  N/P: SONG  Q: QUIT", CR, LF, 0
 msg_song:  .byte CR, LF, "  SONG ", 0
-msg_vbi:   .byte "  (50 HZ)", CR, LF, 0
-msg_cia:   .byte "  (TIMER)", CR, LF, 0
+msg_vbi:   .byte "  50 HZ", CR, LF, 0
+msg_cia:   .byte "  TIMER", CR, LF, 0
 msg_time:  .byte "  TIME ", 0
 
-load_at:   .word 0
-init_addr: .word 0
-play_addr: .word 0
-banks:     .byte 0
-model:     .byte 0
-song:      .byte 0
-last_frame: .byte 0
-frames:    .byte 0
-seconds:   .byte 0
-minutes:   .byte 0

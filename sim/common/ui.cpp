@@ -370,7 +370,16 @@ void FillSnapshot(const Machine& m, const UiControls& c, UiSnapshot& s, const Sy
     s.instr_pc = m.InstrPc();
     s.last_bus = m.LastBus();
     s.uart = ReadUart(m);
-    for (int i = 0; i < 17; ++i) s.video_regs[i] = ReadVideoRegister(m, i);
+    for (int i = 0; i < 32; ++i) s.video_regs[i] = ReadVideoRegister(m, i);
+    {
+        const auto* root = m.Root();
+        s.video_raster = root->system_top__DOT__video__DOT__raster;
+        s.irq_line = root->system_top__DOT__cpu_irq;
+        s.irq_timer = root->system_top__DOT__timer_irq;
+        s.irq_video = root->system_top__DOT__video_irq;
+        s.cinv = uint16_t(m.Peek(0x0314) | m.Peek(0x0315) << 8);
+        s.cbinv = uint16_t(m.Peek(0x0316) | m.Peek(0x0317) << 8);
+    }
     for (int i = 0; i < 256; ++i)
         s.palette[i] = uint16_t((PeekVram(m, 0x1F001 + 2 * uint32_t(i)) & 15) << 8 | PeekVram(m, 0x1F000 + 2 * uint32_t(i)));
     for (int i = 0; i < 4096; ++i) s.font[i] = PeekVram(m, 0x1E000 + uint32_t(i));
@@ -508,6 +517,22 @@ void DrawCpuPanel(UiControls& c, const UiSnapshot& s, const Symbols* syms) {
     ImGui::TextDisabled("Instruction at $%04X   (core PC $%04X, state %d)", s.instr_pc, r.pc, r.state);
     ImGui::TextDisabled("Last bus cycle: %s $%04X  $%02X", s.last_bus.write ? "WRITE" : "read ",
                         s.last_bus.addr, s.last_bus.data);
+
+    // ---- Interrupts (Phase 10) ----
+    ImGui::SeparatorText("Interrupts");
+    if (s.irq_line) {
+        ImGui::TextColored(kRed, "IRQ line: REQUESTED by%s%s", s.irq_timer ? " timer" : "", s.irq_video ? " video" : "");
+    } else {
+        ImGui::TextDisabled("IRQ line: quiet");
+    }
+    if (r.p & 0x04) ImGui::TextDisabled("I flag set: the CPU ignores requests (SEI, or inside a handler)");
+    else ImGui::Text("I flag clear: the CPU accepts requests");
+    auto vec = [&](const char* name, uint16_t a) {
+        const std::string sym = syms ? syms->Name(a) : std::string();
+        ImGui::Text("%s -> $%04X %s", name, a, sym.c_str());
+    };
+    vec("CINV  ($0314, IRQ)", s.cinv);
+    vec("CBINV ($0316, BRK)", s.cbinv);
 
     ImGui::SeparatorText("Step");
     ImGui::BeginDisabled(c.running);
@@ -870,7 +895,18 @@ static void DrawVideoTab(const UiSnapshot& s) {
     ImGui::Text("CURSOR  column %d, row %d  %s%s%s", r[10], r[11], (r[12] & 1) ? "on" : "off",
                 (r[12] & 2) ? ", blink" : "", (r[12] & 4) ? ", underline" : ", block");
     ImGui::Text("MAPBASE %d   (text map at video address $%05X)", r[13] & 15, (r[13] & 15) * 0x2000);
-    ImGui::Text("FRAME   %-3d  LINE %d", r[14], r[15] | (r[16] & 1) << 8);
+    ImGui::Text("FRAME   %-3d  LINE %d", r[14], r[15] | (r[16] & 3) << 8);
+    // Interrupts: IEN $D01A, ISR $D019 (bit 0 RASTER, bit 3 VSYNC)
+    const uint8_t ien = r[26], isr = r[25];
+    auto irq_row = [&](const char* name, int bit, const char* what) {
+        const bool on = ien >> bit & 1, waiting = isr >> bit & 1;
+        if (on) ImGui::Text("%-7s on   %s%s", name, what, waiting ? "   WAITING (not acknowledged)" : "");
+        else ImGui::TextDisabled("%-7s off  %s%s", name, what, waiting ? "   (happened)" : "");
+    };
+    char raster[40];
+    std::snprintf(raster, sizeof raster, "line %u", s.video_raster);
+    irq_row("RASTER", 0, raster);
+    irq_row("VSYNC", 3, "end of each picture");
     ImGui::EndGroup();
 
     // ---- Palette: the 16 text colors big, all 256 small ----
@@ -1688,6 +1724,8 @@ static void DrawSoundTab(const UiSnapshot& s) {
                     clock / (double(s.timer.latch) + 1.0), s.timer.one_shot ? " (one-shot)" : "");
     else
         ImGui::TextDisabled("stopped (latch %u)", s.timer.latch);
+    if (s.timer.mask) ImGui::Text("its interrupt: on%s", s.timer.flag ? "   WAITING (not acknowledged)" : "");
+    else ImGui::TextDisabled("its interrupt: off (programs poll its flag)");
     ImGui::Text("C64 clock %s %.0f Hz   BASIC ROM %s   kernel ROM %s", (s.bank & 0x80) ? "NTSC" : "PAL", clock,
                 (s.bank & 1) ? "OFF" : "on", (s.bank & 2) ? "OFF" : "on");
     ImGui::EndGroup();

@@ -107,7 +107,7 @@ Two things make a C64 tune feel at home:
 - **ROMs:** during its calls, the ROMs it lives under are switched off (BANK).
 
 Expected to play: the large majority of PSID tunes. Not yet: RSID tunes (they need a whole C64: raster interrupts, the
-rest of the CIA), tunes without a PLAY routine (they install an interrupt: Phase 10), tunes that overlap our DOS's memory
+rest of the CIA), tunes without a PLAY routine (they install an interrupt: they play since Phase 10a), tunes that overlap our DOS's memory
 (`$9B00-$9FFF`) or the I/O page. Download the [High Voltage SID Collection](https://www.hvsc.c64.org/) yourself (it
 isn't ours to include), then `m64 put Commando.sid MUSIC/` and play.
 

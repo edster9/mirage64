@@ -79,8 +79,20 @@ alias = { AB = "A0-A15", DI = "D0-D7 in", DO = "D0-D7 out", WE = "WE (write)" }
 activity = "cpu"
 click = "window:6502 CPU"
 info = """The processor: an NMOS 6502, cycle-exact (Arlet Ottens' core, unmodified).
-RDY is its clock enable: while 0 it waits. IRQ and NMI are not used yet (Phase 10).
+RDY is its clock enable: while 0 it waits. IRQ: interrupt requests (irq_line). NMI: not used.
 WE = 1 means this bus cycle is a write (a real 6502's R/W pin is the opposite: 1 = read)."""
+
+[chip.irq_line]
+title    = "IRQ LINE"
+subtitle = "irq_line"
+at = [-12, 46]
+w  = 14
+left  = ["timer", "video"]
+right = ["irq"]
+info = """The interrupt request line. Any chip may ask for an interrupt: the timer when
+it runs out, the video chip at a raster line or the end of the picture. On the C64
+this is just a wire with a pull-up resistor ("wired OR": any chip can pull it low);
+in the FPGA an OR gate. The CPU's handler asks each chip whether it was the one."""
 
 [chip.data_mux]
 title    = "DATA SELECTOR"
@@ -154,14 +166,15 @@ pitch    = 8
 at = [172, 64]
 w = 38
 top    = ["addr", "din", "dout"]
-left   = ["clk", "reset", "en", "we", "re", "re_addr", "sw"]
+left   = ["clk", "reset", "en", "we", "re", "re_addr", "sw", "irq"]
 right  = ["vram_req", "vram_we", "vram_addr", "vram_wdata", "vram_rdata", "vram_rvalid"]
 bottom = ["hsync_n", "vsync_n", "r", "g", "b"]
 activity = "src:5"
 click = "tab:4"
 info = """VERA-style video chip: 80x30 / 40x30 text, 256-color palette, hardware scroll.
 The CPU reaches video memory only through its two ports (registers $D000-$D007).
-Draws a 640x480 picture at 60 Hz, one pixel per clock."""
+Draws a 640x480 picture at 60 Hz, one pixel per clock. Interrupts (irq) at a chosen
+raster line and at the end of each picture, with the C64's VIC-II registers ($D012, $D019, $D01A)."""
 
 [chip.vram]
 title    = "VIDEO RAM 128K"
@@ -272,7 +285,7 @@ right  = ["irq"]
 activity = "src:10"
 info = """The C64 CIA's timer A: counts down on every C64 clock, sets a flag when it runs
 out and starts again from its latch. The beat for music players (50 per second).
-Its interrupt output reaches the CPU in Phase 10."""
+If enabled, the flag also requests an interrupt (irq)."""
 
 # ============================================================================
 # Connectors: the board's edge (every port of system_top.v belongs to one)

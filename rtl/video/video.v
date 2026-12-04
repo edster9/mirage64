@@ -24,7 +24,22 @@
 //   $D00D MAPBASE  text map location: video address = MAPBASE * $2000
 //   $D00E FRAME    (read) counts frames: +1 every 1/60 s
 //   $D00F LINE     (read) scanline the beam is on, bits 7..0
-//   $D010 LINE_HI  (read) bit 0 = scanline bit 8
+//   $D010 LINE_HI  (read) bits 1..0 = scanline bits 9..8
+//
+//   Interrupts (Phase 10), at the same addresses as on the C64's VIC-II chip, so
+//   C64 raster-interrupt code works unchanged:
+//   $D011 RASTER_HI write: bit 7 = bit 8 of the raster line to interrupt on
+//                   read:  bit 7 = bit 8 of the scanline the beam is on
+//   $D012 RASTER    write: the raster line to interrupt on, bits 7..0 (0..511)
+//                   read:  the scanline the beam is on, bits 7..0
+//   $D019 ISR       which interrupts have happened (1 = yes). Write 1s to
+//                   clear them ("acknowledge"); 0 bits are left alone.
+//                   bit 0 RASTER: the raster line is about to be drawn
+//                   bit 3 VSYNC:  the picture is finished (line 479 drawn)
+//                   bit 7 (read): an enabled interrupt is waiting
+//   $D01A IEN       which of them interrupt the CPU (same bits)
+//
+//   (The registers repeat every 64 bytes: $D040 = $D000.)
 //
 // The video memory is a separate chip on the motherboard (system_top.v): the
 // vram_* pins are its bus. On the real board it is the SDRAM module.
@@ -65,14 +80,16 @@ module video #(
 
     // ---- CPU side (like the other chips: registered reads, gated by cpu_ce)
     input  wire       en,        // CPU clock enable
-    input  wire [4:0] addr,      // register number (CPU address bits 4..0)
+    input  wire [5:0] addr,      // register number (CPU address bits 5..0)
     input  wire       re,        // commit a CPU read (one CPU cycle after it; see system_top) ...
-    input  wire [4:0] re_addr,   // ... of this register
+    input  wire [5:0] re_addr,   // ... of this register
     input  wire       we,        // the CPU writes this chip in this (enabled) cycle
     input  wire [7:0] din,
     output reg  [7:0] dout,
 
     input  wire [2:0] sw,        // board switches: which test pattern
+
+    output wire       irq,       // interrupt request (to the IRQ line)
 
     // ---- The video memory bus (to vram.v on the motherboard; SDRAM on the board).
     //      "Request now, data valid later": see vram.v.
@@ -123,6 +140,8 @@ module video #(
     reg [4:0]  cur_y;
     reg        cur_on, cur_blink, cur_under;
     reg [3:0]  map_base;
+    reg [8:0]  raster;           // the raster interrupt's line
+    reg [3:0]  ien;              // interrupt enables (bit 0 RASTER, bit 3 VSYNC)
 
     always @(posedge clk) begin
         if (reset) begin
@@ -130,17 +149,47 @@ module video #(
             scroll <= 5'd0;  map_base <= 4'd0;
             cur_x <= 7'd0;   cur_y <= 5'd0;
             cur_on <= 1'b0;  cur_blink <= 1'b1;  cur_under <= 1'b0;
+            raster <= 9'd0;  ien <= 4'd0;
         end else if (we) begin
             case (addr)
-                5'd8:  begin mode40 <= din[0]; test_mode <= din[7]; end
-                5'd9:  scroll   <= din[4:0];
-                5'd10: cur_x    <= din[6:0];
-                5'd11: cur_y    <= din[4:0];
-                5'd12: begin cur_on <= din[0]; cur_blink <= din[1]; cur_under <= din[2]; end
-                5'd13: map_base <= din[3:0];
-                default: ;                    // 0-7: the ports (below); 14-16: read-only
+                6'd8:  begin mode40 <= din[0]; test_mode <= din[7]; end
+                6'd9:  scroll   <= din[4:0];
+                6'd10: cur_x    <= din[6:0];
+                6'd11: cur_y    <= din[4:0];
+                6'd12: begin cur_on <= din[0]; cur_blink <= din[1]; cur_under <= din[2]; end
+                6'd13: map_base <= din[3:0];
+                6'd17: raster[8]   <= din[7];
+                6'd18: raster[7:0] <= din;
+                6'd26: ien      <= {din[3], 2'd0, din[0]};
+                default: ;                    // 0-7: the ports (below); others: read-only or unused
             endcase
         end
+    end
+
+    // ========================================================================
+    // Interrupts
+    // ========================================================================
+    // RASTER: when the visible part of the line BEFORE the raster line ends.
+    // Then comes the horizontal blanking (160 clocks, nothing is drawn), so a
+    // short interrupt handler can change colors before its line appears.
+    // VSYNC: the same moment for line 480: the picture is complete, and 45 lines
+    // of blanking follow (~1.4 ms: the time to change things without tearing).
+    wire [9:0] next_line  = (beam_y == 10'd524) ? 10'd0 : beam_y + 10'd1;
+    wire       line_ends  = (beam_x == 10'd640);
+    wire       raster_hit = line_ends && (next_line == {1'b0, raster});
+    wire       vsync_hit  = line_ends && (next_line == 10'd480);
+
+    reg [3:0] isr;               // the interrupts that have happened
+    assign irq = |(isr & ien);
+
+    // Acknowledge = write 1s to ISR. A new event in the same clock wins (it is
+    // written later), so an interrupt is never lost: the lesson of the timer
+    // (Phase 9), where a read cleared a flag that had just been set again.
+    always @(posedge clk) begin
+        if (we && addr == 6'd25) isr <= isr & ~{din[3], 2'd0, din[0]};
+        if (raster_hit) isr[0] <= 1'b1;
+        if (vsync_hit)  isr[3] <= 1'b1;
+        if (reset)      isr <= 4'd0;
     end
 
     // ========================================================================
@@ -157,8 +206,8 @@ module video #(
 
     video_port port0 (
         .clk (clk), .reset (reset),
-        .wr_l (we && addr == 5'd0), .wr_m (we && addr == 5'd1), .wr_h (we && addr == 5'd2),
-        .wr_data (we && addr == 5'd3), .rd_data (re && re_addr == 5'd3), .din (din),
+        .wr_l (we && addr == 6'd0), .wr_m (we && addr == 6'd1), .wr_h (we && addr == 6'd2),
+        .wr_data (we && addr == 6'd3), .rd_data (re && re_addr == 6'd3), .din (din),
         .addr (p0_addr), .step_code (p0_step), .data0 (p0_data),
         .want (p0_want), .op_we (p0_we), .op_addr (p0_op_addr), .op_wdata (p0_wdata),
         .grant (p0_grant), .rd_done (p0_done), .rd_value (rd_value)
@@ -166,8 +215,8 @@ module video #(
 
     video_port port1 (
         .clk (clk), .reset (reset),
-        .wr_l (we && addr == 5'd4), .wr_m (we && addr == 5'd5), .wr_h (we && addr == 5'd6),
-        .wr_data (we && addr == 5'd7), .rd_data (re && re_addr == 5'd7), .din (din),
+        .wr_l (we && addr == 6'd4), .wr_m (we && addr == 6'd5), .wr_h (we && addr == 6'd6),
+        .wr_data (we && addr == 6'd7), .rd_data (re && re_addr == 6'd7), .din (din),
         .addr (p1_addr), .step_code (p1_step), .data0 (p1_data),
         .want (p1_want), .op_we (p1_we), .op_addr (p1_op_addr), .op_wdata (p1_wdata),
         .grant (p1_grant), .rd_done (p1_done), .rd_value (rd_value)
@@ -251,23 +300,27 @@ module video #(
     always @(posedge clk) begin
         if (en) begin
             case (addr)
-                5'd0:  dout <= p0_addr[7:0];
-                5'd1:  dout <= p0_addr[15:8];
-                5'd2:  dout <= {p0_step, 3'd0, p0_addr[16]};
-                5'd3:  dout <= p0_data;
-                5'd4:  dout <= p1_addr[7:0];
-                5'd5:  dout <= p1_addr[15:8];
-                5'd6:  dout <= {p1_step, 3'd0, p1_addr[16]};
-                5'd7:  dout <= p1_data;
-                5'd8:  dout <= {test_mode, 6'd0, mode40};
-                5'd9:  dout <= {3'd0, scroll};
-                5'd10: dout <= {1'b0, cur_x};
-                5'd11: dout <= {3'd0, cur_y};
-                5'd12: dout <= {5'd0, cur_under, cur_blink, cur_on};
-                5'd13: dout <= {4'd0, map_base};
-                5'd14: dout <= frame_count;
-                5'd15: dout <= beam_y[7:0];
-                5'd16: dout <= {7'd0, beam_y[8]};
+                6'd0:  dout <= p0_addr[7:0];
+                6'd1:  dout <= p0_addr[15:8];
+                6'd2:  dout <= {p0_step, 3'd0, p0_addr[16]};
+                6'd3:  dout <= p0_data;
+                6'd4:  dout <= p1_addr[7:0];
+                6'd5:  dout <= p1_addr[15:8];
+                6'd6:  dout <= {p1_step, 3'd0, p1_addr[16]};
+                6'd7:  dout <= p1_data;
+                6'd8:  dout <= {test_mode, 6'd0, mode40};
+                6'd9:  dout <= {3'd0, scroll};
+                6'd10: dout <= {1'b0, cur_x};
+                6'd11: dout <= {3'd0, cur_y};
+                6'd12: dout <= {5'd0, cur_under, cur_blink, cur_on};
+                6'd13: dout <= {4'd0, map_base};
+                6'd14: dout <= frame_count;
+                6'd15: dout <= beam_y[7:0];
+                6'd16: dout <= {6'd0, beam_y[9:8]};
+                6'd17: dout <= {beam_y[8], 7'd0};
+                6'd18: dout <= beam_y[7:0];
+                6'd25: dout <= {irq, 3'd0, isr};
+                6'd26: dout <= {4'd0, ien};
                 default: dout <= 8'd0;
             endcase
         end
@@ -287,7 +340,6 @@ module video #(
     reg [8:0]  f_line;           // the scanline being fetched (only its text row and bit 0 matter)
     /* verilator lint_on UNUSEDSIGNAL */
     reg [7:0]  f_char;
-    wire [9:0] next_line = (beam_y == 10'd524) ? 10'd0 : beam_y + 10'd1;
     wire [6:0] cols_m1   = mode40 ? 7'd39 : 7'd79;
     wire [4:0] f_maprow  = f_line[8:4] + scroll;             // wraps at 32 rows
 

@@ -15,6 +15,10 @@
 ;   voice 3  drums: kick (a triangle sliding down), snare and hi-hat (noise)
 ;
 ; Chords (one bar each): Am  F  C  G  Am  F  G  E, then again.
+;
+; Built twice: demo.sid as above, and (sw/music/demo_irq.s, IRQ_STYLE) the way
+; many C64 tunes work instead: no PLAY routine (0 in the header); INIT starts
+; the CIA timer and installs an interrupt handler at $0314 that calls PLAY.
 ; ============================================================================
 .setcpu "6502"
 
@@ -28,11 +32,19 @@ SPEED   = 6                     ; frames per step: 16th notes at 125 BPM (50 Hz)
         .dbyt $7C               ; where the data starts
         .dbyt 0                 ; load address: the first 2 bytes of the data
         .dbyt init              ; INIT (A = song number - 1)
+.ifdef IRQ_STYLE
+        .dbyt 0                 ; PLAY: none, INIT installs an interrupt handler
+        .dbyt 1                 ; songs
+        .dbyt 1                 ; the first song
+        .dword 1                ; speed: song 1 uses the CIA timer
+name:   .byte "First Light (interrupt)"
+.else
         .dbyt play              ; PLAY (50 times a second)
         .dbyt 1                 ; songs
         .dbyt 1                 ; the first song
         .dword 0                ; speed: bit per song, 0 = the screen's 50 Hz ("VBI")
 name:   .byte "First Light"
+.endif
         .res 32 - (* - name)
 author: .byte "Mirage 64 project"
         .res 32 - (* - author)
@@ -73,7 +85,26 @@ init:   ldx #$18                ; silence: every register 0
         sta SID+$17
         lda #$1F                ; low-pass, volume 15
         sta SID+$18
+.ifdef IRQ_STYLE
+        lda #<irq               ; our interrupt handler
+        sta $0314
+        lda #>irq
+        sta $0315
+        lda #<19655             ; the CIA timer: 50 times a second (PAL)
+        sta $DC04
+        lda #>19655
+        sta $DC05
+        lda #$81                ; ... it interrupts when it runs out
+        sta $DC0D
+        lda #$11                ; ... START, LOAD
+        sta $DC0E
+.endif
         rts
+
+.ifdef IRQ_STYLE
+irq:    jsr play                ; the C64 way: do our work, then continue
+        jmp $EA31               ; with the kernel's own interrupt routine
+.endif
 
 play:   jsr effects
         jsr drum_frame

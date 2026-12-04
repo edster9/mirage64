@@ -83,7 +83,7 @@ the same place.
 | `$0200–$9FFF` | ~39.5K | RAM (BASIC program space) |
 | `$A000–$BFFF` | 8K | BASIC ROM, *switchable to RAM underneath* |
 | `$C000–$CFFF` | 4K | RAM (video memory is NOT here: it's behind the video chip's ports) |
-| `$D000–$DFFF` | 4K | I/O: `$D0xx` video chip · `$D1xx` UART · `$D2xx` keyboard controller · `$D3xx` timers/IRQ · `$D4xx` sound · `$D5xx` SPI/SD · `$D6xx` banking/system |
+| `$D000–$DFFF` | 4K | I/O: `$D0xx` video chip · `$D1xx` UART · `$D2xx` keyboard controller · `$D4xx` sound · `$D5xx` SPI/SD · `$D6xx` banking/system · `$D7xx` gamepads · `$DCxx` timer (CIA) |
 | `$E000–$FFFF` | 8K | Kernel ROM (I/O routines, screen editor, vectors), *switchable to RAM* |
 
   There is 64K of physical RAM, and the ROMs overlay it, as on the C64. Turning off the BASIC and kernel ROMs frees roughly 48K of
@@ -252,7 +252,7 @@ Each phase ends in something you can **see working**. Don't move on until it doe
   (the real chip's analog mix: a later refinement).
 - **The C64 clock** (985,248 Hz PAL / 1,022,727 NTSC) from `clock_gen`: periods of 25/26 master clocks chosen by an
   accumulated fraction, so pitches match a real C64 exactly.
-- **Timer at `$DC00`** (the CIA's timer A, latch/counter/ICR/CRA; IRQ output wired in Phase 10) and **BANK at `$D604`**
+- **Timer at `$DC00`** (the CIA's timer A, latch/counter/ICR/CRA; IRQ output wired in Phase 10a) and **BANK at `$D604`**
   (BASIC/kernel ROM off, NTSC) pulled forward from Phase 10 so real `.sid` files play.
 - **SIDPLAY** (`sw/apps/sidplay.s`, at `$0320`): PSID files from the card, zero-page swap ($E0-$FF), ROMs off during calls,
   50 Hz / CIA speed, songs. An original demo tune (`sw/music/demo.s` -> `MUSIC/DEMO.SID`).
@@ -263,10 +263,26 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - Simulation cost measured and cut from 22% to ~12% (lesson 9, section 5).
 
 ### Phase 10 — Interrupts, graphics (next)
-- Interrupts: the timer's IRQ (the timer itself came with Phase 9), vsync and raster interrupts; a kernel IRQ handler.
-- Video chip, part 2 (VERA-style): bitmap and tile layers, two layers, hardware sprites, smooth scrolling, raster
-  interrupts.
-- Banked RAM from the SDRAM module (X16-style window), e.g. for Zork story files.
+Split in four parts (decided 2026-12-03), each with its own lesson and commit: 10a interrupts, 10b graphics layers,
+10c sprites, 10d gamepads + a game. Graphics: VERA-style (decided 2026-12-03). Banked RAM moved to Phase 11.
+
+#### 10a — Interrupts ✔️ (done 2026-12-03: `make test-irq` PASS)
+- `irq_line` (a wired OR: the C64's open-collector IRQ line) merges the timer's and the video chip's requests into the
+  CPU's IRQ pin.
+- Video chip interrupts at the **VIC-II's addresses** (C64 raster code works unchanged): `$D012`/`$D011` bit 7 raster
+  line (0..511), `$D019` ISR (write 1s to acknowledge), `$D01A` IEN; RASTER (when line N−1's picture ends: the change
+  can happen in the blanking) and VSYNC (line 480). The register page grew to 64 bytes (`$D000-$D03F`).
+- Kernel: the C64's `$FF48` entry (A/X/Y saved, B bit → `CBINV` else `CINV`, at `$0314/$0316`), `IRQ_RETURN` at
+  `$FFB0` (= the C64's `$EA81`), a power-on handler that acknowledges every chip (no hang without a handler), `CLI`
+  after reset. `ZP_SAVE` (`$02E0`, 32 bytes) for programs that park the kernel's zero page.
+- `BARS.PRG` (raster bars behind BASIC, `$C000`). SIDPLAY plays PLAY = 0 tunes (it acts as the interrupt; the C64
+  kernel's `$EA31/$EA7E/$EA81` ending in the RAM under the kernel ROM). The lab bench keeps the machine's own programs
+  on its card up to date.
+- Lab bench: CPU panel > Interrupts (line, I flag, vectors), Video chip tab (RASTER/VSYNC), timer's interrupt.
+
+#### 10b–10d (next)
+- Video chip, part 2 (VERA-style): bitmap and tile layers, two layers, smooth scrolling; the text screen becomes a
+  1-bpp tile layer with its font in video memory (frees two block RAMs). Then hardware sprites (64, collision interrupt).
 - **Gamepads (decided 2026-12-02):** a real PS2/DualShock-protocol controller in Verilog at `$D700` that polls both pads once
   per video frame over the PMOD wires (select, command, data, clock, acknowledge). The simulator plays two PS2 pads **on those
   same wires**, the way it plays a USB-serial adapter, so our controller logic is debugged before the hardware arrives. In the lab
@@ -275,6 +291,8 @@ Each phase ends in something you can **see working**. Don't move on until it doe
 - ✅ A small game or demo in BASIC or assembly.
 
 ### Phase 11 — Zork
+- Banked RAM from the SDRAM module (moved here from Phase 10, 2026-12-03): its shape (e.g. an X16-style 8 KB window
+  at `$A000` + a bank register) decided together with Ozmoo's needs.
 - Port Ozmoo (or write our own Z-machine): screen output (80 columns, status line), keyboard input, story-file paging from the SD
   card, ROMs switched off for maximum RAM.
 - Build or obtain `zork1.z3`, `zork2.z3`, `zork3.z3` and put them on the SD image.

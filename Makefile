@@ -140,7 +140,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -212,6 +212,7 @@ $(APPS_BUILD)/%.prg: sw/apps/%.s sw/apps/apps.cfg sw/include/mirage64.inc
 	ca65 -g -I sw/include -l $(APPS_BUILD)/$*.lst -o $(APPS_BUILD)/$*.o $<
 	ld65 -C sw/apps/apps.cfg -Ln $(APPS_BUILD)/$*.lbl -o $@ $(APPS_BUILD)/$*.o
 
+$(MUSIC_BUILD)/demo_irq.sid: sw/music/demo.s     # (it includes demo.s)
 $(MUSIC_BUILD)/%.sid: sw/music/%.s sw/music/psid.cfg
 	@mkdir -p $(MUSIC_BUILD)
 	ca65 -g -l $(MUSIC_BUILD)/$*.lst -o $(MUSIC_BUILD)/$*.o $<
@@ -519,6 +520,16 @@ test-link: check-env rom examples
 
 # The sound chip (pitch, waveforms, envelopes, filter, volume), the timer, ROMs off:
 # BASIC programs them through the serial port; the test listens at the audio pins.
+test-irq: check-env rom examples
+	@mkdir -p $(TEST)/irq_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/irq_obj -o irq_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/irq_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
+	                          $(COMMON)/fat32.cpp)
+	./$(TEST)/irq_obj/irq_test
+
 test-sound: check-env rom examples
 	@mkdir -p $(TEST)/sound_obj
 	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
@@ -530,7 +541,7 @@ test-sound: check-env rom examples
 	./$(TEST)/sound_obj/sound_test
 
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound
+test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing

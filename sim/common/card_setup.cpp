@@ -32,23 +32,26 @@ static std::vector<uint8_t> ReadPc(const fs::path& p) {
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
-// Add the system files that are missing (on any card, old or new).
+// The system files (on any card, old or new): added if missing, replaced if this
+// build's copy is different. They belong to the machine, like its ROM, and must
+// match it: SIDPLAY from before Phase 10 used RAM where the interrupt vectors are now.
 static void AddSystemFiles(Fat32& fat, const CardFiles& system) {
     for (const auto& [card_path, pc_path] : system) {
-        Fat32::Entry st;
-        if (fat.Stat(card_path, st)) continue;                     // there already: leave it alone
         std::error_code ec;
         if (!fs::exists(pc_path, ec)) continue;
+        const std::vector<uint8_t> want = ReadPc(pc_path);
+        std::vector<uint8_t> have;
+        if (fat.ReadFile(card_path, have) && have == want) continue;   // up to date
         const size_t slash = card_path.find_last_of('/');
         if (slash > 0 && slash != std::string::npos) fat.MakeDir(card_path.substr(0, slash));
-        fat.WriteFile(card_path, ReadPc(pc_path));
+        fat.WriteFile(card_path, want);
     }
 }
 
 bool EnsureCard(const std::string& path, const std::vector<std::string>& example_dirs, int megabytes,
                 std::string* error, const CardFiles& system) {
     std::error_code ec;
-    if (fs::exists(path, ec)) {                                     // an old card: just the missing system files
+    if (fs::exists(path, ec)) {                                     // an old card: just the system files
         FileDevice dev;
         if (dev.Open(path)) {
             Fat32 fat(dev);

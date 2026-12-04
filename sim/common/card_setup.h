@@ -16,7 +16,8 @@ using CardFiles = std::vector<std::pair<std::string, std::string>>;
 
 // Make a new card image (if `path` doesn't exist yet): FAT32, with the example
 // programs copied into /EXAMPLES and an empty /GAMES. Then, on a new or an old
-// card, add each of `system` that's missing (SIDPLAY.PRG, MUSIC/DEMO.SID ...):
-// added, never overwritten. false + error on failure.
+// card, make sure each of `system` is there and up to date (SIDPLAY.PRG,
+// MUSIC/DEMO.SID ...: the machine's own programs, replaced when this build's
+// copy differs; the user's files are never touched). false + error on failure.
 bool EnsureCard(const std::string& path, const std::vector<std::string>& example_dirs, int megabytes,
                 std::string* error, const CardFiles& system = {});

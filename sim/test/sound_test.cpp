@@ -31,6 +31,32 @@ static std::string Fmt(const char* f, double a, double b = 0) {
 
 static constexpr uint64_t kMs = 25'175;       // master clocks per millisecond
 
+static std::vector<uint8_t> ReadFile(const char* path) {
+    std::vector<uint8_t> d;
+    if (FILE* f = std::fopen(path, "rb")) {
+        int c;
+        while ((c = std::fgetc(f)) != EOF) d.push_back(uint8_t(c));
+        std::fclose(f);
+    }
+    return d;
+}
+
+// An address from an ld65 label file ("al 001343 .bar"); -1 if missing.
+static int Label(const char* path, const char* name) {
+    FILE* f = std::fopen(path, "r");
+    if (!f) return -1;
+    char line[200];
+    int found = -1;
+    const std::string want = std::string(".") + name;
+    while (std::fgets(line, sizeof line, f)) {
+        unsigned addr = 0;
+        char sym[160];
+        if (std::sscanf(line, "al %x %159s", &addr, sym) == 2 && want == sym) found = int(addr);
+    }
+    std::fclose(f);
+    return found;
+}
+
 // Type a line of BASIC; wait for READY.
 static std::string Type(Machine& m, const std::string& line) {
     m.Serial().Send(line + "\r");
@@ -236,29 +262,26 @@ int main(int argc, char** argv) {
           Fmt("$A000 with BASIC off: %.0f (the RAM under it); on again: the ROM's %.0f", m.Peek(0xC100), m.Peek(0xC101)));
 
     // ---- SIDPLAY with the demo tune, from an SD card -------------------------------------
-    std::printf("SIDPLAY + build/music/demo.sid\n");
+    // Twice: demo.sid (a PLAY routine, called 50 times a second), and demo_irq.sid, the same
+    // tune the way many C64 tunes are made: no PLAY; INIT starts the timer and installs an
+    // interrupt handler at $0314 that ends with JMP $EA31. SIDPLAY then acts as the interrupt.
+    const std::string image = "build/test/sound_card.img";
     {
-        const std::string image = "build/test/sound_card.img";
         std::string err;
         if (!CreateCardImage(image, 64, &err)) Check(false, "make a card: " + err);
-        auto read = [](const char* p) {
-            std::vector<uint8_t> d;
-            if (FILE* f = std::fopen(p, "rb")) {
-                int c;
-                while ((c = std::fgetc(f)) != EOF) d.push_back(uint8_t(c));
-                std::fclose(f);
-            }
-            return d;
-        };
-        {
-            FileDevice dev;
-            dev.Open(image);
-            Fat32 fs(dev);
-            fs.Mount();
-            fs.WriteFile("/SIDPLAY.PRG", read("build/apps/sidplay.prg"));
-            fs.MakeDir("/MUSIC");
-            fs.WriteFile("/MUSIC/DEMO.SID", read("build/music/demo.sid"));
-        }
+        FileDevice dev;
+        dev.Open(image);
+        Fat32 fs(dev);
+        fs.Mount();
+        fs.WriteFile("/SIDPLAY.PRG", ReadFile("build/apps/sidplay.prg"));
+        fs.MakeDir("/MUSIC");
+        fs.WriteFile("/MUSIC/DEMO.SID", ReadFile("build/music/demo.sid"));
+        fs.WriteFile("/MUSIC/DEMO_IRQ.SID", ReadFile("build/music/demo_irq.sid"));
+    }
+    struct Tune { const char* file; const char* lbl; const char* title; };
+    for (const Tune& tune : {Tune{"MUSIC/DEMO", "build/music/demo.lbl", "First Light"},
+                             Tune{"MUSIC/DEMO_IRQ", "build/music/demo_irq.lbl", "First Light (interrupt)"}}) {
+        std::printf("SIDPLAY + %s.SID\n", tune.file);
         char a0[] = "sound_test", a1[] = "--sd";
         std::vector<char> path(image.begin(), image.end());
         path.push_back(0);
@@ -267,14 +290,16 @@ int main(int argc, char** argv) {
         p.Reset();
         p.Run(kMs * 1500);
         p.Serial().TakeReceived();
+        const uint16_t cinv = uint16_t(p.Peek(0x0314) | p.Peek(0x0315) << 8);   // the kernel's handler
         p.Serial().Send("RUN \"SIDPLAY\"\r");
         std::string said;
         for (int t = 0; t < 3000 && said.find("SID FILE?") == std::string::npos; ++t) {
             p.Run(kMs);
             said += p.Serial().TakeReceived();
         }
-        p.Serial().Send("MUSIC/DEMO\r");
-        // The tune's sequencer variables (build/music/demo.lbl): bar at $1343.
+        p.Serial().Send(std::string(tune.file) + "\r");
+        // The tune's sequencer counts bars in its variable "bar" (from the label file).
+        const int bar_addr = Label(tune.lbl, "bar");
         int changes[4] = {-1, -1, -1, -1}, n = 0, last = -1;
         std::vector<int16_t> sound, part;
         for (int t = 0; t < 7000 && n < 4; ++t) {
@@ -282,17 +307,17 @@ int main(int argc, char** argv) {
             said += p.Serial().TakeReceived();
             p.TakeAudio(part);
             sound.insert(sound.end(), part.begin(), part.end());
-            const int bar = p.Peek(0x1343);
-            if (said.find("LOADED") != std::string::npos && bar != last) {
+            const int bar = p.Peek(uint16_t(bar_addr));
+            if (said.find("AT $") != std::string::npos && bar != last) {
                 if (last >= 0) changes[n++] = t;
                 last = bar;
             }
         }
-        Check(said.find("First Light") != std::string::npos && said.find("LOADED $1000-$13") != std::string::npos,
-              "RUN \"SIDPLAY\", MUSIC/DEMO: title, author, loaded at $1000");
+        Check(bar_addr > 0 && said.find(tune.title) != std::string::npos && said.find("AT $1000-$1") != std::string::npos,
+              std::string("RUN \"SIDPLAY\", ") + tune.file + ": title, author, loaded at $1000");
         // A bar = 16 steps x 6 calls of PLAY = 96 beats; at 50.12 per second (PAL frames: 19656 C64 clocks) = 1915 ms.
         const int bar_ms = n >= 3 ? (changes[2] - changes[0]) / 2 : -1;
-        Check(std::abs(bar_ms - 1915) <= 3, Fmt("PLAY 50 times a second: a bar lasts %.0f ms (96 calls = 1915)", bar_ms));
+        Check(std::abs(bar_ms - 1915) <= 3, Fmt("50 beats a second: a bar lasts %.0f ms (96 calls = 1915)", bar_ms));
         Check(Rms(sound) > 1500, Fmt("it makes sound: RMS %.0f", Rms(sound)));
         p.Serial().Send("Q");
         said.clear();
@@ -300,7 +325,10 @@ int main(int argc, char** argv) {
             p.Run(kMs);
             said += p.Serial().TakeReceived();
         }
-        Check(said.find("READY.") != std::string::npos && p.Peek(0xD418) == 0, "Q: silence, back to BASIC");
+        const uint16_t cinv_after = uint16_t(p.Peek(0x0314) | p.Peek(0x0315) << 8);
+        Check(said.find("READY.") != std::string::npos && p.Peek(0xD418) == 0 && cinv_after == cinv &&
+                  !p.Root()->system_top__DOT__timer__DOT__mask,
+              "Q: silence, back to BASIC; the interrupt vector and the timer's interrupt as before");
     }
 
     std::printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);

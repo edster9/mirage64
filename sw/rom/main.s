@@ -29,7 +29,7 @@
 .segment "KERNEL"
 
 reset:
-        sei                     ; no interrupts (we have none yet anyway)
+        sei                     ; no interrupts until the vectors are set
         cld                     ; binary arithmetic, not decimal (BCD)
         ldx #$FF
         txs                     ; stack pointer = $01FF (top of the stack page)
@@ -38,6 +38,13 @@ reset:
         sta LINK_TYPE           ; nothing "typed" by the PC
         lda #UART_OVERRUN | UART_INTR
         sta UART_STATUS         ; clear the UART's OVERRUN and INTR flags
+        lda #<irq_default       ; the interrupt vectors: no handlers yet
+        sta CINV
+        sta CBINV
+        lda #>irq_default
+        sta CINV+1
+        sta CBINV+1
+        cli                     ; interrupts on (every chip's are off after a reset)
         jsr scr_init            ; blue screen, cursor home
         ; The link window (Phase 8b): `m64` resets the Mirage 64 with a BREAK
         ; and talks to it at once. If anything arrives over serial in the first
@@ -55,8 +62,41 @@ reset:
         jsr dos_boot            ; a BOOT.PRG / BOOT.BAS on the SD card? (then it runs at the prompt)
 @basic: jmp BASIC_COLD          ; like a C64: power on straight into BASIC
 
-nmi:
-irq:    rti                     ; not used yet
+; ----------------------------------------------------------------------------
+; Interrupts (Phase 10)
+; ----------------------------------------------------------------------------
+; When a chip requests an interrupt (and the I flag is clear), the 6502 finishes
+; its instruction, pushes the return address and the flags (P) on the stack, sets
+; I (no interrupt inside the interrupt) and jumps through $FFFE. A BRK
+; instruction does the same, with the B bit set in the pushed P: that's how the
+; two are told apart. (Exactly the C64 kernel's entry at $FF48.)
+irq:    pha                     ; save A, X, Y: the interrupted program needs them back
+        txa
+        pha
+        tya
+        pha
+        tsx
+        lda $0104,x             ; the pushed P (under Y, X, A)
+        and #$10                ; B = a BRK instruction
+        bne @brk
+        jmp (CINV)              ; the interrupt handler (yours, or irq_default)
+@brk:   jmp (CBINV)
+
+; The power-on handler: nobody is listening, so acknowledge every chip. Without
+; this, an interrupt switched on with no handler (POKE 53274,1) would hang the
+; machine: the request stays, and the CPU is interrupted again the moment it
+; returns. (The C64 kernel's acknowledges only its timer, at $EA7E.)
+irq_default:
+        lda TIMER_ICR           ; the timer: reading acknowledges
+        lda #$FF
+        sta VID_ISR             ; the video chip: writing 1s does
+irq_return:                     ; the end of every handler (JMP IRQ_RETURN): the C64's $EA81
+        pla
+        tay
+        pla
+        tax
+        pla
+nmi:    rti                     ; (NMI: not connected)
 
 ; ----------------------------------------------------------------------------
 ; The jump table: fixed addresses for the kernel's routines.
@@ -69,6 +109,9 @@ irq:    rti                     ; not used yet
 ; The .assert lines make the build fail if this table and mirage64.inc ever disagree.
 ; New entries go BELOW the old ones, so no existing address ever changes.
 .segment "JUMPTABLE"
+; (Phase 10)
+.assert * = IRQ_RETURN, error, "jump table out of sync with mirage64.inc"
+        jmp irq_return
 ; (the DOS's entries, Phase 8: the table grows downward)
 .assert * = K_VLOAD,   error, "jump table out of sync with mirage64.inc"
         jmp k_vload

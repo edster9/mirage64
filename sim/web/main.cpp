@@ -223,7 +223,8 @@ int main(int argc, char** argv) {
     static char arg_sd[] = "--sd", arg_card[] = "/sdcard.img";
     static char* args[] = {argv[0], arg_sd, arg_card, nullptr};
     if (!EnsureCard("/sdcard.img", {"/examples"}, 40, &err,
-                    {{"/SIDPLAY.PRG", "/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "/music/demo.sid"}}))
+                    {{"/SIDPLAY.PRG", "/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "/music/demo.sid"},
+                     {"/BARS.PRG", "/examples/bars.prg"}}))
         std::printf("SD card: %s\n", err.c_str());
     app.host = std::make_unique<SimHost>(app.syms, 3, args, kThreaded);
     app.host->SetDefaultCard("/sdcard.img");

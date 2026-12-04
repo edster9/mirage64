@@ -62,7 +62,7 @@ module addr_decoder (
     output wire        video_re,    // commit a read of video register re_addr
     output wire        uart_re,     // commit a read of UART register re_addr
     output wire        timer_re,    // commit a read of timer register re_addr
-    output wire [4:0]  re_addr      // ... of this register (address bits 4..0)
+    output wire [5:0]  re_addr      // ... of this register (address bits 5..0)
 );
 
     // ---- Chip selects -------------------------------------------------------
@@ -124,7 +124,7 @@ module addr_decoder (
     assign uart_re  = read_commit & (pend_addr[15:8] == 8'hD1);
     assign video_re = read_commit & (pend_addr[15:8] == 8'hD0);
     assign timer_re = read_commit & (pend_addr[15:8] == 8'hDC);
-    assign re_addr  = pend_addr[4:0];
+    assign re_addr  = pend_addr[5:0];
 
 endmodule
 

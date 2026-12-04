@@ -247,7 +247,7 @@ uint8_t Machine::Peek(uint16_t addr) const {
     if (addr >= 0xE000 && !(bank & 2)) return root_->system_top__DOT__rom__DOT__mem[addr - 0xE000];
     if ((addr & 0xE000) == 0xA000 && !(bank & 1)) return root_->system_top__DOT__basic_rom__DOT__mem[addr - 0xA000];
     if ((addr & 0xF000) == 0xD000) {                 // I/O page: show what the CPU would read
-        if ((addr & 0xFF00) == 0xD000) return ReadVideoRegister(*this, addr & 0x1F);
+        if ((addr & 0xFF00) == 0xD000) return ReadVideoRegister(*this, addr & 0x3F);
         if ((addr & 0xFF00) == 0xD200) return ReadKeyboardRegister(*this, addr & 0x3F);
         if ((addr & 0xFF00) == 0xD100) {             // UART (2 registers, mirrored)
             // Look inside instead of reading through the bus: a bus read of
@@ -300,7 +300,14 @@ uint8_t ReadVideoRegister(const Machine& m, int reg) {
         case 13: return r->system_top__DOT__video__DOT__map_base;
         case 14: return r->system_top__DOT__video__DOT__frame_count;
         case 15: return uint8_t(y);
-        case 16: return uint8_t(y >> 8 & 1);
+        case 16: return uint8_t(y >> 8 & 3);
+        case 17: return uint8_t((y >> 8 & 1) << 7);
+        case 18: return uint8_t(y);
+        case 25: {                                    // ISR (bit 7: an enabled one is waiting)
+            const unsigned isr = r->system_top__DOT__video__DOT__isr, ien = r->system_top__DOT__video__DOT__ien;
+            return uint8_t((isr & ien ? 0x80 : 0) | isr);
+        }
+        case 26: return r->system_top__DOT__video__DOT__ien;
         default: return 0;
     }
 }

@@ -26,7 +26,15 @@ VID_CURSOR   = $D00C    ; R/W  bit 0 on, bit 1 blink, bit 2 underline
 VID_MAPBASE  = $D00D    ; R/W  text map at video address MAPBASE * $2000
 VID_FRAME    = $D00E    ; R    frame counter: +1 every 1/60 s
 VID_LINE     = $D00F    ; R    scanline (bits 7..0)
-VID_LINE_HI  = $D010    ; R    scanline bit 8
+VID_LINE_HI  = $D010    ; R    scanline bits 9..8
+; Interrupts (Phase 10): the same registers as the C64's VIC-II chip
+VID_RASTER_HI = $D011   ; W bit 7 = raster interrupt line bit 8;  R bit 7 = scanline bit 8
+VID_RASTER   = $D012    ; W raster interrupt line (0..511, bits 7..0); R scanline bits 7..0
+VID_ISR      = $D019    ; R interrupts that happened (bit 7: an enabled one is waiting);
+                        ; W 1s acknowledge (clear) them
+VID_IEN      = $D01A    ; R/W which of them interrupt the CPU
+VI_RASTER    = %00000001 ; ... the raster line is next (the line before it has just ended)
+VI_VSYNC     = %00001000 ; ... the picture is finished (line 479 drawn)
 
 VID_INCR_0   = $00      ; steps for VID_ADDR_H (bits 7..4)
 VID_INCR_1   = $10
@@ -111,7 +119,8 @@ SID_MODEL   = $D41D ; Mirage 64 only: bit 0 = 8580 model (0 = 6581)
 ; ---- Timer ($DC00): the C64 CIA's timer A (Phase 9) ---------------------------------
 TIMER_LO  = $DC04   ; W latch / R counter, low byte  (counts the C64 clock: 985,248 Hz)
 TIMER_HI  = $DC05   ; W latch / R counter, high byte
-TIMER_ICR = $DC0D   ; R bit 0 = ran out (reading clears it); W bit 7 = 1 set / 0 clear mask bits
+TIMER_ICR = $DC0D   ; R bit 0 = ran out (reading clears it), bit 7 = it requests an interrupt;
+                    ; W bit 7 = 1 set / 0 clear the mask bits given (bit 0: interrupt when it runs out)
 TIMER_CRA = $DC0E   ; bit 0 START, bit 3 ONE-SHOT, bit 4 LOAD (copy the latch into the counter)
 
 ; ---- SPI controller: the SD card ($D500) ----------------------------------
@@ -160,6 +169,8 @@ K_DELETE  = $FFBC   ; delete a file or an empty directory: A/X = path
 K_RENAME  = $FFB9   ; rename: A/X = path, DOS_ARG = pointer to the new name (same directory)
 K_ERRMSG  = $FFB6   ; A = error code -> A/X = its message (0-terminated)
 K_VLOAD   = $FFB3   ; load a file into VIDEO memory: A/X = path, DOS_ADDR (3 bytes) = video address
+; (Phase 10)
+IRQ_RETURN = $FFB0  ; JMP here to end an interrupt handler: pulls Y, X, A, then RTI
 
 ; DOS error codes
 ERR_NOCARD   = 1    ; no card in the socket
@@ -202,8 +213,11 @@ CH_DOWN  = $1F
 ; $0000-$00DF  zero page: BASIC's variables (free for programs when BASIC isn't used)
 ; $00E0-$00FE  zero page: kernel and monitor        $00FF  SCR_COLOR (text color)
 ; $0100-$01FF  stack
-; $0200-$02FF  kernel variables (monitor input line = LINK_BUF, the screen's line links)
-; $0300-$03FF  free for machine code (call it with SYS) (SIDPLAY: $0300-$07FF)
+; $0200-$02DF  kernel variables (monitor input line = LINK_BUF, the screen's line links)
+; $02E0-$02FF  ZP_SAVE: for programs that need all of zero page (SIDPLAY)
+; $0300-$0313  free for machine code (SIDPLAY's variables)
+; $0314-$0319  the interrupt vectors (CINV, CBINV), as on the C64
+; $0320-$03FF  free for machine code (call it with SYS) (SIDPLAY: $0320-$07FF)
 ; $0400-$9AFF  BASIC program and variables
 ; $9B00-$9BFF  the DOS's variables
 ; $9C00-$9DFF  the DOS's block buffer (files, directories)
@@ -214,6 +228,15 @@ CH_DOWN  = $1F
 ;              sysctl $D600, timer $DC00
 ; $E000-$FFFF  kernel ROM, with BASIC's start-up code (writes go to the RAM underneath)
 
+
+; ---- Interrupts (Phase 10) ------------------------------------------------------
+; The 6502 jumps through $FFFE on an interrupt (IRQ) and on a BRK instruction. The
+; kernel saves A, X, Y on the stack (A first), then jumps through one of these RAM
+; vectors, at the C64's addresses. Your handler acknowledges its chip, then returns
+; with JMP IRQ_RETURN (it pulls Y, X, A and does RTI), like the C64's JMP $EA81.
+CINV      = $0314   ; IRQ: the interrupt handler (power-on: acknowledge every chip, return)
+CBINV     = $0316   ; BRK: the BRK instruction's handler (power-on: the same)
+ZP_SAVE   = $02E0   ; 32 bytes: a program that uses all of zero page may park $E0-$FF here
 
 ; ---- The DOS's memory ($9B00-$9FFF: BASIC's RAM ends at $9B00) ------------------
 DOS_RAM   = $9B00
