@@ -736,7 +736,7 @@ pnr: check-env rom
 #   make board            -> build/board/blink0.fs (LED, 50 MHz), blink1.fs (LED via our PLL),
 #                            serial.fs (the Mirage 64 without a monitor: BASIC over USB-C serial)
 #   make prog BIT=serial  -> load build/board/serial.fs into the FPGA (until power-off)
-#   make term             -> a terminal on the board's serial port (Ctrl+B quits)
+#   make term             -> a terminal on the board's serial port (Ctrl+] quits; sw/tools/board_term.py)
 # WSL: attach the board first (Windows terminal, admin once for `usbipd bind`):
 #   usbipd attach --wsl --busid <id> --auto-attach
 BOARD_BUILD := $(BUILD)/board
@@ -764,8 +764,7 @@ $(PYENV)/bin/pyterm.py:
 	/usr/bin/python3 -m venv --system-site-packages $(PYENV)
 	$(PYENV)/bin/pip install -q pyftdi
 term: $(PYENV)/bin/pyterm.py
-	@echo "The Mirage 64 on the board (115,200 baud). Ctrl+B quits."
-	$(PYENV)/bin/python $(PYENV)/bin/pyterm.py -f -b 115200 ftdi://ftdi:2232h/2
+	@$(PYENV)/bin/python sw/tools/board_term.py
 
 clean:
 	rm -rf $(BUILD)
