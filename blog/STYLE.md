@@ -1,0 +1,88 @@
+# How I Used Claude to Build a Retro 64K Computer — how the posts are written
+
+**The series title: "How I Used Claude to Build a Retro 64K Computer".** It's a **true story**: how one hobbyist,
+working with Claude (Anthropic's AI, used through Claude Code), designed and built the Mirage 64, a 6502 computer
+in Verilog, in a few days, day by day: "this is what we set out to do", then what happened. It's not published yet
+(platform: see README.md). Every post is plain Markdown that reads well on GitHub as it is.
+
+## The reader
+
+Curious hobbyists: people who like retro computers, the Commodore 64, Ben Eater's 6502 videos, FPGAs, homebrew games.
+Some know Verilog or 6502 assembly; many don't. They should be able to follow the story without the details, and find
+the details if they want them (the lessons in `docs/lessons/` go deep; the blog links to them instead of repeating them).
+
+## The voice
+
+- **First person, the project's owner** ("I"), telling how they built it WITH Claude. Working with Claude is the
+  heart of the story, not a footnote: show the collaboration as it really happened. I bring the dream, the
+  decisions and the taste ("I want to see the whole hardware", "a side-scrolling shooter", "turn off chips we don't
+  need"); Claude researches, proposes options with a recommendation, writes the Verilog, C++ and 6502 code and the
+  tests, explains each step (it's a teaching project), and reports honestly what failed; we debug together; I try
+  things on my machine and find bugs. Show real moments of that: a question I asked and what came back, a choice
+  Claude laid out and what I picked, a bug I found by playing, something Claude got wrong and fixed.
+- **True**: no invented dialogue. When quoting me, use my real words (cleaned of dictation typos). When describing
+  what Claude did, it must be visible in the sources (commits, lessons, the messages file). Don't exaggerate either
+  way: Claude didn't do it alone, and neither did I.
+- Warm, curious, a bit amazed, honest about what went wrong. Short paragraphs. Plain words. Explain a technical term
+  the first time in a few words ("a **raster interrupt**: the video chip taps the CPU on the shoulder when the beam
+  reaches a given line").
+- No hype words ("revolutionary", "game-changer", "blazing"). No emoji in the text.
+- **No personal details**: no real names (placeholder `[author]` if a byline is needed), no email addresses, no home
+  details. Hardware brands and public projects are fine.
+
+## The facts
+
+- **Only true things.** Every number, date, feature and anecdote must come from the sources: the git history
+  (`git log`), the lessons (`docs/lessons/*.md`), ROADMAP.md, README.md, the code, and the owner's own messages
+  (`/tmp/claude-1000/s/167530175640/scratchpad/blog_user_messages.txt`, timestamps in UTC; local time = UTC-8: the
+  project started on **Tuesday 1 December 2026 at about 8:20 pm**). If you're not sure, leave it out.
+- The owner's messages were dictated (speech to text): quote the IDEA in clean words, don't quote the typos. Short
+  real quotes are welcome when they carry the moment (`"ok I am in front of computer finally and want to test the sound"`).
+- Times: from commit timestamps (local time) — "by 9:33 pm the color bars were on screen".
+
+## The shape of a post
+
+```markdown
+---
+title: "Day 1: From nothing to color bars"
+date: 2026-12-01
+chapter: 1
+phases: "0, 1"
+summary: "One evening: a workbench, a heartbeat LED, and a virtual VGA monitor showing color bars."
+cover: images/01-color-bars.png
+---
+
+# Day 1: From nothing to color bars
+
+*One-paragraph teaser in italics.*
+
+(The story, 1,200-2,000 words, in 3-6 sections with `##` headings.)
+
+## Try it yourself     (optional: the commands, from a fresh clone: see docs/GETTING_STARTED.md)
+
+## Next time           (one or two sentences pointing at the next chapter)
+```
+
+- **Pictures:** 2-6 per post, each with a one-line caption in italics under it: `![alt](images/NN-name.png)` then
+  `*Caption.*` Copy them into `blog/images/` named `NN-short-name.png` (NN = the chapter number). Sources:
+  `docs/lessons/img/` (copy, don't move). Prefer pictures that show the computer DOING something.
+- **Code:** 0-3 short snippets per post (at most ~15 lines each), copied from the real files (Verilog, 6502, BASIC,
+  C++), with the file name above them. Choose ones a newcomer can understand with the sentence around them.
+- **Numbers that tell the story:** simulated MHz, lines of code, how long a test took, how many bytes free.
+- End every post with a link to the matching lesson(s): `Deep dive: [Lesson 4: BASIC](../docs/lessons/phase-04-basic.md)`.
+
+## The chapters (so far)
+
+| # | File | Day | Phases / commits | Working title |
+|---|---|---|---|---|
+| 0 | `00-prologue.md` | before | the idea, the plan (ROADMAP) | What we set out to build |
+| 1 | `01-day-1-color-bars.md` | Tue 1 Dec, evening | 0, 1, speed, start of 2 | From nothing to color bars |
+| 2 | `02-day-2-a-cpu-wakes-up.md` | Wed 2 Dec, morning | 2 (part 2), 2b, 3 | A 6502 wakes up (and a debugger to watch it) |
+| 3 | `03-day-2-ready.md` | Wed 2 Dec, afternoon/evening | 4, 5, 6 (+ the hardware decisions) | READY. — BASIC, a screen, a keyboard |
+| 4 | `04-day-2-seeing-inside.md` | Wed 2 Dec, night | 6b, README | Seeing inside: a live schematic |
+| 5 | `05-day-3-browser-disk-cable.md` | Thu 3 Dec, morning | 7, performance pass, Windows build, 8, 8b | Into the browser, faster, and a disk drive |
+| 6 | `06-day-3-sound-and-sprites.md` | Thu 3 Dec, afternoon/evening | 9, 10a, 10b, 10c | Making noise, then making things move |
+| 7 | `07-day-4-a-game.md` | Fri 4 Dec, morning | 10d, speed pass 1 | Gamepads, our first game, and a speed pass |
+| 8 | `08-day-4-west-of-house.md` | Fri 4 Dec, afternoon | 11, lab bench polish, what's next | West of House: Zork runs |
+
+From now on, each working day adds a post (or more) to this list.
