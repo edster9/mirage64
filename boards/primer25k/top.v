@@ -16,9 +16,10 @@
 // NOT DONE YET (Phase 11.5 / 12): this first version is for `make pnr` — does
 // the computer fit the chip, and does it meet 25.2 MHz? Some of its pins have
 // stand-ins until their real parts are written:
-//   - video: plain VGA-style pins (the HDMI encoder replaces them: PMOD_DVI);
-//   - keyboard: key events come in on stand-in pins (the USB host core will
-//     make them from the USB keyboard);
+//   - video: the syncs, and the 12 color bits folded into one pin (the HDMI
+//     encoder replaces them: PMOD_DVI);
+//   - keyboard: key events come in on stand-in pins, the code bit by bit (the
+//     USB host core will make them from the USB keyboard);
 //   - sound: the samples are folded into one stand-in pin (HDMI audio later).
 // The stand-ins keep the chips behind them from being optimized away, so the
 // size and timing reports are honest.
@@ -34,19 +35,16 @@ module primer25k_top (
     output wire       led,
     output wire [7:0] leds,
 
-    output wire       vga_hsync,
+    output wire       vga_hsync,   // stand-ins for the HDMI encoder: the syncs ...
     output wire       vga_vsync,
-    output wire [3:0] vga_r,
-    output wire [3:0] vga_g,
-    output wire [3:0] vga_b,
+    output wire       vga_fold,    // ... and every color bit folded into one pin
 
     input  wire       uart_rx,
     output wire       uart_tx,
     output wire       uart_rts_n,
 
-    input  wire       key_valid,   // stand-ins for the USB keyboard host core
-    input  wire [7:0] key_code,
-    input  wire       key_down,
+    input  wire       key_valid,   // stand-ins for the USB keyboard host core:
+    input  wire       key_serial,  // the key code comes in bit by bit (a shift register)
 
     output wire       sd_cs_n,
     output wire       sd_sck,
@@ -59,7 +57,17 @@ module primer25k_top (
     output wire [1:0] pad_att_n,
     output wire       pad_clk,
     output wire       pad_cmd,
-    input  wire       pad_dat
+    input  wire       pad_dat,
+
+    // Sipeed's SDRAM module on the 2x20 header: the banked RAM
+    output wire        sdram_clk,
+    output wire        sdram_cs_n,
+    output wire        sdram_ras_n,
+    output wire        sdram_cas_n,
+    output wire        sdram_we_n,
+    output wire [1:0]  sdram_ba,
+    output wire [12:0] sdram_a,
+    inout  wire [15:0] sdram_dq
 );
 
     // ---- Clock and reset (clock.v): 50 MHz -> PLL -> 25.2 MHz ----------------------
@@ -70,15 +78,36 @@ module primer25k_top (
     wire [15:0] audio_sample;
     wire        audio_valid;
 
+    wire [3:0]  vga_r, vga_g, vga_b;
+    wire        xm_req, xm_we, xm_ack;
+    wire [23:0] xm_addr;
+    wire [7:0]  xm_wdata, xm_rdata;
+    reg  [8:0]  key_shift = 9'd0;          // {key_down, key_code}, shifted in from key_serial
+    always @(posedge clk) key_shift <= {key_shift[7:0], key_serial};
+
     system_top mirage64 (
         .clk(clk), .reset(reset), .sw(sw),
         .led(led), .leds(leds),
         .vga_hsync(vga_hsync), .vga_vsync(vga_vsync), .vga_r(vga_r), .vga_g(vga_g), .vga_b(vga_b),
         .uart_rx(uart_rx), .uart_tx(uart_tx), .uart_rts_n(uart_rts_n),
-        .key_valid(key_valid), .key_code(key_code), .key_down(key_down),
+        .key_valid(key_valid), .key_code(key_shift[7:0]), .key_down(key_shift[8]),
         .sd_cs_n(sd_cs_n), .sd_sck(sd_sck), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cd_n(sd_cd_n),
         .audio_sample(audio_sample), .audio_valid(audio_valid),
-        .pad_att_n(pad_att_n), .pad_clk(pad_clk), .pad_cmd(pad_cmd), .pad_dat(pad_dat)
+        .pad_att_n(pad_att_n), .pad_clk(pad_clk), .pad_cmd(pad_cmd), .pad_dat(pad_dat),
+        .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata)
+    );
+
+    // Stand-in for the HDMI encoder: every color bit reaches a pin
+    reg color_fold = 1'b0;
+    always @(posedge clk) color_fold <= ^{vga_r, vga_g, vga_b};
+    assign vga_fold = color_fold;
+
+    // The banked RAM: the SDRAM controller and Sipeed's SDRAM module
+    sdram sdram (
+        .clk(clk), .reset(reset),
+        .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata),
+        .sdram_clk(sdram_clk), .sdram_cs_n(sdram_cs_n), .sdram_ras_n(sdram_ras_n), .sdram_cas_n(sdram_cas_n),
+        .sdram_we_n(sdram_we_n), .sdram_ba(sdram_ba), .sdram_a(sdram_a), .sdram_dq(sdram_dq)
     );
 
     // Stand-in for HDMI audio: every bit of every sample reaches a pin

@@ -47,7 +47,7 @@ value  = ["cpu_we", "cpu_dout", "cpu_din"]
 # ---- Nets drawn as wires (point to point). All other nets get name labels,
 #      as on real schematics ("every pin labelled clk is connected").
 [wires]
-nets = ["cpu_din", "cpu_we", "audio_valid", "audio_sample", "sd_cs_n", "sd_sck", "sd_mosi", "sd_miso", "sd_cd_n", "vram_req", "vram_we", "vram_addr", "vram_wdata", "vram_rdata", "vram_rvalid",
+nets = ["cpu_din", "cpu_we", "xm_req", "xm_we", "xm_addr", "xm_wdata", "xm_ack", "xm_rdata", "audio_valid", "audio_sample", "sd_cs_n", "sd_sck", "sd_mosi", "sd_miso", "sd_cd_n", "vram_req", "vram_we", "vram_addr", "vram_wdata", "vram_rdata", "vram_rvalid",
         "vga_hsync", "vga_vsync", "vga_r", "vga_g", "vga_b", "uart_rx", "uart_tx", "uart_rts_n",
         "key_valid", "key_code", "key_down", "leds", "pad_att_n", "pad_clk", "pad_cmd", "pad_dat"]
 route = { cpu_din = { via_x = 31 }, cpu_we = { via_x = 34 } }
@@ -60,11 +60,11 @@ title    = "CLOCK GENERATOR"
 subtitle = "clock_gen"
 at = [-8, 8]
 w  = 18
-left  = ["clk", "reset", "speed", "ntsc"]
+left  = ["clk", "reset", "speed", "ntsc", "hold"]
 right = ["cpu_ce", "c64_tick", "led"]
 info = """Makes the CPU's clock from the 25.175 MHz master clock.
 cpu_ce is 1 on every 8th, 4th, 2nd or every clock (3.15 / 6.29 / 12.6 / 25.2 MHz),
-set by sysctl's SPEED register. Also blinks the heartbeat LED.
+set by sysctl's SPEED register; never while hold is on (the memory module hasn't answered). Also blinks the heartbeat LED.
 c64_tick: a Commodore 64's clock, 985,248 Hz (NTSC: 1,022,727), for the sound chip
 and the timer, made exactly by adding 985,248 on every clock (an NCO)."""
 
@@ -289,18 +289,22 @@ info = """The C64 CIA's timer A: counts down on every C64 clock, sets a flag whe
 out and starts again from its latch. The beat for music players (50 per second).
 If enabled, the flag also requests an interrupt (irq)."""
 
-[chip.banked_ram]
-title    = "BANKED RAM 2M"
-subtitle = "banked_ram · $A000 window"
+[chip.xmem]
+title    = "BANKED RAM PORT"
+subtitle = "xmem · $A000 window -> memory module"
+pitch    = 6
 at = [252, 64]
-w  = 18
-top  = ["addr", "din", "dout"]
-left = ["clk", "en", "we", "bank"]
+w  = 24
+top    = ["addr", "din", "dout"]
+left   = ["clk", "reset", "ce", "sel", "we", "bank"]
+right  = ["hold"]
+bottom = ["xm_req", "xm_we", "xm_addr", "xm_wdata", "xm_ack", "xm_rdata"]
 activity = "src:12"
-info = """Extra RAM: 256 banks of 8 KB (2 MB), seen one at a time in the window $A000-$BFFF
-(under the BASIC ROM). sysctl's RAMBANK ($D605) picks the bank; bank 0 is the ordinary
-RAM there. Reads see it with the BASIC ROM off; writes always go to it. Zork's story
-file lives here. On the board: the SDRAM module."""
+info = """The banked RAM's plug: 256 banks of 8 KB (2 MB), seen one at a time in the window
+$A000-$BFFF (under the BASIC ROM; sysctl's RAMBANK $D605 picks the bank; bank 0 is the
+ordinary RAM there). The RAM itself is on a memory module (the SDRAM module on the board):
+this chip asks it (xm_req) and the CPU waits (hold) until it answers (xm_ack).
+Zork's story file lives here."""
 
 [chip.gamepad]
 title    = "GAMEPADS"
@@ -387,6 +391,17 @@ w  = 26
 bottom = ["pad_att_n", "pad_clk", "pad_cmd", "pad_dat"]
 info = """Two PS2 gamepads (the Sipeed Game Module): one ATT wire each, CLK, CMD, DAT shared.
 In the lab bench: two simulated pads; the keyboard can play pad 1."""
+
+[connector.memory]
+title    = "MEMORY MODULE"
+subtitle = "SDRAM module on the board"
+pitch    = 6
+at = [252, 94]
+w  = 24
+top = ["xm_req", "xm_we", "xm_addr", "xm_wdata", "xm_ack", "xm_rdata"]
+info = """The banked RAM's 2 MB. In the lab bench: memory the simulator keeps (it answers a few
+clocks later, like the real one). On the board: the SDRAM module on the 2x20 header, through
+an SDRAM controller in the board wrapper."""
 
 [connector.vga]
 title    = "VIDEO OUT"

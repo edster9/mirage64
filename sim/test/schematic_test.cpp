@@ -106,7 +106,7 @@ int main(int argc, char** argv) {
         // The window $A000-$BFFF (BANK bit 0 = BASIC ROM off): RAMBANK 0 = main RAM, else banked RAM
         if ((addr & 0xE000) == 0xA000 && (v[size_t(bank_net)] & 1))
             for (int b = 0; b < int(std::size(kBoxes)); ++b)
-                if (!std::strcmp(kBoxes[b].id, v[size_t(rambank_net)] ? "banked_ram" : "ram")) box = b;
+                if (!std::strcmp(kBoxes[b].id, v[size_t(rambank_net)] ? "xmem" : "ram")) box = b;
         const int expect = box >= 0 ? kBoxes[box].activity : 7;   // 7 = "nothing there"
         seen[src & 15] = true;
         ++cycles;

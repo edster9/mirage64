@@ -50,7 +50,6 @@ module system_top #(
     parameter FONT_FILE   = "build/video/font.hex",       // video chip: power-on font
     parameter PAL_FILE    = "build/video/palette.hex",    // ... and palette (RRRR 0 GGGGBBBB)
     parameter integer VRAM_BITS = 17,                     // video memory: 17 = 128 KB (SDRAM on the board)
-    parameter integer BANKED_BITS = 21,                   // banked RAM: 21 = 2 MB (SDRAM on the board)
     parameter RAM_FILE = "",                  // optional RAM contents at power-on (test builds)
     parameter [1:0] RESET_SPEED = 2'd0,       // CPU speed after reset (0 = 3.15 MHz; tests use 3)
     // Build profiles (simulation speed): chips that aren't essential can be left
@@ -104,7 +103,17 @@ module system_top #(
     output wire [1:0]  pad_att_n,   // "attention", one per pad (low = the chip is talking to it)
     output wire        pad_clk,
     output wire        pad_cmd,     // chip -> pad
-    input  wire        pad_dat      // pad -> chip (pulled up: 1 when nothing answers)
+    input  wire        pad_dat,     // pad -> chip (pulled up: 1 when nothing answers)
+
+    // The memory module: the 2 MB of banked RAM lives outside the computer (xmem.v).
+    // On the board: the SDRAM module (a controller in the board wrapper); in the lab
+    // bench, the simulator answers. One access at a time; xm_ack ends it.
+    output wire        xm_req,
+    output wire        xm_we,
+    output wire [23:0] xm_addr,
+    output wire [7:0]  xm_wdata,
+    input  wire        xm_ack,
+    input  wire [7:0]  xm_rdata
 );
 
     // A motherboard is just wiring: every block below is a chip (a module),
@@ -122,6 +131,7 @@ module system_top #(
     wire [7:0]  ram_bank;     // sysctl's RAMBANK: which 8 KB of banked RAM $A000 shows
     wire        c64_tick;     // the C64 clock (~1 MHz): sound chip + timer
     wire        cpu_irq;      // the interrupt request line: any chip asking
+    wire        cpu_hold;     // the memory module hasn't answered: the CPU waits
     wire        timer_irq, video_irq;   // ... the chips that may ask
 
     // ========================================================================
@@ -144,6 +154,7 @@ module system_top #(
         .reset  (sys_reset),
         .speed    (cpu_speed),
         .ntsc     (bank[7]),
+        .hold     (cpu_hold),
         .cpu_ce   (cpu_ce),
         .c64_tick (c64_tick),
         .led      (led)
@@ -176,7 +187,7 @@ module system_top #(
     // ========================================================================
     // Address decoder: chip selects, write strobes, read commits
     // ========================================================================
-    wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we, sid_we, timer_we, banked_we;
+    wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we, sid_we, timer_we, banked_sel;
     wire [3:0] rd_src;                 // who answers a read
     wire       video_re, uart_re, timer_re;   // read commits (dummy-read protection) ...
     wire [5:0] re_addr;                // ... of this register
@@ -195,7 +206,7 @@ module system_top #(
         .spi_we    (spi_we),
         .sid_we    (sid_we),
         .timer_we  (timer_we),
-        .banked_we (banked_we),
+        .banked_sel(banked_sel),
         .ram_bank  (ram_bank),
         .basic_off (bank[0]),
         .kernal_off(bank[1]),
@@ -232,15 +243,25 @@ module system_top #(
         .dout (rom_dout)
     );
 
-    // Banked RAM: 2 MB seen through the window $A000-$BFFF, 8 KB at a time (RAMBANK)
-    banked_ram #(.ADDR_BITS(BANKED_BITS)) banked_ram (
-        .clk  (clk),
-        .en   (cpu_ce),
-        .bank (ram_bank),
-        .addr (cpu_addr[12:0]),
-        .we   (banked_we),
-        .din  (cpu_dout),
-        .dout (banked_dout)
+    // Banked RAM: 2 MB seen through the window $A000-$BFFF, 8 KB at a time (RAMBANK),
+    // on the memory module (the xm_* pins)
+    xmem xmem (
+        .clk      (clk),
+        .reset    (sys_reset),
+        .ce       (cpu_ce),
+        .sel      (banked_sel),
+        .we       (cpu_we),
+        .bank     (ram_bank),
+        .addr     (cpu_addr[12:0]),
+        .din      (cpu_dout),
+        .dout     (banked_dout),
+        .hold     (cpu_hold),
+        .xm_req   (xm_req),
+        .xm_we    (xm_we),
+        .xm_addr  (xm_addr),
+        .xm_wdata (xm_wdata),
+        .xm_ack   (xm_ack),
+        .xm_rdata (xm_rdata)
     );
 
     // BASIC ROM: 8 KB at $A000 (a second chip, like the C64's BASIC ROM)

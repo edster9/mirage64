@@ -1,73 +1,88 @@
 // ============================================================================
-// Mirage 64 on the Sipeed Tang Primer 25K — pin constraints (boards/primer25k/primer25k.cst)
+// Mirage 64 on the Sipeed Tang Primer 25K — pins of the full build (boards/primer25k/primer25k.cst)
 // ============================================================================
-// FPGA: Gowin GW5A-LV25MG121 on the Primer 25K core board, in its dock.
-//
-// Only the clock's pin is known for sure. The others (VGA/HDMI on PMOD 1, SD
-// card on PMOD 2, gamepads on PMOD 3, the SDRAM module on the 2x20 header,
-// LEDs, buttons, the serial adapter) get STAND-IN balls below, because nextpnr
-// needs a ball for every pin: `make pnr` checks size and timing. They get
-// their real pins when the modules are here and their pinouts are checked
-// (ROADMAP, Phase 12).
+// FPGA: Gowin GW5A-LV25MG121 on the Primer 25K core board, in its dock. Used by
+// `make pnr`: does the whole computer fit, and meet 25.2 MHz?
+//   real:        the clock, the button, the serial bridge, the LED + switch PMODs
+//                (see dock.cst / serial.cst), Sipeed's SDRAM module (LiteX example)
+//   STAND-INS:   free balls for what isn't wired yet (HDMI, SD card, gamepads,
+//                keyboard, sound): from Apicula's pin list, no JTAG/config pins.
+//                NOT the real wiring: they get real pins when their modules arrive.
 // ============================================================================
 
-// The 50 MHz crystal (as in the earlier primer25k_test project, which ran on this board)
 IO_LOC  "clk50" E2;
-IO_PORT "clk50" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
-
-// ---- STAND-INS (for `make pnr` only) --------------------------------------------
-// Every pin needs a ball for place-and-route. Until the modules are here and their
-// pinouts checked, these are just free general-purpose balls of the MBGA121 package
-// (from Apicula's pin database: no JTAG, no configuration pins). NOT the real wiring.
-
-IO_LOC  "btn_reset" A1;
-IO_LOC  "sw[0]" A10;
-IO_LOC  "sw[1]" B10;
-IO_LOC  "sw[2]" B11;
-IO_LOC  "led" B3;
-IO_LOC  "leds[0]" C3;
-IO_LOC  "leds[1]" D10;
+IO_LOC  "btn_reset" H11;
+IO_LOC  "uart_rx" B3;
+IO_LOC  "uart_tx" C3;
+IO_LOC  "led" L6;
+IO_LOC  "leds[0]" G11;
+IO_LOC  "leds[1]" G10;
 IO_LOC  "leds[2]" D11;
-IO_LOC  "leds[3]" E3;
-IO_LOC  "leds[4]" F5;
-IO_LOC  "leds[5]" G1;
-IO_LOC  "leds[6]" G10;
-IO_LOC  "leds[7]" G11;
-IO_LOC  "vga_hsync" G2;
-IO_LOC  "vga_vsync" G5;
-IO_LOC  "vga_r[0]" G7;
-IO_LOC  "vga_r[1]" G8;
-IO_LOC  "vga_r[2]" H7;
-IO_LOC  "vga_r[3]" H8;
-IO_LOC  "vga_g[0]" J4;
-IO_LOC  "vga_g[1]" J7;
-IO_LOC  "vga_g[2]" K1;
-IO_LOC  "vga_g[3]" K10;
-IO_LOC  "vga_b[0]" K11;
-IO_LOC  "vga_b[1]" K2;
-IO_LOC  "vga_b[2]" K4;
-IO_LOC  "vga_b[3]" K6;
-IO_LOC  "uart_rx" K7;
-IO_LOC  "uart_tx" K9;
-IO_LOC  "uart_rts_n" L1;
-IO_LOC  "key_valid" L10;
-IO_LOC  "key_down" L11;
-IO_LOC  "key_code[0]" L2;
-IO_LOC  "key_code[1]" L6;
-IO_LOC  "key_code[2]" L7;
-IO_LOC  "key_code[3]" L8;
-IO_LOC  "key_code[4]" L9;
-IO_LOC  "key_code[5]" A11;
-IO_LOC  "key_code[6]" C10;
-IO_LOC  "key_code[7]" C11;
-IO_LOC  "sd_cs_n" E10;
-IO_LOC  "sd_sck" E11;
-IO_LOC  "sd_mosi" F1;
-IO_LOC  "sd_miso" F2;
-IO_LOC  "sd_cd_n" F6;
-IO_LOC  "audio_out" F7;
-IO_LOC  "pad_att_n[0]" G4;
-IO_LOC  "pad_att_n[1]" H1;
-IO_LOC  "pad_clk" H10;
-IO_LOC  "pad_cmd" H11;
-IO_LOC  "pad_dat" H2;
+IO_LOC  "leds[3]" D10;
+IO_LOC  "leds[4]" B11;
+IO_LOC  "leds[5]" B10;
+IO_LOC  "leds[6]" C11;
+IO_LOC  "leds[7]" C10;
+IO_LOC  "sw[0]" G5;
+IO_LOC  "sw[1]" G8;
+IO_LOC  "sw[2]" H8;
+
+// ---- SDRAM module ----
+IO_LOC  "sdram_clk" E3;
+IO_LOC  "sdram_a[0]" F6;
+IO_LOC  "sdram_a[1]" F7;
+IO_LOC  "sdram_a[2]" J10;
+IO_LOC  "sdram_a[3]" J11;
+IO_LOC  "sdram_a[4]" K7;
+IO_LOC  "sdram_a[5]" H2;
+IO_LOC  "sdram_a[6]" H1;
+IO_LOC  "sdram_a[7]" H4;
+IO_LOC  "sdram_a[8]" G4;
+IO_LOC  "sdram_a[9]" J2;
+IO_LOC  "sdram_a[10]" J8;
+IO_LOC  "sdram_a[11]" J1;
+IO_LOC  "sdram_a[12]" D1;
+IO_LOC  "sdram_dq[0]" K2;
+IO_LOC  "sdram_dq[1]" K1;
+IO_LOC  "sdram_dq[2]" L1;
+IO_LOC  "sdram_dq[3]" L2;
+IO_LOC  "sdram_dq[4]" K4;
+IO_LOC  "sdram_dq[5]" J4;
+IO_LOC  "sdram_dq[6]" G1;
+IO_LOC  "sdram_dq[7]" G2;
+IO_LOC  "sdram_dq[8]" E1;
+IO_LOC  "sdram_dq[9]" A1;
+IO_LOC  "sdram_dq[10]" F2;
+IO_LOC  "sdram_dq[11]" F1;
+IO_LOC  "sdram_dq[12]" B2;
+IO_LOC  "sdram_dq[13]" C2;
+IO_LOC  "sdram_dq[14]" L4;
+IO_LOC  "sdram_dq[15]" L3;
+IO_LOC  "sdram_ba[0]" L9;
+IO_LOC  "sdram_ba[1]" K8;
+IO_LOC  "sdram_cas_n" K10;
+IO_LOC  "sdram_cs_n" K9;
+IO_LOC  "sdram_ras_n" L10;
+IO_LOC  "sdram_we_n" J7;
+
+// ---- STAND-INS (not the real wiring) ----
+IO_LOC  "vga_hsync" A10;
+IO_LOC  "vga_vsync" A11;
+IO_LOC  "vga_fold" E10;
+IO_LOC  "uart_rts_n" E11;
+IO_LOC  "key_valid" F5;
+IO_LOC  "key_serial" G7;
+IO_LOC  "sd_cs_n" H10;
+IO_LOC  "sd_sck" H5;
+IO_LOC  "sd_mosi" H7;
+IO_LOC  "sd_miso" J5;
+IO_LOC  "sd_cd_n" K11;
+IO_LOC  "audio_out" K5;
+IO_LOC  "pad_att_n[0]" K6;
+IO_LOC  "pad_att_n[1]" L11;
+IO_LOC  "pad_clk" L5;
+IO_LOC  "pad_cmd" L7;
+IO_LOC  "pad_dat" L8;
+
+IO_PORT "clk50" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "btn_reset" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;

@@ -162,7 +162,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run speed prof bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork zref pnr board prog term test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram zref pnr board prog term board-run test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -650,6 +650,15 @@ test-zork: check-env rom examples
 	./$(TEST)/zork_obj/zork_test --story 2
 	./$(TEST)/zork_obj/zork_test --story 3
 
+# The SDRAM controller of the board (boards/primer25k/sdram.v) against a simulated
+# Winbond W9825G6KH that checks the datasheet's rules (sim/test/sdram_model.v).
+test-sdram: check-env
+	@mkdir -p $(TEST)/sdram_obj
+	verilator --cc --exe --build -j 0 -O3 -Wno-fatal --top-module sdram_tb \
+	  -MAKEFLAGS "OPT_FAST=-O2" --Mdir $(TEST)/sdram_obj -o sdram_test \
+	  $(abspath sim/test/sdram_tb.v sim/test/sdram_model.v $(BOARD)/sdram.v sim/test/sdram_test.cpp)
+	./$(TEST)/sdram_obj/sdram_test
+
 test-sound: check-env rom examples
 	@mkdir -p $(TEST)/sound_obj
 	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
@@ -661,7 +670,7 @@ test-sound: check-env rom examples
 	./$(TEST)/sound_obj/sound_test
 
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork
+test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing
@@ -705,7 +714,7 @@ lint: check-env
 synth: check-env rom
 	@mkdir -p $(BUILD)/synth
 	yosys -q -l $(BUILD)/synth/yosys.log \
-	      -p "read_verilog $(RTL); rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 13 -set BANKED_BITS 10 $(TOP); synth_gowin -family gw5a -top $(TOP); tee -o $(BUILD)/synth/stat.txt stat"
+	      -p "read_verilog $(RTL); rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 13 $(TOP); synth_gowin -family gw5a -top $(TOP); tee -o $(BUILD)/synth/stat.txt stat"
 	@cat $(BUILD)/synth/stat.txt
 
 # Place and route for the real board (Phase 11.5): the Tang Primer 25K (Gowin GW5A-25).
@@ -721,7 +730,7 @@ BOARD      := boards/primer25k
 pnr: check-env rom
 	@mkdir -p $(PNR)
 	yosys -q -l $(PNR)/yosys.log \
-	      -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 11 -set BANKED_BITS 4 $(TOP); synth_gowin -family gw5a -nolutram -top primer25k_top -json $(PNR)/mirage64.json"
+	      -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/sdram.v $(BOARD)/top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 11 $(TOP); synth_gowin -family gw5a -nolutram -top primer25k_top -json $(PNR)/mirage64.json"
 	nextpnr-himbaechel --json $(PNR)/mirage64.json --write $(PNR)/routed.json --device $(PNR_DEVICE) \
 	      --vopt family=$(PNR_FAMILY) --vopt cst=$(BOARD)/primer25k.cst --freq 25.2 \
 	      --report $(PNR)/report.json -l $(PNR)/nextpnr.log --quiet \
@@ -747,9 +756,9 @@ $(BOARD_BUILD)/blink%.fs: $(BOARD)/blink.v $(BOARD)/dock.cst | check-env
 	yosys -q -l $(BOARD_BUILD)/blink$*.yosys.log -p "read_verilog $(BOARD)/blink.v; chparam -set USE_PLL $* blink; synth_gowin -family gw5a -nolutram -top blink -json $(BOARD_BUILD)/blink$*.json"
 	$(PNR_BOARD) --json $(BOARD_BUILD)/blink$*.json --write $(BOARD_BUILD)/blink$*.routed.json --vopt cst=$(BOARD)/dock.cst --freq 50 -l $(BOARD_BUILD)/blink$*.pnr.log
 	gowin_pack -d $(PNR_FAMILY) -o $@ $(BOARD_BUILD)/blink$*.routed.json 2>/dev/null
-$(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hex_display.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
+$(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hex_display.v $(BOARD)/sdram.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
 	@mkdir -p $(BOARD_BUILD)
-	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hex_display.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
+	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hex_display.v $(BOARD)/sdram.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
 	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --freq 25.2 -l $(BOARD_BUILD)/serial.pnr.log
 	gowin_pack -d $(PNR_FAMILY) -o $@ $(BOARD_BUILD)/serial.routed.json 2>/dev/null
 	@grep -E "LUT4:|BSRAM:" $(BOARD_BUILD)/serial.pnr.log | sed 's/^Info: *//'; grep "Max frequency" $(BOARD_BUILD)/serial.pnr.log | tail -1 | sed 's/^Info: *//'
@@ -764,6 +773,11 @@ $(PYENV)/bin/pyterm.py:
 	$(PYENV)/bin/pip install -q pyftdi
 term: $(PYENV)/bin/pyterm.py
 	@$(PYENV)/bin/python sw/tools/board_term.py
+# A machine-code program onto the board without an SD card: typed into the monitor
+#   make board-run PRG=build/examples/memtest.prg
+board-run: $(PYENV)/bin/pyterm.py
+	@test -n "$(PRG)" || { echo "usage: make board-run PRG=file.prg"; exit 1; }
+	@$(PYENV)/bin/python sw/tools/board_run.py $(PRG) $(if $(WAIT),--wait $(WAIT))
 
 clean:
 	rm -rf $(BUILD)

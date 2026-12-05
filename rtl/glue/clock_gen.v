@@ -36,6 +36,7 @@ module clock_gen (
     input  wire       reset,
     input  wire [1:0] speed,     // from sysctl's SPEED register ($D601)
     input  wire       ntsc,      // sysctl BANK bit 7: the C64 clock is NTSC
+    input  wire       hold,      // 1 = the CPU must wait (the memory module, xmem.v)
     output reg        cpu_ce,    // 1 = the CPU advances on this clock
     output reg        c64_tick,  // ~1 MHz: the sound chip's and timer's clock
     output wire       led        // heartbeat
@@ -84,13 +85,24 @@ module clock_gen (
         end
     end
 
+    // The CPU's clock enable: every 1st, 2nd, 4th or 8th clock (SPEED). While
+    // `hold` is on (the memory module hasn't answered yet), none; a pulse that
+    // fell into the wait isn't lost: it comes as soon as the wait ends.
+    reg due;                         // ce_count's pulse came during a wait
+    reg pulse;
     always @(*) begin
         case (speed)
-            2'd0:    cpu_ce = (ce_count[2:0] == 3'd0);
-            2'd1:    cpu_ce = (ce_count[1:0] == 2'd0);
-            2'd2:    cpu_ce = (ce_count[0]   == 1'b0);
-            default: cpu_ce = 1'b1;
+            2'd0:    pulse = (ce_count[2:0] == 3'd0);
+            2'd1:    pulse = (ce_count[1:0] == 2'd0);
+            2'd2:    pulse = (ce_count[0]   == 1'b0);
+            default: pulse = 1'b1;
         endcase
+        cpu_ce = (pulse | due) & ~hold;
+    end
+    always @(posedge clk) begin
+        if (reset)     due <= 1'b0;
+        else if (hold) due <= due | pulse;
+        else           due <= 1'b0;
     end
 
 endmodule

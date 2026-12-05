@@ -46,7 +46,6 @@ public_flat_rd -module "system_top" -var "cpu_speed"
 // deliberate back door, like a hardware debugger writing memory directly.
 public_flat_rw -module "ram" -var "mem"
 public_flat_rw -module "rom" -var "mem"
-public_flat_rw -module "banked_ram" -var "mem"
 // The CPU bus as seen on the motherboard (for the --trace bus logger)
 public_flat_rd -module "system_top" -var "cpu_addr"
 public_flat_rd -module "system_top" -var "cpu_din"

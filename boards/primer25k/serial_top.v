@@ -19,6 +19,8 @@
 //   8 LEDs (G11 row)        <- the LED register $D600   (POKE 54784,n)
 //   2-digit display (A11)   <- the same register, in hex (POKE 54784,66 shows 42)
 //   4 switches (F5 row)     -> the switches register $D602 (PEEK(54786)), bits 2..0
+// And the SDRAM module on the 2x20 header (pins from Sipeed's LiteX example):
+// the banked RAM, through sdram.v.
 // The modules' LEDs and segments light on a 0: inverted here.
 // ============================================================================
 
@@ -33,15 +35,27 @@ module primer25k_serial (
     output wire [7:0] pmod_led,   // the 8-LED module (0 = lit)
     output wire [6:0] pmod_seg,   // the 2-digit display's segments (0 = lit)
     output wire       pmod_sel,   // ... which digit (1 = left)
-    input  wire [3:0] pmod_sw     // the switches
+    input  wire [3:0] pmod_sw,    // the switches
+
+    // Sipeed's SDRAM module on the 2x20 header: the banked RAM (2 MB of its 32)
+    output wire        sdram_clk,
+    output wire        sdram_cs_n,
+    output wire        sdram_ras_n,
+    output wire        sdram_cas_n,
+    output wire        sdram_we_n,
+    output wire [1:0]  sdram_ba,
+    output wire [12:0] sdram_a,
+    inout  wire [15:0] sdram_dq
 );
-    wire [7:0] leds;
+    wire [7:0]  leds;
+    wire        xm_req, xm_we, xm_ack;
+    wire [23:0] xm_addr;
+    wire [7:0]  xm_wdata, xm_rdata;
     wire clk, reset;
     primer25k_clock clocks (.clk50(clk50), .btn_reset(btn_reset), .clk(clk), .reset(reset));
 
     system_top #(
         .VRAM_BITS(13),            // 8 KB: the text screen (32 rows x 256 bytes)
-        .BANKED_BITS(10),          // (no SDRAM yet: a token 1 KB)
         .HAS_SOUND(0), .HAS_SPRITES(0), .HAS_LAYER0(0), .HAS_PADS(0)
     ) mirage64 (
         .clk(clk), .reset(reset), .sw(pmod_sw[2:0]),
@@ -51,7 +65,16 @@ module primer25k_serial (
         .key_valid(1'b0), .key_code(8'd0), .key_down(1'b0),      // no keyboard: type over serial
         .sd_cs_n(), .sd_sck(), .sd_mosi(), .sd_miso(1'b1), .sd_cd_n(1'b1),   // no SD card
         .audio_sample(), .audio_valid(),
-        .pad_att_n(), .pad_clk(), .pad_cmd(), .pad_dat(1'b1)
+        .pad_att_n(), .pad_clk(), .pad_cmd(), .pad_dat(1'b1),
+        .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata)
+    );
+
+    // The memory module's plug -> the SDRAM controller -> the SDRAM module
+    sdram sdram (
+        .clk(clk), .reset(reset),
+        .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata),
+        .sdram_clk(sdram_clk), .sdram_cs_n(sdram_cs_n), .sdram_ras_n(sdram_ras_n), .sdram_cas_n(sdram_cas_n),
+        .sdram_we_n(sdram_we_n), .sdram_ba(sdram_ba), .sdram_a(sdram_a), .sdram_dq(sdram_dq)
     );
 
     assign pmod_led = ~leds;

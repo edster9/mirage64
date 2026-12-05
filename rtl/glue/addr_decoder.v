@@ -19,7 +19,7 @@
 // C64's $01): then RAM answers there instead. A C64 tune that lives at $A000
 // or $E000 needs it, and so will Zork.
 // Phase 11: the RAM under the BASIC ROM ($A000-$BFFF) is a window: RAMBANK 0
-// is the ordinary RAM, 1..255 the banked RAM (banked_ram.v). Writes there go
+// is the ordinary RAM, 1..255 the banked RAM (on the memory module: xmem.v). Writes there go
 // to the selected bank; reads see it when the BASIC ROM is off.
 //
 // Outputs:
@@ -59,7 +59,8 @@ module addr_decoder (
     output wire        spi_we,
     output wire        sid_we,
     output wire        timer_we,
-    output wire        banked_we,   // write the banked RAM (the window, RAMBANK != 0)
+    output wire        banked_sel,  // this CPU cycle uses the banked RAM (the window, RAMBANK != 0:
+                                    //   a write, or a read with the BASIC ROM off): xmem.v
     input  wire [7:0]  ram_bank,    // RAMBANK: != 0: the window shows the banked RAM
     input  wire        basic_off,   // sysctl BANK: RAM instead of the BASIC ROM ...
     input  wire        kernal_off,  // ... instead of the kernel ROM
@@ -91,7 +92,7 @@ module addr_decoder (
     // ---- Write strobes: a write happens at the END of a CPU cycle -----------
     wire bus_write = we & ce;
     assign ram_we    = bus_write & ~sel_io & ~(in_window & bank_sel);
-    assign banked_we = bus_write & in_window & bank_sel;
+    assign banked_sel = in_window & bank_sel & (we | basic_off);   // (xmem acts on it at the clock enable)
     assign video_we  = bus_write & sel_video;
     assign uart_we   = bus_write & sel_uart;
     assign kbd_we    = bus_write & sel_kbd;

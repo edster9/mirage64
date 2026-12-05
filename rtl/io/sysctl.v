@@ -16,7 +16,7 @@
 //                         bit 7 = NTSC: the C64 clock (sound, timer) runs at
 //                                 1,022,727 Hz instead of 985,248 (PAL)
 //                         (Phase 9; like the C64's $01 port. Reset: 0.)
-//   $D605  RAMBANK   R/W  which 8 KB of the banked RAM (banked_ram.v) the window
+//   $D605  RAMBANK   R/W  which 8 KB of the banked RAM (xmem.v) the window
 //                         $A000-$BFFF shows: 0 = the ordinary RAM there, 1..255 =
 //                         the banked RAM (Phase 11). Reads see it with the BASIC
 //                         ROM off; writes always go to it. Reset: 0.

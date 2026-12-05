@@ -27,6 +27,7 @@
 #include "Vsystem_top___024root.h"   // internal signals made public by rtl/mirage64.vlt
 #include "logic_analyzer.h"
 #include "gamepads.h"
+#include "memory_module.h"
 #include "sd_card.h"
 #include "serial_port.h"
 #include "vga_monitor.h"
@@ -44,7 +45,7 @@ using WaveWriter = VerilatedVcdC;
 constexpr double kClockHz = 25'175'000.0;
 // Clocks in one video frame (800 x 525) — handy for "step one frame".
 constexpr uint64_t kClocksPerFrame = 800 * 525;
-constexpr uint32_t kBankedMask = (1u << 21) - 1;   // banked RAM: 2 MB (system_top BANKED_BITS)
+constexpr uint32_t kBankedMask = MemoryModule::kBytes - 1;   // banked RAM: 2 MB (on the memory module)
 
 // CPU clock for each SPEED register setting (master clock / 8, 4, 2, 1).
 constexpr double kCpuHz[4] = {kClockHz / 8, kClockHz / 4, kClockHz / 2, kClockHz};
@@ -164,6 +165,8 @@ public:
         top_->sd_miso = sd_.Clock(top_->sd_cs_n, top_->sd_sck, top_->sd_mosi);
         // The two virtual gamepads answer on DAT.
         top_->pad_dat = pads_.Clock(top_->pad_att_n, top_->pad_clk, top_->pad_cmd);
+        // The memory module (the banked RAM) answers on xm_ack / xm_rdata.
+        top_->xm_ack = xmem_.Clock(top_->xm_req, top_->xm_we, top_->xm_addr, top_->xm_wdata, top_->xm_rdata);
         // Key events onto the keyboard pins: a one-clock pulse each, a little apart.
         if (top_->key_valid) top_->key_valid = 0;
         else if (!keys_.empty() && ++key_gap_ >= kKeyGap) PresentKey();
@@ -248,6 +251,8 @@ public:
     // The two gamepads on the PMOD pins: Pads().buttons[0] = pad 1 (1 = pressed).
     Gamepads& Pads() { return pads_; }
     const Gamepads& Pads() const { return pads_; }
+    MemoryModule& Xmem() { return xmem_; }            // the banked RAM's memory module
+    const MemoryModule& Xmem() const { return xmem_; }
     const SdCard& Sd() const { return sd_; }
     void SyncCardDetect() { top_->sd_cd_n = sd_.Present() ? 0 : 1; }
 
@@ -329,6 +334,7 @@ private:
     SerialPort serial_{kClockHz, kSerialBaud};
     SdCard sd_;
     Gamepads pads_;
+    MemoryModule xmem_;
     std::vector<int16_t> audio_;
 
     struct KeyEvent { uint8_t code; bool down; };

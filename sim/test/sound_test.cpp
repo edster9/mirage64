@@ -267,7 +267,7 @@ int main(int argc, char** argv) {
     Type(m, "FOR B=1 TO 255:POKE 54789,B:POKE 40960,B:POKE 49151,255-B:NEXT:POKE 54789,0");
     {
         bool all = true;
-        const auto& mem = m.Root()->system_top__DOT__banked_ram__DOT__mem;
+        const auto& mem = m.Xmem().mem;                     // (the memory module, at the xm_* pins)
         for (uint32_t b = 1; b < 256; ++b)
             if (mem[b << 13] != b || mem[(b << 13) | 0x1FFF] != 255 - b) all = false;
         Check(all && m.Root()->system_top__DOT__ram__DOT__mem[0xA000] == 77,
