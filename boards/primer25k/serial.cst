@@ -13,3 +13,28 @@ IO_LOC  "uart_rx" B3;
 IO_PORT "uart_rx" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 IO_LOC  "uart_tx" C3;
 IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// ---- Sipeed PMOD modules (pins as in Sipeed's pmod_digitalTube-2bit example) ----
+// 8 LEDs on the G11 row
+IO_LOC "pmod_led[0]" G11;
+IO_LOC "pmod_led[1]" G10;
+IO_LOC "pmod_led[2]" D11;
+IO_LOC "pmod_led[3]" D10;
+IO_LOC "pmod_led[4]" B11;
+IO_LOC "pmod_led[5]" B10;
+IO_LOC "pmod_led[6]" C11;
+IO_LOC "pmod_led[7]" C10;
+// 2-digit display on the A11 row (segments in the module's own order; see hex_display.v)
+IO_LOC "pmod_seg[0]" A10;
+IO_LOC "pmod_seg[1]" A11;
+IO_LOC "pmod_seg[2]" E11;
+IO_LOC "pmod_seg[3]" E10;
+IO_LOC "pmod_seg[4]" L5;
+IO_LOC "pmod_seg[5]" K11;
+IO_LOC "pmod_seg[6]" L11;
+IO_LOC "pmod_sel" K5;
+// 4 switches on the F5 row (the 4 buttons, F5 G7 H7 J5, aren't used yet)
+IO_LOC "pmod_sw[0]" G5;
+IO_LOC "pmod_sw[1]" G8;
+IO_LOC "pmod_sw[2]" H8;
+IO_LOC "pmod_sw[3]" H5;

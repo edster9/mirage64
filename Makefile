@@ -736,11 +736,10 @@ pnr: check-env rom
 #   make board            -> build/board/blink0.fs (LED, 50 MHz), blink1.fs (LED via our PLL),
 #                            serial.fs (the Mirage 64 without a monitor: BASIC over USB-C serial)
 #   make prog BIT=serial  -> load build/board/serial.fs into the FPGA (until power-off)
-#   make term             -> a terminal on the board's serial port (Ctrl+] quits)
+#   make term             -> a terminal on the board's serial port (Ctrl+B quits)
 # WSL: attach the board first (Windows terminal, admin once for `usbipd bind`):
 #   usbipd attach --wsl --busid <id> --auto-attach
 BOARD_BUILD := $(BUILD)/board
-BOARD_TTY   ?= $(firstword $(wildcard /dev/ttyUSB1) $(wildcard /dev/ttyUSB0))
 BIT         ?= serial
 PNR_BOARD = nextpnr-himbaechel --device $(PNR_DEVICE) --vopt family=$(PNR_FAMILY) --quiet
 board: $(BOARD_BUILD)/blink0.fs $(BOARD_BUILD)/blink1.fs $(BOARD_BUILD)/serial.fs
@@ -749,17 +748,24 @@ $(BOARD_BUILD)/blink%.fs: $(BOARD)/blink.v $(BOARD)/dock.cst | check-env
 	yosys -q -l $(BOARD_BUILD)/blink$*.yosys.log -p "read_verilog $(BOARD)/blink.v; chparam -set USE_PLL $* blink; synth_gowin -family gw5a -nolutram -top blink -json $(BOARD_BUILD)/blink$*.json"
 	$(PNR_BOARD) --json $(BOARD_BUILD)/blink$*.json --write $(BOARD_BUILD)/blink$*.routed.json --vopt cst=$(BOARD)/dock.cst --freq 50 -l $(BOARD_BUILD)/blink$*.pnr.log
 	gowin_pack -d $(PNR_FAMILY) -o $@ $(BOARD_BUILD)/blink$*.routed.json 2>/dev/null
-$(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
+$(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hex_display.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
 	@mkdir -p $(BOARD_BUILD)
-	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
+	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hex_display.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
 	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --freq 25.2 -l $(BOARD_BUILD)/serial.pnr.log
 	gowin_pack -d $(PNR_FAMILY) -o $@ $(BOARD_BUILD)/serial.routed.json 2>/dev/null
 	@grep -E "LUT4:|BSRAM:" $(BOARD_BUILD)/serial.pnr.log | sed 's/^Info: *//'; grep "Max frequency" $(BOARD_BUILD)/serial.pnr.log | tail -1 | sed 's/^Info: *//'
 prog: check-env
 	openFPGALoader -b tangprimer25k $(BOARD_BUILD)/$(BIT).fs
-term:
-	@test -n "$(BOARD_TTY)" || { echo "no /dev/ttyUSB*: is the board attached to WSL (usbipd attach)?"; exit 1; }
-	/usr/bin/python3 -m serial.tools.miniterm --eol CR $(BOARD_TTY) 115200
+# The serial port without a kernel driver: WSL's kernel has no ftdi_sio module, so
+# no /dev/ttyUSB* appears. pyftdi talks to the dock's FTDI-style bridge (channel B)
+# straight over USB instead, in a private Python environment (build/pyenv).
+PYENV := $(BUILD)/pyenv
+$(PYENV)/bin/pyterm.py:
+	/usr/bin/python3 -m venv --system-site-packages $(PYENV)
+	$(PYENV)/bin/pip install -q pyftdi
+term: $(PYENV)/bin/pyterm.py
+	@echo "The Mirage 64 on the board (115,200 baud). Ctrl+B quits."
+	$(PYENV)/bin/python $(PYENV)/bin/pyterm.py -f -b 115200 ftdi://ftdi:2232h/2
 
 clean:
 	rm -rf $(BUILD)

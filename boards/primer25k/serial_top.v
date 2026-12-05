@@ -13,8 +13,13 @@
 // the kernel keeps the text screen there and the line editor reads your line
 // back from it when you press Enter (even when you typed it over serial).
 //
-// Pins (dock.cst + serial.cst): 50 MHz on E2, button on H11 (reset), serial on
-// B3 (in) / C3 (out), LED on L6 (the heartbeat: the hardware is alive).
+// Pins (serial.cst): 50 MHz on E2, button on H11 (reset), serial on B3 (in) /
+// C3 (out), LED on L6 (the heartbeat). And Sipeed's PMOD modules, as in their
+// own pmod_digitalTube-2bit example:
+//   8 LEDs (G11 row)        <- the LED register $D600   (POKE 54784,n)
+//   2-digit display (A11)   <- the same register, in hex (POKE 54784,66 shows 42)
+//   4 switches (F5 row)     -> the switches register $D602 (PEEK(54786)), bits 2..0
+// The modules' LEDs and segments light on a 0: inverted here.
 // ============================================================================
 
 `default_nettype none
@@ -24,8 +29,13 @@ module primer25k_serial (
     input  wire btn_reset,
     input  wire uart_rx,
     output wire uart_tx,
-    output wire led
+    output wire led,
+    output wire [7:0] pmod_led,   // the 8-LED module (0 = lit)
+    output wire [6:0] pmod_seg,   // the 2-digit display's segments (0 = lit)
+    output wire       pmod_sel,   // ... which digit (1 = left)
+    input  wire [3:0] pmod_sw     // the switches
 );
+    wire [7:0] leds;
     wire clk, reset;
     primer25k_clock clocks (.clk50(clk50), .btn_reset(btn_reset), .clk(clk), .reset(reset));
 
@@ -34,8 +44,8 @@ module primer25k_serial (
         .BANKED_BITS(10),          // (no SDRAM yet: a token 1 KB)
         .HAS_SOUND(0), .HAS_SPRITES(0), .HAS_LAYER0(0), .HAS_PADS(0)
     ) mirage64 (
-        .clk(clk), .reset(reset), .sw(3'd0),
-        .led(led), .leds(),
+        .clk(clk), .reset(reset), .sw(pmod_sw[2:0]),
+        .led(led), .leds(leds),
         .vga_hsync(), .vga_vsync(), .vga_r(), .vga_g(), .vga_b(),
         .uart_rx(uart_rx), .uart_tx(uart_tx), .uart_rts_n(),     // (the bridge has no flow control)
         .key_valid(1'b0), .key_code(8'd0), .key_down(1'b0),      // no keyboard: type over serial
@@ -43,6 +53,9 @@ module primer25k_serial (
         .audio_sample(), .audio_valid(),
         .pad_att_n(), .pad_clk(), .pad_cmd(), .pad_dat(1'b1)
     );
+
+    assign pmod_led = ~leds;
+    hex_display display (.clk(clk), .value(leds), .seg(pmod_seg), .sel(pmod_sel));
 endmodule
 
 `default_nettype wire
