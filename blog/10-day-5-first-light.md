@@ -5,7 +5,7 @@ date: 2026-12-05
 chapter: 10
 phases: "11.5: first light on the real board"
 summary: "No monitor, no SDRAM, no SD card: just the bare FPGA board and a USB cable. By 10:37 am the Mirage 64 was running BASIC on real silicon, counting on real LEDs."
-cover: images/09-luts-per-chip.png
+cover: images/10-first-light-board.jpg
 ---
 
 # Day 5: First light
@@ -14,7 +14,12 @@ cover: images/09-luts-per-chip.png
 bare FPGA board. I asked whether it was worth plugging in anyway. An hour and a half later, the Mirage 64 was
 answering `PRINT 6*7` on real hardware and counting on a row of real LEDs.*
 
-<!-- PHOTO: the board with the LED module and the display (add as images/10-board.png) -->
+![The Mirage 64 on the Tang Primer 25K, counting on the LED module and the 2-digit display](images/10-first-light-board.jpg)
+
+*First light: the Mirage 64 running a BASIC program on the Tang Primer 25K. The 8 LEDs (right) and the 2-digit
+display (middle) show the same counter, in binary and in hex; the buttons-and-switches module is on the left. The
+USB-C cable on the right is all it needs: power, programming, and the serial line BASIC talks over. Top left: the
+POWER, READY and DONE lights, which I first took for a dead LED.*
 
 ## Is it worth plugging in?
 
@@ -49,8 +54,8 @@ The first cable didn't work at all: Windows saw nothing. The second one did (cha
 "No, nothing is blinking," I reported. "3 lights are on."
 
 That turned out to be the wrong test, not a broken board. My old project from before this one had blinked its LEDs
-through a plug-in LED module, not an onboard LED, and the three lights I saw were the board's power and
-configuration indicators. The right test was the one we wanted anyway: talk to it.
+through a plug-in LED module, not an onboard LED, and the three lights I saw were the board's own status lights,
+printed right next to them on the board: POWER, READY, DONE. The right test was the one we wanted anyway: talk to it.
 
 ## READY.
 
