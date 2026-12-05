@@ -129,7 +129,7 @@ So speed is not the problem. Space is.
 
 ## Next time
 
-Making all of it fit: the sprite attributes into a block RAM, the two palette memories merged into one, the video
+(It went differently: the next morning, the real board came first. Then) making all of it fit: the sprite attributes into a block RAM, the two palette memories merged into one, the video
 memory and banked RAM moving out to the SDRAM module where they belong on the real board, and then the SDRAM
 controller itself, tested against a simulated copy of the exact chip that's on its way.
 

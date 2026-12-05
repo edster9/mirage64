@@ -85,5 +85,6 @@ cover: images/01-color-bars.png
 | 7 | `07-day-4-a-game.md` | Fri 4 Dec, morning | 10d, speed pass 1 | Gamepads, our first game, and a speed pass |
 | 8 | `08-day-4-west-of-house.md` | Fri 4 Dec, afternoon | 11, lab bench polish, what's next | West of House: Zork runs |
 | 9 | `09-day-4-will-it-fit.md` | Fri 4 Dec, evening | review, the blog, 11.5 (start) | Will it fit? |
+| 10 | `10-day-5-first-light.md` | Sat 5 Dec, morning | 11.5: first light on the real board | First light |
 
 From now on, each working day adds a post (or more) to this list.

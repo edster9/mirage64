@@ -16,6 +16,7 @@ It's written to be published as a blog (not yet: see below), and it never ends: 
 | 7 | [Gamepads, our first game, and a speed pass](07-day-4-a-game.md) | Fri 4 Dec, morning |
 | 8 | [West of House: Zork runs](08-day-4-west-of-house.md) | Fri 4 Dec, afternoon |
 | 9 | [Will it fit?](09-day-4-will-it-fit.md) | Fri 4 Dec, evening |
+| 10 | [First light](10-day-5-first-light.md) | Sat 5 Dec, morning |
 
 How the posts are written (voice, facts, format, pictures): [STYLE.md](STYLE.md). The deep technical version of
 each step is in the lessons, [docs/lessons/](../docs/lessons/); the posts tell the story and link there.
