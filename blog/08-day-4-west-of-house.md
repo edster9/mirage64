@@ -190,7 +190,8 @@ lamp. `quit`, then `y`, goes back to BASIC.
 
 ## Next time
 
-The day the modules arrive: the Mirage 64 on a real monitor, with a real keyboard.
+That same evening: a look back, the start of this blog, and the first time we ask the real chip's tools whether our
+computer even fits.
 
 Deep dive: [Lesson 11: Zork](../docs/lessons/phase-11-zork.md) ·
 [Lesson 10d: gamepads (the Computer view's pad)](../docs/lessons/phase-10d-gamepads-game.md) ·

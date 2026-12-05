@@ -351,7 +351,8 @@ Everything that can be done before the parts arrive, so the hardware day is most
   register writes: 192,000 of 192,000 samples identical; `make test-sound` passes).
 - **Doesn't fit yet:** the whole machine needs ~21,600 LUTs (93%) and 60 of 56 block RAMs; the placer gives up.
   Without the sprites and layer 0 it fits (72%, 54 block RAMs) and **meets timing: 46.3 MHz after routing**
-  (needs 25.2). Next: make it all fit (sprite attributes into a block RAM, one palette RAM, the video memory and
+  (needs 25.2). The SID is still the biggest chip (7,640 LUTs with its voices: the shared multiplier, its operand
+  choice, the filter's adders; the first target). Next: make it all fit (the SID smaller still, sprite attributes into a block RAM, one palette RAM, the video memory and
   banked RAM stand-ins leave for the SDRAM, the test pattern optional on the board), then an SDRAM controller
   against a simulated W9825G6KH, the HDMI encoder, a hardware debug module.
 

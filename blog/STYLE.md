@@ -84,5 +84,6 @@ cover: images/01-color-bars.png
 | 6 | `06-day-3-sound-and-sprites.md` | Thu 3 Dec, afternoon/evening | 9, 10a, 10b, 10c | Making noise, then making things move |
 | 7 | `07-day-4-a-game.md` | Fri 4 Dec, morning | 10d, speed pass 1 | Gamepads, our first game, and a speed pass |
 | 8 | `08-day-4-west-of-house.md` | Fri 4 Dec, afternoon | 11, lab bench polish, what's next | West of House: Zork runs |
+| 9 | `09-day-4-will-it-fit.md` | Fri 4 Dec, evening | review, the blog, 11.5 (start) | Will it fit? |
 
 From now on, each working day adds a post (or more) to this list.
