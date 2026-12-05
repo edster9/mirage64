@@ -356,7 +356,15 @@ Everything that can be done before the parts arrive, so the hardware day is most
 - **The SID took 48% of the chip** (11,135 LUTs: a dozen wide multiplications in plain logic). Rewritten around ONE
   shared 37x18 multiplier, 18 clocks per SID tick: -4,300 LUTs, bit-exact (old and new side by side, random
   register writes: 192,000 of 192,000 samples identical; `make test-sound` passes).
-- **Doesn't fit yet:** the whole machine needs ~21,600 LUTs (93%) and 60 of 56 block RAMs; the placer gives up.
+- **It fits (2026-12-05):** the whole machine in 10,405 LUTs (45%), 55/56 block RAMs, **36.7 MHz** after routing.
+  How: the SID's shared multiplier written out as 17 shifted copies in three parallel carry-chain sums (Yosys's
+  own `*` cost 4,800 LUTs + 3,400 MUX2s; bit-exact against the original SID); the sprite attributes in two block
+  RAMs with one shared read port (the CPU first, the renderer waits a clock) instead of 4,096 flip-flops; one
+  palette memory (red in the block RAM's second 9-bit lane); `no_rw_check` on the font and palette (no duplicate
+  copy for read-during-write). `make pnr` uses minimal video memory/banked RAM stand-ins (they go to the SDRAM).
+  Spare: ~12,600 LUTs for the SDRAM controller, HDMI, USB; block RAM is the tight one (keyboard FIFO and UART
+  FIFOs could become flip-flops if needed).
+- (Before, 2026-12-04:) the whole machine needed ~21,600 LUTs (93%) and 60 of 56 block RAMs; the placer gave up.
   Without the sprites and layer 0 it fits (72%, 54 block RAMs) and **meets timing: 46.3 MHz after routing**
   (needs 25.2). The SID is still the biggest chip (7,640 LUTs with its voices: the shared multiplier, its operand
   choice, the filter's adders; the first target). Next: make it all fit (the SID smaller still, sprite attributes into a block RAM, one palette RAM, the video memory and
