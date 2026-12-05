@@ -344,6 +344,13 @@ Everything that can be done before the parts arrive, so the hardware day is most
 - **`make pnr`** (done): synthesis for the GW5A (`-family gw5a`), place and route + timing with nextpnr-himbaechel,
   bitstream with gowin_pack. Board wrapper `boards/primer25k/top.v` (PLLA 50 -> 25.2 MHz, VCO 1260 MHz so 126 MHz
   for HDMI comes from the same PLL; power-on reset), `primer25k.cst` (clock on E2; stand-in balls for the rest).
+- **First light (2026-12-05, the bare board, no modules):** `make board` + `make prog BIT=serial` + `make term`. The
+  Mirage 64 without a monitor (`boards/primer25k/serial_top.v`: no sound/sprites/layer 0/pads; 31% of the chip,
+  49 MHz) runs BASIC over the dock's USB-C serial bridge (B3/C3): `PRINT 6*7` -> 42 on real silicon. Our
+  open-source flow makes working GW5A bitstreams; PLL and ROM-in-BSRAM proven. Sipeed PMODs in the board wrapper
+  (their pmod_digitalTube-2bit pin layout): 8 LEDs <- `$D600`, 2-digit display = `$D600` in hex, switches ->
+  `$D602`. WSL has no ftdi_sio module: `make term` (sw/tools/board_term.py) talks to the bridge with pyftdi
+  (venv in build/pyenv); `usbipd attach --wsl --busid <id> --auto-attach` once per session.
 - **Found:** the open-source tools can't (yet) use two GW5A features: Yosys doesn't map multiplications to its DSP
   blocks, and nextpnr can't place LUT RAM (`-nolutram`: small memories become flip-flops or block RAM).
 - **The SID took 48% of the chip** (11,135 LUTs: a dozen wide multiplications in plain logic). Rewritten around ONE
