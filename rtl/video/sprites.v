@@ -54,7 +54,7 @@ module sprites #(
     input  wire        cpu_we,
     input  wire [8:0]  cpu_addr,
     input  wire [7:0]  cpu_wdata,
-    output reg  [7:0]  cpu_rdata,
+    output wire [7:0]  cpu_rdata,
 
     // Video memory (through the arbiter in video.v)
     output wire        vreq,
@@ -74,14 +74,31 @@ module sprites #(
     output wire        meeting       // ... in this one, so far (for the interrupt at frame_end)
 );
 
-    // ---- The attributes: 64 x 8 bytes ---------------------------------------------
-    reg [63:0] attr [0:63];
+    // ---- The attributes: 64 x 8 bytes, in two block RAMs ---------------------------
+    // Bytes 0-3 of each sprite in attr_lo, bytes 4-7 in attr_hi: 64 x 32 bits each,
+    // one block RAM each on the FPGA. The CPU writes a byte at a time (the block
+    // RAM's byte lanes); the CPU and the renderer share ONE read port (below,
+    // after the renderer's state): a CPU access wins, the renderer waits a clock.
+    // (no_rw_check: a read and a write of the same word never meet: the renderer
+    // waits while the CPU writes, and the CPU's own reads aren't writes.)
+    (* no_rw_check *) reg [31:0] attr_lo [0:63];
+    (* no_rw_check *) reg [31:0] attr_hi [0:63];
     integer i;
-    initial for (i = 0; i < 64; i = i + 1) attr[i] = 64'd0;   // (all off at power-on)
+    initial for (i = 0; i < 64; i = i + 1) begin attr_lo[i] = 32'd0; attr_hi[i] = 32'd0; end   // (all off at power-on)
 
     always @(posedge clk) begin
-        if (cpu_we) attr[cpu_addr[8:3]][8 * cpu_addr[2:0] +: 8] <= cpu_wdata;
-        if (cpu_en) cpu_rdata <= attr[cpu_addr[8:3]][8 * cpu_addr[2:0] +: 8];
+        if (cpu_we) begin
+            case (cpu_addr[2:0])
+                3'd0: attr_lo[cpu_addr[8:3]][7:0]   <= cpu_wdata;
+                3'd1: attr_lo[cpu_addr[8:3]][15:8]  <= cpu_wdata;
+                3'd2: attr_lo[cpu_addr[8:3]][23:16] <= cpu_wdata;
+                3'd3: attr_lo[cpu_addr[8:3]][31:24] <= cpu_wdata;
+                3'd4: attr_hi[cpu_addr[8:3]][7:0]   <= cpu_wdata;
+                3'd5: attr_hi[cpu_addr[8:3]][15:8]  <= cpu_wdata;
+                3'd6: attr_hi[cpu_addr[8:3]][23:16] <= cpu_wdata;
+                default: attr_hi[cpu_addr[8:3]][31:24] <= cpu_wdata;
+            endcase
+        end
     end
 
     // ---- The two line buffers: one being drawn, one being shown -------------------
@@ -128,9 +145,21 @@ module sprites #(
     localparam [1:0] S_IDLE = 2'd0, S_READ = 2'd1, S_CHECK = 2'd2, S_DRAW = 2'd3;
     reg [1:0]  state;
     reg [6:0]  sidx;                  // the sprite (64 = done)
+    // The read port: the CPU's word if it's reading or writing this clock, else
+    // the renderer's sprite. The word arrives the next clock: `a` for the
+    // renderer (in S_CHECK), the addressed byte for the CPU (cpu_rdata).
+    reg [31:0] q_lo, q_hi;
+    reg [2:0]  cpu_lane;
+    wire [5:0] rd_idx = cpu_en ? cpu_addr[8:3] : sidx[5:0];
+    always @(posedge clk) begin
+        q_lo <= attr_lo[rd_idx];
+        q_hi <= attr_hi[rd_idx];
+        if (cpu_en) cpu_lane <= cpu_addr[2:0];
+    end
     /* verilator lint_off UNUSEDSIGNAL */
-    reg [63:0] a;                     // its attributes (unused bits: X/Y above bit 9, +1 bits 6..4)
+    wire [63:0] a = {q_hi, q_lo};     // its attributes (unused bits: X/Y above bit 9, +1 bits 6..4)
     /* verilator lint_on UNUSEDSIGNAL */
+    assign cpu_rdata = a[8 * cpu_lane +: 8];
     reg [8:0]  l_line;                // the line, in sprite coordinates
     reg [9:0]  l_last;                // the last pixel across (319 or 639)
 
@@ -221,9 +250,8 @@ module sprites #(
 
         // ---- Through the sprites ----------------------------------------------------------
         case (state)
-            S_READ: begin
-                a     <= attr[sidx[5:0]];
-                state <= S_CHECK;
+            S_READ: begin                  // (the word arrives in S_CHECK; a CPU access first)
+                if (!cpu_en) state <= S_CHECK;
             end
             S_CHECK: begin
                 // a = {+7, +6, ... +0}: +0 is bits 7..0

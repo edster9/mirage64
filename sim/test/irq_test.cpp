@@ -204,7 +204,7 @@ int main(int argc, char** argv) {
     // Text pixels have the foreground color: the background is every other color.
     const uint32_t fg = [&] {
         const auto* r = m.Root();
-        const unsigned lo = r->system_top__DOT__video__DOT__pal_lo[14], hi = r->system_top__DOT__video__DOT__pal_hi[14];
+        const unsigned lo = r->system_top__DOT__video__DOT__pal[14] & 0xFF, hi = r->system_top__DOT__video__DOT__pal[14] >> 9;
         return 0xFF000000u | (hi * 17) << 16 | (lo >> 4) * 17 << 8 | (lo & 15) * 17;
     }();
     auto backgrounds = [&](int y) {

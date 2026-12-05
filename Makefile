@@ -83,8 +83,7 @@ BASIC_SRC := $(BUILD)/basic_src
 VIDEO_BUILD  := $(BUILD)/video
 VIDEO_DATA   := $(VIDEO_BUILD)/font.hex
 VIDEO_PARAMS = '-GFONT_FILE="$(abspath $(VIDEO_BUILD)/font.hex)"' \
-               '-GPAL_LO_FILE="$(abspath $(VIDEO_BUILD)/palette_lo.hex)"' \
-               '-GPAL_HI_FILE="$(abspath $(VIDEO_BUILD)/palette_hi.hex)"'
+               '-GPAL_FILE="$(abspath $(VIDEO_BUILD)/palette.hex)"'
 ROM_PARAMS = '-GROM_FILE="$(ROM_HEX)"' '-GBASIC_FILE="$(BASIC_HEX)"' $(VIDEO_PARAMS)
 
 # Dear ImGui (git submodule in third_party/imgui) — the GUI widgets,
@@ -385,13 +384,13 @@ EM_FLAGS    = -O3 -flto -std=c++17 -include cstdint $(VL_DEFINES) -I$(WEB)/vobj 
               '-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$$stringToNewUTF8,$$UTF8ToString' \
               --embed-file $(SW_BUILD)/rom.hex@/rom.hex --embed-file $(SW_BUILD)/basic.hex@/basic.hex \
               --embed-file $(SW_BUILD)/rom.lbl@/rom.lbl --embed-file $(VIDEO_BUILD)/font.hex@/font.hex \
-              --embed-file $(VIDEO_BUILD)/palette_lo.hex@/palette_lo.hex --embed-file $(VIDEO_BUILD)/palette_hi.hex@/palette_hi.hex \
+              --embed-file $(VIDEO_BUILD)/palette.hex@/palette.hex \
               --embed-file sw/include/mirage64.inc@/mirage64.inc
 
 $(WEB)/vobj/Vsystem_top.h: $(RTL) $(VLT)
 	@mkdir -p $(WEB)/vobj
 	verilator --cc $(VERILATOR_OPTS) '-GROM_FILE="/rom.hex"' '-GBASIC_FILE="/basic.hex"' \
-	  '-GFONT_FILE="/font.hex"' '-GPAL_LO_FILE="/palette_lo.hex"' '-GPAL_HI_FILE="/palette_hi.hex"' --Mdir $(WEB)/vobj $(VLT) $(RTL)
+	  '-GFONT_FILE="/font.hex"' '-GPAL_FILE="/palette.hex"' --Mdir $(WEB)/vobj $(VLT) $(RTL)
 
 # The program, twice from the same sources (index.html picks one):
 #   mirage64-mt.js  simulator on its own thread (a Web Worker): -pthread, shared memory;
@@ -722,7 +721,7 @@ BOARD      := boards/primer25k
 pnr: check-env rom
 	@mkdir -p $(PNR)
 	yosys -q -l $(PNR)/yosys.log \
-	      -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 13 -set BANKED_BITS 10 $(TOP); synth_gowin -family gw5a -nolutram -top primer25k_top -json $(PNR)/mirage64.json"
+	      -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 11 -set BANKED_BITS 4 $(TOP); synth_gowin -family gw5a -nolutram -top primer25k_top -json $(PNR)/mirage64.json"
 	nextpnr-himbaechel --json $(PNR)/mirage64.json --write $(PNR)/routed.json --device $(PNR_DEVICE) \
 	      --vopt family=$(PNR_FAMILY) --vopt cst=$(BOARD)/primer25k.cst --freq 25.2 \
 	      --report $(PNR)/report.json -l $(PNR)/nextpnr.log --quiet \

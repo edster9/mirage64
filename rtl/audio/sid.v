@@ -117,7 +117,7 @@ module sid #(
     // multipliers built of plain logic: on the Gowin GW5A that was 11,000 LUTs,
     // half the chip (`make pnr`, Phase 11.5; Yosys can't use this chip's DSP
     // blocks yet). But the SID is slow: ticks come ~25 clocks apart. So ONE
-    // multiplier (37 x 18 bits, signed) does them all, one per clock, in the
+    // multiplier (37 x 17 bits, signed x unsigned: mul_sa below) does them all, one per clock, in the
     // order the calculation needs them: `st` counts the clocks after a tick
     // (1 ... ST_LAST, then 0 = idle). The product of clock n is in `p` on clock
     // n+1. Every product keeps exactly the bits it always had: the sound is
@@ -227,6 +227,33 @@ module sid #(
         wave_s = {25'd0, w} - 37'd2048;
     endfunction
 
+    // ---- The multiplier itself, written out --------------------------------------------
+    // Yosys builds a `*` as a large web of logic on this chip (it can't use the GW5A's
+    // DSP blocks yet): 4,800 LUTs and 3,400 MUX2s for this one. Written out as the
+    // school method instead: the first factor (signed, 37 bits) times the second
+    // (17 bits, never negative here) = 17 shifted copies of the first, added up.
+    // Every addition is a fast carry chain. But 17 additions in a row are too slow
+    // for one 25.2 MHz clock (18.5 MHz measured), so: three chains side by side
+    // (6 + 6 + 5 copies), then their sums (34.8 MHz). ~1,500 LUTs + carry chains.
+    // (Written as a balanced tree instead, Yosys recognizes "a multiplication"
+    // again and builds its big version.)
+    function signed [54:0] mul_sa(input signed [36:0] a, input [16:0] b);
+        integer k;
+        reg signed [54:0] c0, c1, c2;
+        begin
+            c0 = 55'sd0;
+            c1 = 55'sd0;
+            c2 = 55'sd0;
+            for (k = 0; k < 6; k = k + 1)
+                if (b[k]) c0 = c0 + ({{18{a[36]}}, a} <<< k);
+            for (k = 6; k < 12; k = k + 1)
+                if (b[k]) c1 = c1 + ({{18{a[36]}}, a} <<< k);
+            for (k = 12; k < 17; k = k + 1)
+                if (b[k]) c2 = c2 + ({{18{a[36]}}, a} <<< k);
+            mul_sa = c0 + c1 + c2;
+        end
+    endfunction
+
     always @(posedge clk) begin
         sample_valid <= 1'b0;
         if (st != 5'd0) begin
@@ -329,7 +356,7 @@ module sid #(
                 end
                 default: ;
             endcase
-            p <= ma * mb;
+            p <= mul_sa(ma, mb[16:0]);
         end
 
         if (reset) begin

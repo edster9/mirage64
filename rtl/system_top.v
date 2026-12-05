@@ -48,8 +48,7 @@ module system_top #(
     parameter ROM_FILE = "build/sw/rom.hex",  // 8 KB kernel ROM image at $E000 (made by `make rom`)
     parameter BASIC_FILE = "build/sw/basic.hex", // 8 KB BASIC ROM image at $A000
     parameter FONT_FILE   = "build/video/font.hex",       // video chip: power-on font
-    parameter PAL_LO_FILE = "build/video/palette_lo.hex", // ... and palette
-    parameter PAL_HI_FILE = "build/video/palette_hi.hex",
+    parameter PAL_FILE    = "build/video/palette.hex",    // ... and palette (RRRR 0 GGGGBBBB)
     parameter integer VRAM_BITS = 17,                     // video memory: 17 = 128 KB (SDRAM on the board)
     parameter integer BANKED_BITS = 21,                   // banked RAM: 21 = 2 MB (SDRAM on the board)
     parameter RAM_FILE = "",                  // optional RAM contents at power-on (test builds)
@@ -372,8 +371,7 @@ module system_top #(
         .HAS_SPRITES (HAS_SPRITES),
         .HAS_LAYER0  (HAS_LAYER0),
         .FONT_FILE   (FONT_FILE),
-        .PAL_LO_FILE (PAL_LO_FILE),
-        .PAL_HI_FILE (PAL_HI_FILE)
+        .PAL_FILE    (PAL_FILE)
     ) video (
         .clk         (clk),
         .reset       (sys_reset),

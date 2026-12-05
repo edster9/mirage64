@@ -8,6 +8,8 @@
 #   font.hex        4096 bytes: 256 characters x 16 rows of 8 pixels (bit 7 = left)
 #   palette_lo.hex   256 bytes: green (high nibble) + blue (low nibble) of each color
 #   palette_hi.hex   256 bytes: red (low nibble) of each color
+#   palette.hex      256 x 13 bits: RRRR 0 GGGGBBBB (red from bit 9: a block RAM's second
+#                    byte lane), what the video chip loads at power-on
 #
 # The font: the 256 characters are in the order of the IBM PC's "code page 437"
 # (ASCII + box drawing, blocks, card suits, Greek letters ...), the classic
@@ -169,6 +171,8 @@ def main():
         f.writelines(f"{c & 0xFF:02x}\n" for c in pal)               # GGGGBBBB
     with open(os.path.join(out, "palette_hi.hex"), "w") as f:
         f.writelines(f"{c >> 8:02x}\n" for c in pal)                 # 0000RRRR
+    with open(os.path.join(out, "palette.hex"), "w") as f:
+        f.writelines(f"{((c >> 8) << 9) | (c & 0xFF):04x}\n" for c in pal)   # RRRR 0 GGGGBBBB
     print(f"video data: font {len(font)} bytes ({len(missing)} blank: {missing}), palette {len(pal)} colors -> {out}")
 
 

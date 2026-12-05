@@ -95,8 +95,7 @@ module video #(
     parameter HAS_SPRITES = 1,                 // (build profiles: see system_top.v)
     parameter HAS_LAYER0  = 1,
     parameter FONT_FILE   = "build/video/font.hex",
-    parameter PAL_LO_FILE = "build/video/palette_lo.hex",
-    parameter PAL_HI_FILE = "build/video/palette_hi.hex"
+    parameter PAL_FILE    = "build/video/palette.hex"
 ) (
     input  wire       clk,
     input  wire       reset,
@@ -327,20 +326,28 @@ module video #(
     // Font and palette: small memories INSIDE the chip (block RAM), because the
     // picture needs them on every pixel. Two ports each: the picture reads one,
     // the CPU ports read/write the other.
+    // The palette is ONE memory: RRRR 0 GGGGBBBB. The CPU writes the GGGGBBBB byte
+    // and the RRRR nibble separately, which a block RAM does with its two 9-bit
+    // "byte lanes" (bits 0-8, 9-17): red starts at bit 9, so each part has its own
+    // lane. (It used to be two memories: two block RAMs instead of one.)
+    // no_rw_check: the CPU's port reads and writes the same address, and in Verilog
+    // a read during a write sees the OLD value. This chip's dual-port block RAMs
+    // can't do that, so the tools would build a second copy for it. We never use
+    // the read result of a write: "don't care" saves the copy.
     // ========================================================================
-    reg [7:0] font_mem [0:4095];
-    reg [7:0] pal_lo   [0:255];  // GGGGBBBB
-    reg [3:0] pal_hi   [0:255];  // RRRR (the CPU sees 0000RRRR)
+    (* no_rw_check *) reg [7:0]  font_mem [0:4095];
+    (* no_rw_check *) reg [12:0] pal      [0:255];  // RRRR 0 GGGGBBBB (the CPU sees GGGGBBBB, then 0000RRRR)
 
     initial begin
         $readmemh(FONT_FILE, font_mem);
-        $readmemh(PAL_LO_FILE, pal_lo);
-        $readmemh(PAL_HI_FILE, pal_hi);
+        $readmemh(PAL_FILE, pal);
     end
 
     wire       int_go = op_valid & op_internal;
-    reg  [7:0] font_cpu_q, pal_lo_cpu_q, font_q;
-    reg  [3:0] pal_hi_cpu_q;
+    reg  [7:0]  font_cpu_q, font_q;
+    /* verilator lint_off UNUSEDSIGNAL */
+    reg  [12:0] pal_cpu_q;           // (bit 8: the gap between the palette's two lanes)
+    /* verilator lint_on UNUSEDSIGNAL */
     reg        int_rd_valid;     // an internal read finishes this clock ...
     reg        int_rd_p1;        // ... for port 1 (else port 0)
     reg  [2:0] int_kind;         // 0 font, 1 palette low byte, 2 palette high byte, 3 nothing, 4 sprites
@@ -355,10 +362,9 @@ module video #(
     wire l0_fgrant = l0_freq & ~l1_fgrant;
     always @(posedge clk) font_q <= font_mem[l1_fgrant ? l1_faddr : l0_faddr];
     always @(posedge clk) begin
-        if (int_go & op_we & op_pal & ~op_addr[0]) pal_lo[op_addr[8:1]] <= op_wdata;
-        if (int_go & op_we & op_pal &  op_addr[0]) pal_hi[op_addr[8:1]] <= op_wdata[3:0];
-        pal_lo_cpu_q <= pal_lo[op_addr[8:1]];
-        pal_hi_cpu_q <= pal_hi[op_addr[8:1]];
+        if (int_go & op_we & op_pal & ~op_addr[0]) pal[op_addr[8:1]][7:0]  <= op_wdata;
+        if (int_go & op_we & op_pal &  op_addr[0]) pal[op_addr[8:1]][12:9] <= op_wdata[3:0];
+        pal_cpu_q <= pal[op_addr[8:1]];
     end
     always @(posedge clk) begin
         if (reset) int_rd_valid <= 1'b0;
@@ -368,8 +374,8 @@ module video #(
     end
 
     wire [7:0] int_value = (int_kind == 3'd0) ? font_cpu_q :
-                           (int_kind == 3'd1) ? pal_lo_cpu_q :
-                           (int_kind == 3'd2) ? {4'd0, pal_hi_cpu_q} :
+                           (int_kind == 3'd1) ? pal_cpu_q[7:0] :
+                           (int_kind == 3'd2) ? {4'd0, pal_cpu_q[12:9]} :
                            (int_kind == 3'd4) ? spr_cpu_q : 8'd0;
     assign rd_value = int_rd_valid ? int_value : vram_rdata;
     assign p0_done  = (int_rd_valid & ~int_rd_p1) | (vram_rvalid & rd_owner == OWN_P0);
@@ -500,8 +506,7 @@ module video #(
     reg        s2_act, s2_hs, s2_vs;
     reg [11:0] s2_pat;
     always @(posedge clk) begin
-        s2_gb  <= pal_lo[color_idx];
-        s2_r   <= pal_hi[color_idx];
+        {s2_r, s2_gb} <= {pal[color_idx][12:9], pal[color_idx][7:0]};
         s2_act <= s1_act;
         s2_hs  <= s1_hs;
         s2_vs  <= s1_vs;
