@@ -62,33 +62,9 @@ module primer25k_top (
     input  wire       pad_dat
 );
 
-    // ---- The clock: 50 MHz -> PLL -> 25.2 MHz ---------------------------------
-    // f_VCO = 50 MHz / IDIV x MDIV = 50 / 5 x 126 = 1,260 MHz;  CLKOUT0 = VCO / 50 = 25.2 MHz
-    wire clk;
-    wire pll_lock;
-    PLLA #(
-        .FCLKIN("50"),
-        .IDIV_SEL(5),
-        .FBDIV_SEL(1),
-        .MDIV_SEL(126),
-        .ODIV0_SEL(50),
-        .CLKOUT0_EN("TRUE")
-    ) pll (
-        .CLKIN(clk50), .CLKFB(1'b0), .RESET(1'b0), .PLLPWD(1'b0), .RESET_I(1'b0), .RESET_O(1'b0),
-        .PSSEL(3'd0), .PSDIR(1'b0), .PSPULSE(1'b0), .SSCPOL(1'b0), .SSCON(1'b0),
-        .SSCMDSEL(7'd0), .SSCMDSEL_FRAC(3'd0), .MDCLK(1'b0), .MDOPC(2'd0), .MDAINC(1'b0),
-        .MDWDI(8'd0), .MDRDO(), .LOCK(pll_lock),
-        .CLKOUT0(clk), .CLKOUT1(), .CLKOUT2(), .CLKOUT3(), .CLKOUT4(), .CLKOUT5(), .CLKOUT6(),
-        .CLKFBOUT()
-    );
-
-    // ---- Reset: until the PLL is locked, then 65,536 more clocks ------------------
-    reg [16:0] por = 17'd0;                // (bit 16 = done)
-    always @(posedge clk) begin
-        if (!pll_lock || btn_reset) por <= 17'd0;
-        else if (!por[16]) por <= por + 17'd1;
-    end
-    wire reset = !por[16];
+    // ---- Clock and reset (clock.v): 50 MHz -> PLL -> 25.2 MHz ----------------------
+    wire clk, reset;
+    primer25k_clock clocks (.clk50(clk50), .btn_reset(btn_reset), .clk(clk), .reset(reset));
 
     // ---- The computer ---------------------------------------------------------------
     wire [15:0] audio_sample;

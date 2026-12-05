@@ -1,0 +1,17 @@
+// ============================================================================
+// Tang Primer 25K + dock: the pins we know (boards/primer25k/dock.cst)
+// ============================================================================
+// From Sipeed's own examples (github.com/sipeed/TangPrimer-25K-example: UART,
+// hdmi, litex) and our earlier primer25k_test project on this board.
+//   E2   50 MHz crystal          H11  button (pressed = 1)
+//   B3   serial in  (from the dock's USB-C bridge, BL616)
+//   C3   serial out (to the USB-C bridge)
+//   L6   LED
+// Used by the first-light builds (blink, serial). The full computer's pins
+// (HDMI on a PMOD, the SD card, the SDRAM header...) come with their modules.
+// ============================================================================
+
+IO_LOC  "clk50" E2;
+IO_PORT "clk50" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "led" L6;
+IO_PORT "led" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;

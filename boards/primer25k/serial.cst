@@ -1,0 +1,15 @@
+// ============================================================================
+// Tang Primer 25K + dock: pins of the first-light serial build (boards/primer25k/serial.cst)
+// ============================================================================
+// (Pins: see dock.cst. Sipeed's examples: rst H11 pull-down, uart B3/C3.)
+
+IO_LOC  "clk50" E2;
+IO_PORT "clk50" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "led" L6;
+IO_PORT "led" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "btn_reset" H11;
+IO_PORT "btn_reset" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "uart_rx" B3;
+IO_PORT "uart_rx" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "uart_tx" C3;
+IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
