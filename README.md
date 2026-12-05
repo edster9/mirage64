@@ -108,6 +108,7 @@ make prof WORKLOAD=game                # where the simulation's time goes, by ch
 make test-web                          # the browser version in headless Chromium (needs Playwright)
 make lint                              # strict Verilog check
 make synth                             # does it build for the Gowin FPGA? (size report)
+make pnr                               # place and route + timing for the Tang Primer 25K, and a bitstream
 make wave                              # record every signal -> build/wave/capture.fst (GTKWave)
 make schematic MODULE=sysctl           # draw one module's gates -> build/schematics/*.svg
 ./build/native/mirage64 --bench        # simulation speed
@@ -189,6 +190,7 @@ default feels like ~1.3 MHz; 25 MHz feels like ~10 MHz. (Under WSL the lab bench
 | 10d | two PS2 gamepads ($D700, the real protocol); MIRAGE PATROL, an original shooter | ✔️ |
 | — | speed pass 1: profiler (`make speed`, `make prof`), `-fno-split`, idle chips skip their work, build profiles (`make run PROFILE=lean`): +21-28%, lean another +25% | ✔️ |
 | 11 | **Zork I, II, III** on our own Z-machine (6502); 2 MB banked RAM at `$A000` (`RAMBANK` `$D605`) | ✔️ |
+| 11.5 | ready for the board: `make pnr` (Primer 25K place and route + timing); the SID shrunk to fit; making it all fit | in progress |
 | 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |
 
 Details and design decisions: [ROADMAP.md](ROADMAP.md). The lessons: [docs/lessons/](docs/lessons/).

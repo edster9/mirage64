@@ -163,7 +163,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run speed prof bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork zref test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork zref pnr test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -706,8 +706,30 @@ lint: check-env
 synth: check-env rom
 	@mkdir -p $(BUILD)/synth
 	yosys -q -l $(BUILD)/synth/yosys.log \
-	      -p "read_verilog $(RTL); rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 13 -set BANKED_BITS 10 $(TOP); synth_gowin -top $(TOP); tee -o $(BUILD)/synth/stat.txt stat"
+	      -p "read_verilog $(RTL); rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 13 -set BANKED_BITS 10 $(TOP); synth_gowin -family gw5a -top $(TOP); tee -o $(BUILD)/synth/stat.txt stat"
 	@cat $(BUILD)/synth/stat.txt
+
+# Place and route for the real board (Phase 11.5): the Tang Primer 25K (Gowin GW5A-25).
+# Does the computer FIT the chip, and does it meet its 25.2 MHz clock? Synthesis
+# (yosys) -> place and route + timing (nextpnr) -> bitstream (gowin_pack). Video
+# memory and banked RAM are small stand-ins (they live in the SDRAM module on the
+# board); pins not wired yet have stand-ins (boards/primer25k/primer25k.cst).
+#   make pnr        -> build/pnr/mirage64.fs, summary in build/pnr/summary.txt
+PNR        := $(BUILD)/pnr
+PNR_DEVICE := GW5A-LV25MG121NC1/I0
+PNR_FAMILY := GW5A-25A
+BOARD      := boards/primer25k
+pnr: check-env rom
+	@mkdir -p $(PNR)
+	yosys -q -l $(PNR)/yosys.log \
+	      -p "read_verilog $(RTL) $(BOARD)/top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 13 -set BANKED_BITS 10 $(TOP); synth_gowin -family gw5a -nolutram -top primer25k_top -json $(PNR)/mirage64.json"
+	nextpnr-himbaechel --json $(PNR)/mirage64.json --write $(PNR)/routed.json --device $(PNR_DEVICE) \
+	      --vopt family=$(PNR_FAMILY) --vopt cst=$(BOARD)/primer25k.cst --freq 25.2 \
+	      --report $(PNR)/report.json -l $(PNR)/nextpnr.log --quiet \
+	  || { grep -E "ERROR" $(PNR)/nextpnr.log; grep -A14 "Device utilisation" $(PNR)/nextpnr.log | grep -E "LUT4|BSRAM|DFF|ALU"; exit 1; }
+	gowin_pack -d $(PNR_FAMILY) -o $(PNR)/mirage64.fs $(PNR)/routed.json
+	@{ grep -A40 "Device utilisation" $(PNR)/nextpnr.log | grep -E "LUT4|ALU|DFF|BSRAM|IOB|PLLA" | sed 's/^Info: *//'; \
+	   grep -E "Max frequency for clock" $(PNR)/nextpnr.log | tail -2 | sed 's/^Info: *//'; } | tee $(PNR)/summary.txt
 
 clean:
 	rm -rf $(BUILD)

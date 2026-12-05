@@ -22,8 +22,8 @@
 //   $1D      Mirage 64 only: bit 0 = 8580 model (0 = 6581, the default)
 //
 // The SID clock is ~1 MHz (tick, from clock_gen: 985,248 Hz like a PAL C64).
-// Everything here moves only on its ticks, then a few clocks of pipeline
-// (stages 1-6 below, one multiplier each) so a real FPGA meets its timing.
+// Everything here moves only on its ticks; after each tick, ONE shared
+// multiplier does the arithmetic over 18 clocks (below: why).
 //
 // The real chip is half digital, half ANALOG: its filter is made of op-amps
 // and capacitors, and every 6581 sounds a bit different. Here the filter is
@@ -109,31 +109,46 @@ module sid #(
     endgenerate
 
     // ========================================================================
-    // The pipeline after each tick: stage k runs k clocks after it
+    // The arithmetic after each tick: ONE multiplier, shared
     // ========================================================================
-    reg [7:0] stage;
+    // Each SID tick needs about a dozen multiplications (each voice's volume, the
+    // cutoff curve, the filter, the volume knob, the C64's output stage, the
+    // averaging down to 48 kHz). Written as a dozen `*`, an FPGA gets a dozen
+    // multipliers built of plain logic: on the Gowin GW5A that was 11,000 LUTs,
+    // half the chip (`make pnr`, Phase 11.5; Yosys can't use this chip's DSP
+    // blocks yet). But the SID is slow: ticks come ~25 clocks apart. So ONE
+    // multiplier (37 x 18 bits, signed) does them all, one per clock, in the
+    // order the calculation needs them: `st` counts the clocks after a tick
+    // (1 ... ST_LAST, then 0 = idle). The product of clock n is in `p` on clock
+    // n+1. Every product keeps exactly the bits it always had: the sound is
+    // bit-for-bit the same as with a dozen multipliers.
+    //
+    //   st  multiplies (-> p)                 uses p (the previous clock's product)
+    //    1  cutoff curve: (hi - lo) x fc frac
+    //    2  voice 1: (waveform - $800) x env   w0 (the cutoff)
+    //    3  voice 2                             voice 1's output
+    //    4  voice 3                             voice 2's output
+    //    5                                      voice 3's output
+    //    6  bp x 1/Q                            (filter input, bypass mix; old bp, lp kept)
+    //    7                                      hp = bp/Q - lp - in
+    //    8  hp x w0
+    //    9                                      bp -= w0 hp
+    //   10  bp x w0
+    //   11                                      lp -= w0 bp
+    //   12  (filter outputs + bypass) x volume
+    //   13                                      mixed
+    //   14  (lp' - dc') x 107                   (C64 output stage: the 16 Hz high-pass ...
+    //   15  (mixed - lp') x 106993              dc' += ...  (... and the 16 kHz low-pass)
+    //   16                                      lp' += ...
+    //   17  sum x 1/n (a sample is due)         (the 48 kHz box filter)
+    //   18                                      the sample
+    localparam [4:0] ST_LAST = 5'd18;
+    reg [4:0] st;
     always @(posedge clk) begin
-        if (tk || stage != 8'd0) stage <= {stage[6:0], tk};   // (only while a tick travels through)
-        if (reset) stage <= 8'd0;
+        if (tk) st <= 5'd1;
+        else if (st != 5'd0) st <= (st == ST_LAST) ? 5'd0 : st + 5'd1;
+        if (reset) st <= 5'd0;
     end
-
-    // ---- The pipeline's arithmetic ---------------------------------------------------
-    // Every calculation below sits inside an "if (stage[k])": it happens once per SID
-    // tick, not on every 25 MHz clock. (In the simulation, plain wires are recalculated
-    // on every clock: written that way, this chip cost 20% of the simulation's speed.
-    // On an FPGA it's the same circuit either way.) Widths are spelled out:
-    // {{n{x[msb]}}, x} = x sign-extended.
-
-    // Stage 1: each voice's output = waveform (made signed) x envelope
-    // (waveform - $800 runs -2048..+2047; x level 0..255: about +-522,000, 21 bits)
-    function signed [20:0] vmul(input [11:0] w, input [7:0] e);
-        reg signed [20:0] a, b;
-        begin
-            a = {9'd0, w} - 21'd2048;
-            b = {13'd0, e};
-            vmul = a * b;
-        end
-    endfunction
 
     // Filter settings: cutoff -> w0 = 2 pi f / f_sid (x 2^20), resonance -> 1/Q (x 2^10)
     // 6581: an S-shaped curve (220 Hz ... 16 kHz), 17 points, one per 128 steps of fc.
@@ -157,8 +172,21 @@ module sid #(
         endcase
     endfunction
 
+    function [11:0] recip_of(input [4:0] n);   // 65536 / n
+        case (n)
+            5'd19:   recip_of = 12'd3449;
+            5'd21:   recip_of = 12'd3121;
+            5'd22:   recip_of = 12'd2979;
+            default: recip_of = 12'd3277;      // 20
+        endcase
+    endfunction
+
     function signed [22:0] x23(input signed [20:0] a);
         x23 = {{2{a[20]}}, a};
+    endfunction
+
+    function signed [36:0] x37_28(input signed [27:0] a);   // sign-extend to the multiplier's width
+        x37_28 = {{9{a[27]}}, a};
     endfunction
 
     function signed [27:0] sat28(input signed [29:0] x);        // clip instead of wrapping
@@ -169,136 +197,139 @@ module sid #(
 
     reg signed [20:0] vout [0:2];
     reg signed [22:0] vi, vnf;         // filter input, the voices that bypass it
-    reg        [16:0] w0;
+    reg        [16:0] w0, w0_lo;
     reg        [10:0] div_q;
     reg signed [27:0] vhp, vbp, vlp;   // the filter's state: high, band, low-pass
+    reg signed [27:0] o_vlp;           // lp as it was (hp needs the old one)
     reg signed [31:0] mixed;
     reg signed [31:0] ext_lp, ext_dc;  // the C64's output stage
-
-    // (temporaries of the pipeline stages; products keep only their useful bits)
-    /* verilator lint_off UNUSEDSIGNAL */
-    reg        [16:0] t_lo, t_hi;
-    reg        [23:0] t_interp;
-    reg        [45:0] t_prod;
-    reg signed [29:0] t_new;
-    reg signed [31:0] t_vf, t_premix;
-    reg signed [52:0] t_step;
-    /* verilator lint_on UNUSEDSIGNAL */
-
-    reg  [20:0] rate_acc;           // counts 48,000 per SID tick, wraps at the SID clock rate
+    reg  [20:0] rate_acc;              // counts 48,000 per SID tick, wraps at the SID clock rate
     reg  signed [36:0] sum;
     reg  [4:0]  count;
+    reg         due;                   // a sample is being averaged (st 17 -> 18)
 
-    function [11:0] recip_of(input [4:0] n);   // 65536 / n
-        case (n)
-            5'd19:   recip_of = 12'd3449;
-            5'd21:   recip_of = 12'd3121;
-            5'd22:   recip_of = 12'd2979;
-            default: recip_of = 12'd3277;      // 20
-        endcase
-    endfunction
-
-    // ---- The pipeline ------------------------------------------------------------------
-    // One block, written LAST STAGE FIRST: each stage reads what the stage before it
-    // made on an earlier clock, before that stage (further down) overwrites it. Read
-    // first, write last, reset at the end: see sid_voice.v for why. (Only the filter
-    // feeds back: its bp and lp are saved first, o_vbp / o_vlp.)
+    // (temporaries; products keep only their useful bits)
+    /* verilator lint_off UNUSEDSIGNAL */
+    reg signed [54:0] p;               // the multiplier's output: last clock's product
+    reg signed [36:0] ma;              // the multiplier's inputs this clock
+    reg signed [17:0] mb;
+    reg        [16:0] t_hi;
+    reg signed [29:0] t_new;
+    reg signed [31:0] t_vf, t_premix, t_filt;
+    reg signed [32:0] t_diff;
     reg        [21:0] t_rate;
     reg        [20:0] t_mod;
-    reg signed [31:0] t_filt;
     reg signed [36:0] t_total;
-    /* verilator lint_off UNUSEDSIGNAL */
-    reg signed [49:0] t_avg;
     /* verilator lint_on UNUSEDSIGNAL */
-    reg signed [32:0] t_diff_lp, t_diff_dc;
-    reg signed [27:0] o_vbp, o_vlp;
+
+    // Each voice: (waveform made signed: -2048..+2047) x level 0..255, about +-522,000
+    function signed [36:0] wave_s(input [11:0] w);
+        wave_s = {25'd0, w} - 37'd2048;
+    endfunction
 
     always @(posedge clk) begin
         sample_valid <= 1'b0;
-        if (stage[2]) begin              // (the filter's state as it was: stage 3 needs it)
-            o_vbp = vbp;
-            o_vlp = vlp;
-        end
-
-        // ---- Stage 8: down to 48,000 samples per second: average the ~20.5 SID-clock
-        // values that fall into each sample period (a "box filter")
-        if (stage[7]) begin
-            t_mod   = ntsc ? 21'd1022727 : 21'd985248;
-            t_rate  = {1'b0, rate_acc} + 22'd48000;             // +48,000 per tick; wraps at the SID clock rate
-            t_filt  = ext_lp - ext_dc;                          // the output stage's result
-            t_total = sum + {{5{t_filt[31]}}, t_filt};
-            if (t_rate >= {1'b0, t_mod}) begin
-                // A sample: the average (x 65536 / n), / 65536, then / 1024 for 16 bits.
-                t_avg         = {{13{t_total[36]}}, t_total} * {38'd0, recip_of(count + 5'd1)};
-                // ($signed: a part-select like t_avg[49:26] is unsigned in Verilog, even of a signed reg)
-                sample       <= ($signed(t_avg[49:26]) > 24'sd32767)  ? 16'sd32767 :
-                                ($signed(t_avg[49:26]) < -24'sd32768) ? -16'sd32768 : t_avg[41:26];
-                sample_valid <= 1'b1;
-                rate_acc     <= t_rate[20:0] - t_mod;
-                sum          <= 37'sd0;
-                count        <= 5'd0;
-            end else begin
-                rate_acc <= t_rate[20:0];
-                sum      <= t_total;
-                count    <= count + 5'd1;
-            end
-        end
-        // ---- Stage 7: the C64's output stage: 16 kHz low-pass, 16 Hz high-pass (blocks DC)
-        if (stage[6]) begin
-            t_diff_lp = {mixed[31], mixed} - {ext_lp[31], ext_lp};
-            t_diff_dc = {ext_lp[31], ext_lp} - {ext_dc[31], ext_dc};
-            t_step    = {{20{t_diff_lp[32]}}, t_diff_lp} * 53'sd106993;
-            ext_lp   <= ext_lp + t_step[51:20];
-            t_step    = {{20{t_diff_dc[32]}}, t_diff_dc} * 53'sd107;
-            ext_dc   <= ext_dc + t_step[51:20];
-        end
-        // ---- Stage 6: mix + volume
-        // The 6581 has a large DC offset in its mixer, so writing the VOLUME register
-        // makes a click: tunes play 4-bit samples (drums, speech) that way. The 8580
-        // hardly has one: on it those samples are nearly silent, as on real hardware.
-        if (stage[5]) begin
-            t_vf     = (r[24][4] ? {{4{vlp[27]}}, vlp} : 32'sd0) + (r[24][5] ? {{4{vbp[27]}}, vbp} : 32'sd0) +
-                       (r[24][6] ? {{4{vhp[27]}}, vhp} : 32'sd0);
-            t_premix = {{9{vnf[22]}}, vnf} + t_vf + (model_8580 ? 32'sd16000 : 32'sd522240);
-            mixed   <= t_premix * $signed({28'd0, r[24][3:0]});
-        end
-        // ---- Stages 3-5: the state variable filter (two integrators)
-        //   hp = bp / Q - lp - in;   bp -= w0 * hp;   lp -= w0 * bp
-        // (Like the real chip's op-amp integrators, the outputs come out inverted.)
-        // (The low bits of a product are the same signed or unsigned.)
-        if (stage[4]) begin
-            t_prod = {{18{vbp[27]}}, vbp} * {29'd0, w0};
-            t_new  = {{2{vlp[27]}}, vlp} - {{4{t_prod[45]}}, t_prod[45:20]};
-            vlp   <= sat28(t_new);
-        end
-        if (stage[3]) begin
-            t_prod = {{18{vhp[27]}}, vhp} * {29'd0, w0};
-            t_new  = {{2{vbp[27]}}, vbp} - {{4{t_prod[45]}}, t_prod[45:20]};
-            vbp   <= sat28(t_new);
-        end
-        if (stage[2]) begin
-            t_prod = {{18{o_vbp[27]}}, o_vbp} * {35'd0, div_q};
-            t_new  = t_prod[39:10] - {{2{o_vlp[27]}}, o_vlp} - {{7{vi[22]}}, vi};
-            vhp   <= sat28(t_new);
-        end
-        // ---- Stage 2: who goes through the filter; the cutoff and resonance
-        if (stage[1]) begin
-            vi  <= (r[23][0] ? x23(vout[0]) : 23'sd0) + (r[23][1] ? x23(vout[1]) : 23'sd0) +
-                   (r[23][2] ? x23(vout[2]) : 23'sd0);
-            vnf <= (r[23][0] ? 23'sd0 : x23(vout[0])) + (r[23][1] ? 23'sd0 : x23(vout[1])) +
-                   ((r[23][2] | r[24][7]) ? 23'sd0 : x23(vout[2]));     // 3OFF: voice 3 silent unless filtered
-            t_lo     = w0_6581({1'b0, fc[10:7]});
-            t_hi     = w0_6581({1'b0, fc[10:7]} + 5'd1);
-            t_interp = {7'd0, t_hi - t_lo} * {17'd0, fc[6:0]};           // (the curve only rises)
-            w0    <= model_8580 ? 17'd200 + {6'd0, fc} * 17'd41          // 8580: a line, ~0 ... 12.5 kHz
-                                : t_lo + t_interp[23:7];
-            div_q <= div_q_of(r[23][7:4]);
-        end
-        // ---- Stage 1: the voices' outputs
-        if (stage[0]) begin
-            vout[0] <= vmul(wave[0], env[0]);
-            vout[1] <= vmul(wave[1], env[1]);
-            vout[2] <= vmul(wave[2], env[2]);
+        if (st != 5'd0) begin
+            ma = 37'sd0;
+            mb = 18'sd0;
+            case (st)
+                5'd1: begin                // the cutoff: interpolate the 6581's curve; the resonance
+                    w0_lo <= w0_6581({1'b0, fc[10:7]});
+                    t_hi   = w0_6581({1'b0, fc[10:7]} + 5'd1);
+                    ma     = {20'd0, t_hi - w0_6581({1'b0, fc[10:7]})};     // (the curve only rises)
+                    mb     = {11'd0, fc[6:0]};
+                    div_q <= div_q_of(r[23][7:4]);
+                end
+                5'd2: begin
+                    w0 <= model_8580 ? 17'd200 + {6'd0, fc} * 17'd41      // 8580: a line, ~0 ... 12.5 kHz
+                                     : w0_lo + p[23:7];
+                    ma = wave_s(wave[0]);  mb = {10'd0, env[0]};
+                end
+                5'd3: begin
+                    vout[0] <= p[20:0];
+                    ma = wave_s(wave[1]);  mb = {10'd0, env[1]};
+                end
+                5'd4: begin
+                    vout[1] <= p[20:0];
+                    ma = wave_s(wave[2]);  mb = {10'd0, env[2]};
+                end
+                5'd5: vout[2] <= p[20:0];
+                5'd6: begin                // who goes through the filter; hp's first product
+                    vi  <= (r[23][0] ? x23(vout[0]) : 23'sd0) + (r[23][1] ? x23(vout[1]) : 23'sd0) +
+                           (r[23][2] ? x23(vout[2]) : 23'sd0);
+                    vnf <= (r[23][0] ? 23'sd0 : x23(vout[0])) + (r[23][1] ? 23'sd0 : x23(vout[1])) +
+                           ((r[23][2] | r[24][7]) ? 23'sd0 : x23(vout[2]));     // 3OFF: voice 3 silent unless filtered
+                    o_vlp <= vlp;
+                    ma = x37_28(vbp);  mb = {7'd0, div_q};
+                end
+                // The state variable filter (two integrators):
+                //   hp = bp / Q - lp - in;   bp -= w0 * hp;   lp -= w0 * bp
+                // (Like the real chip's op-amp integrators, the outputs come out inverted.)
+                5'd7: begin
+                    t_new = p[39:10] - {{2{o_vlp[27]}}, o_vlp} - {{7{vi[22]}}, vi};
+                    vhp  <= sat28(t_new);
+                end
+                5'd8: begin ma = x37_28(vhp);  mb = {1'b0, w0}; end
+                5'd9: begin
+                    t_new = {{2{vbp[27]}}, vbp} - {{4{p[45]}}, p[45:20]};
+                    vbp  <= sat28(t_new);
+                end
+                5'd10: begin ma = x37_28(vbp);  mb = {1'b0, w0}; end
+                5'd11: begin
+                    t_new = {{2{vlp[27]}}, vlp} - {{4{p[45]}}, p[45:20]};
+                    vlp  <= sat28(t_new);
+                end
+                // Mix + volume. The 6581 has a large DC offset in its mixer, so writing the
+                // VOLUME register makes a click: tunes play 4-bit samples (drums, speech) that
+                // way. The 8580 hardly has one: on it those samples are nearly silent, as on
+                // real hardware.
+                5'd12: begin
+                    t_vf     = (r[24][4] ? {{4{vlp[27]}}, vlp} : 32'sd0) + (r[24][5] ? {{4{vbp[27]}}, vbp} : 32'sd0) +
+                               (r[24][6] ? {{4{vhp[27]}}, vhp} : 32'sd0);
+                    t_premix = {{9{vnf[22]}}, vnf} + t_vf + (model_8580 ? 32'sd16000 : 32'sd522240);
+                    ma = {{5{t_premix[31]}}, t_premix};  mb = {14'd0, r[24][3:0]};
+                end
+                5'd13: mixed <= p[31:0];
+                // The C64's output stage: 16 kHz low-pass, 16 Hz high-pass (blocks DC)
+                5'd14: begin
+                    t_diff = {ext_lp[31], ext_lp} - {ext_dc[31], ext_dc};
+                    ma = {{4{t_diff[32]}}, t_diff};  mb = 18'sd107;
+                end
+                5'd15: begin
+                    ext_dc <= ext_dc + p[51:20];
+                    t_diff  = {mixed[31], mixed} - {ext_lp[31], ext_lp};
+                    ma = {{4{t_diff[32]}}, t_diff};  mb = 18'sd106993;
+                end
+                5'd16: ext_lp <= ext_lp + p[51:20];
+                // Down to 48,000 samples per second: average the ~20.5 SID-clock values that
+                // fall into each sample period (a "box filter")
+                5'd17: begin
+                    t_mod   = ntsc ? 21'd1022727 : 21'd985248;
+                    t_rate  = {1'b0, rate_acc} + 22'd48000;             // +48,000 per tick; wraps at the SID clock rate
+                    t_filt  = ext_lp - ext_dc;                          // the output stage's result
+                    t_total = sum + {{5{t_filt[31]}}, t_filt};
+                    due    <= t_rate >= {1'b0, t_mod};
+                    if (t_rate >= {1'b0, t_mod}) begin
+                        // A sample: the average (x 65536 / n) ...
+                        ma        = t_total;  mb = {6'd0, recip_of(count + 5'd1)};
+                        rate_acc <= t_rate[20:0] - t_mod;
+                        sum      <= 37'sd0;
+                        count    <= 5'd0;
+                    end else begin
+                        rate_acc <= t_rate[20:0];
+                        sum      <= t_total;
+                        count    <= count + 5'd1;
+                    end
+                end
+                5'd18: if (due) begin      // ... / 65536, then / 1024 for 16 bits
+                    // ($signed: a part-select like p[49:26] is unsigned in Verilog, even of a signed reg)
+                    sample       <= ($signed(p[49:26]) > 24'sd32767)  ? 16'sd32767 :
+                                    ($signed(p[49:26]) < -24'sd32768) ? -16'sd32768 : p[41:26];
+                    sample_valid <= 1'b1;
+                end
+                default: ;
+            endcase
+            p <= ma * mb;
         end
 
         if (reset) begin
@@ -311,6 +342,7 @@ module sid #(
             sum      <= 37'sd0;
             count    <= 5'd0;
             sample   <= 16'sd0;
+            due      <= 1'b0;
         end
     end
 

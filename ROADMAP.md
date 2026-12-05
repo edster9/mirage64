@@ -339,6 +339,22 @@ Split in four parts (decided 2026-12-03), each with its own lesson and commit: 1
 - Later: the remaining version 3 games need `split_window`/`set_window` (Seastalker) and sound effects; versions 4/5
   (more memory, more opcodes) would be a Phase 11c.
 
+### Phase 11.5 — Ready for the board (started 2026-12-04)
+Everything that can be done before the parts arrive, so the hardware day is mostly wiring.
+- **`make pnr`** (done): synthesis for the GW5A (`-family gw5a`), place and route + timing with nextpnr-himbaechel,
+  bitstream with gowin_pack. Board wrapper `boards/primer25k/top.v` (PLLA 50 -> 25.2 MHz, VCO 1260 MHz so 126 MHz
+  for HDMI comes from the same PLL; power-on reset), `primer25k.cst` (clock on E2; stand-in balls for the rest).
+- **Found:** the open-source tools can't (yet) use two GW5A features: Yosys doesn't map multiplications to its DSP
+  blocks, and nextpnr can't place LUT RAM (`-nolutram`: small memories become flip-flops or block RAM).
+- **The SID took 48% of the chip** (11,135 LUTs: a dozen wide multiplications in plain logic). Rewritten around ONE
+  shared 37x18 multiplier, 18 clocks per SID tick: -4,300 LUTs, bit-exact (old and new side by side, random
+  register writes: 192,000 of 192,000 samples identical; `make test-sound` passes).
+- **Doesn't fit yet:** the whole machine needs ~21,600 LUTs (93%) and 60 of 56 block RAMs; the placer gives up.
+  Without the sprites and layer 0 it fits (72%, 54 block RAMs) and **meets timing: 46.3 MHz after routing**
+  (needs 25.2). Next: make it all fit (sprite attributes into a block RAM, one palette RAM, the video memory and
+  banked RAM stand-ins leave for the SDRAM, the test pattern optional on the board), then an SDRAM controller
+  against a simulated W9825G6KH, the HDMI encoder, a hardware debug module.
+
 ### Phase 12 — Back to real hardware
 - **Target board (decided 2026-12-02): Tang Primer 25K** (GW5A-25: 23,040 LUT4, 56 block RAMs, 3 PMOD ports, 2×20 header,
   2 buttons, 50 MHz oscillator).
@@ -376,8 +392,7 @@ Split in four parts (decided 2026-12-03), each with its own lesson and commit: 1
 - Other FPGA boards maybe later. Each would just be another wrapper in `boards/`.
 - ✅ The same computer runs Zork on a real monitor with a real keyboard.
 
-**Before then (no hardware needed):** add a `make pnr` target that runs nextpnr for the Primer 25K. Place-and-route
-plus timing analysis tells us early whether the design meets 25 MHz and fits, long before anything is plugged in.
+**Before then (no hardware needed):** Phase 11.5 above (`make pnr` exists since 2026-12-04).
 
 ---
 
