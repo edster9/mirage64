@@ -87,5 +87,6 @@ cover: images/01-color-bars.png
 | 9 | `09-day-4-will-it-fit.md` | Fri 4 Dec, evening | review, the blog, 11.5 (start) | Will it fit? |
 | 10 | `10-day-5-first-light.md` | Sat 5 Dec, morning | 11.5: first light on the real board | First light |
 | 11 | `11-day-5-it-fits.md` | Sat 5 Dec, late morning | 11.5: the whole machine fits | It fits |
+| 12 | `12-day-5-two-megabytes.md` | Sat 5 Dec, afternoon/evening | 11.5: banked RAM on the SDRAM module | Two megabytes, OK |
 
 From now on, each working day adds a post (or more) to this list.

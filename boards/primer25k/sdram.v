@@ -2,8 +2,11 @@
 // Mirage 64 — an SDRAM controller for Sipeed's SDRAM module (boards/primer25k/sdram.v)
 // ============================================================================
 // The module on the Primer 25K's 2x20 header has a Winbond W9825G6KH: 32 MB,
-// 16 data bits, 4 banks of 8,192 rows of 512 words. (No byte masks: a write
-// always writes a whole 16-bit word. No clock enable: it's always on.)
+// 16 data bits, 4 banks of 8,192 rows of 512 words. (No clock enable: it's
+// always on.) It HAS byte masks, DQM (header pins 29 and 30): while one is high
+// the chip ignores that byte on a write and switches its outputs OFF on a read.
+// Left floating they read as high, and every read comes back $FF (the first
+// test on the real board found exactly that), so we drive them low: all bytes on.
 //
 // This controller connects it to the Mirage 64's memory-module plug (xm_*,
 // rtl/mem/xmem.v): one byte per access, so it stores ONE BYTE PER WORD (the low
@@ -49,9 +52,11 @@ module sdram #(
     output reg         sdram_we_n,
     output reg  [1:0]  sdram_ba,
     output reg  [12:0] sdram_a,
+    output wire [1:0]  sdram_dqm,
     inout  wire [15:0] sdram_dq
 );
     assign sdram_clk = ~clk;
+    assign sdram_dqm = 2'b00;                  // both bytes, always
 
     // Commands: {CS#, RAS#, CAS#, WE#}
     localparam [3:0] C_NOP = 4'b0111, C_ACTIVE = 4'b0011, C_READ = 4'b0101, C_WRITE = 4'b0100,

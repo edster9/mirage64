@@ -107,7 +107,8 @@ module primer25k_top (
         .clk(clk), .reset(reset),
         .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata),
         .sdram_clk(sdram_clk), .sdram_cs_n(sdram_cs_n), .sdram_ras_n(sdram_ras_n), .sdram_cas_n(sdram_cas_n),
-        .sdram_we_n(sdram_we_n), .sdram_ba(sdram_ba), .sdram_a(sdram_a), .sdram_dq(sdram_dq)
+        .sdram_we_n(sdram_we_n), .sdram_ba(sdram_ba), .sdram_a(sdram_a), .sdram_dqm(), .sdram_dq(sdram_dq)
+        // TODO: sdram_dqm needs balls L8/L7 (header pins 29/30), now the pads' stand-ins
     );
 
     // Stand-in for HDMI audio: every bit of every sample reaches a pin

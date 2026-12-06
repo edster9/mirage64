@@ -45,6 +45,7 @@ module primer25k_serial (
     output wire        sdram_we_n,
     output wire [1:0]  sdram_ba,
     output wire [12:0] sdram_a,
+    output wire [1:0]  sdram_dqm,
     inout  wire [15:0] sdram_dq
 );
     wire [7:0]  leds;
@@ -74,7 +75,7 @@ module primer25k_serial (
         .clk(clk), .reset(reset),
         .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata),
         .sdram_clk(sdram_clk), .sdram_cs_n(sdram_cs_n), .sdram_ras_n(sdram_ras_n), .sdram_cas_n(sdram_cas_n),
-        .sdram_we_n(sdram_we_n), .sdram_ba(sdram_ba), .sdram_a(sdram_a), .sdram_dq(sdram_dq)
+        .sdram_we_n(sdram_we_n), .sdram_ba(sdram_ba), .sdram_a(sdram_a), .sdram_dqm(sdram_dqm), .sdram_dq(sdram_dq)
     );
 
     assign pmod_led = ~leds;

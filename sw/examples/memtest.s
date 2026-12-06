@@ -5,12 +5,13 @@
 ;
 ; Writes every byte of banks 1..255 (2 MB, the window $A000-$BFFF) with a value
 ; unique to its place (bank XOR address low XOR address high), then reads them
-; all back. Prints "2 MB OK", or the first bank and address that's wrong and
-; what it read. Made for the SDRAM module's first test on the real board
+; all back. Then again with every value inverted, so each bit of each byte has
+; held both a 0 and a 1. Prints "2 MB OK", or the first bank and address that's
+; wrong and what it read. Made for the SDRAM module's first test on the real board
 ; (Phase 11.5): every byte goes through xmem.v and the SDRAM controller.
 ;
 ; Runs at 25 MHz; puts the speed, BANK, RAMBANK and the zero page it borrows
-; ($02-$06) back as they were, so BASIC carries on afterwards.
+; ($02-$07) back as they were, so BASIC carries on afterwards.
 ; ============================================================================
 .setcpu "6502"
 .include "mirage64.inc"
@@ -19,12 +20,13 @@ ptr  = $02                      ; (2) where in the window
 bnk  = $04                      ; the bank
 pass = $05                      ; 0 = writing, $80 = checking
 want = $06                      ; the value that should be there
+inv  = $07                      ; 0 = round 1, $FF = round 2 (values inverted)
 
 .segment "LOADADDR"
         .word start
 .segment "CODE"
 
-start:  ldx #4                  ; borrow $02-$06: save them
+start:  ldx #5                  ; borrow $02-$07: save them
 @save:  lda ptr,x
         pha
         dex
@@ -43,6 +45,9 @@ start:  ldx #4                  ; borrow $02-$06: save them
         jsr K_PUTS
 
         lda #0
+        sta inv
+round_lp:
+        lda #0
         sta pass
 pass_lp:
         lda #1
@@ -59,6 +64,7 @@ byte_lp:
         tya                     ; the value for this place: bank ^ low ^ high
         eor bnk                 ; (ptr's low byte stays 0: Y is the address's low byte)
         eor ptr+1
+        eor inv                 ; (round 2: inverted)
         bit pass
         bmi @check
         sta (ptr),y
@@ -81,13 +87,23 @@ byte_lp:
 @nodot: inc bnk
         bne bank_lp
         bit pass
-        bmi ok
+        bmi round_done
         lda #$80                ; now check
         sta pass
         lda #<t_checking
         ldx #>t_checking
         jsr K_PUTS
         jmp pass_lp
+
+round_done:
+        lda inv                 ; both rounds done?
+        bne ok
+        lda #$FF                ; round 2: every value inverted
+        sta inv
+        lda #<t_round2
+        ldx #>t_round2
+        jsr K_PUTS
+        jmp round_lp
 
 ok:     lda #<t_ok
         ldx #>t_ok
@@ -129,12 +145,13 @@ done:   lda #0
 @rest:  pla
         sta ptr,x
         inx
-        cpx #5
+        cpx #6
         bne @rest
         rts
 
 t_writing:  .byte "MEMTEST: 2 MB OF BANKED RAM", CR, LF, "WRITING", 0
 t_checking: .byte CR, LF, "CHECKING", 0
+t_round2:   .byte CR, LF, "INVERTED: WRITING", 0
 t_ok:       .byte CR, LF, "2 MB OK", CR, LF, 0
 t_bad:      .byte CR, LF, "WRONG: BANK $", 0
 t_at:       .byte " AT $", 0

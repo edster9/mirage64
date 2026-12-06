@@ -9,7 +9,7 @@
 //
 // Checked: the power-up sequence (200 us, PRECHARGE ALL, >= 2 AUTO REFRESH, MODE
 // REGISTER), the mode (CAS latency 2, burst 1), tRCD, tRP, tRC, tRAS, tWR, tMRD,
-// ACTIVE only on a closed bank, READ/WRITE only on an open one, no refresh with
+// DQM low on every READ/WRITE (we always use both bytes), ACTIVE only on a closed bank, READ/WRITE only on an open one, no refresh with
 // a bank open, a refresh at least every 7.8 us, no WRITE while the chip drives
 // the data bus. Timings in clocks of TCK_PS picoseconds.
 // ============================================================================
@@ -23,6 +23,7 @@ module sdram_model #(
     input  wire        cs_n, ras_n, cas_n, we_n,
     input  wire [1:0]  ba,
     input  wire [12:0] a,
+    input  wire [1:0]  dqm,                    // byte masks (high = that byte off)
     input  wire [15:0] dq_in,                  // what the controller drives
     input  wire        dq_in_on,               // ... and whether it does
     output reg  [15:0] dq_out,                 // what the chip drives (reads)
@@ -115,6 +116,7 @@ module sdram_model #(
                 end
                 4'b0101, 4'b0100: begin                          // READ, WRITE
                     if (!open[ba]) fail("READ/WRITE on a closed bank");
+                    if (dqm !== 2'b00) fail("DQM not low: the bytes are masked off");
                     if (cyc - t_act[ba] < clocks(T_RCD)) fail("tRCD: READ/WRITE too soon after ACTIVE");
                     if (cmd == 4'b0101) begin
                         rd_data2 <= mem[{open_row[ba], ba, a[8:0]}];

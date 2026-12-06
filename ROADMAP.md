@@ -367,9 +367,13 @@ Everything that can be done before the parts arrive, so the hardware day is most
 - **Banked RAM on a memory module (2026-12-05):** `rtl/mem/xmem.v`: system_top's `xm_*` pins; the access is
   latched as the CPU cycle ends, the next cycle waits (`hold` -> clock_gen). The lab bench answers at the pins
   (`sim/common/memory_module.h`, 3 clocks); the board has `boards/primer25k/sdram.v` (W9825G6KH, 25.2 MHz, one byte
-  per 16-bit word: no byte masks on the module, auto-precharge, CL 2). `make test-sdram`: against a model that checks
-  the datasheet's rules (`sim/test/sdram_model.v`). `sw/examples/memtest.s` + `make board-run PRG=...` (typed into
-  the monitor over the USB bridge) for the real module. Next: the video memory into the SDRAM, which needs the
+  per 16-bit word, auto-precharge, CL 2). `make test-sdram`: against a model that checks the datasheet's rules
+  (`sim/test/sdram_model.v`). `sw/examples/memtest.s` + `make board-run PRG=...` (typed into the monitor over the
+  USB bridge). **On the real module (evening): "2 MB OK"** ✔️, after two fixes: the module DOES have byte masks
+  (DQM, header pins 29/30 = balls L8/L7: floating high, they switched the chip's outputs off, so every read was
+  $FF; now driven low, and the model checks them), and some header balls are the chip's I2C config pins
+  (`--vopt i2c_as_gpio` for nextpnr + `--i2c_as_gpio` for gowin_pack). The full build (`top.v`) still needs balls
+  for DQM: L8/L7 are the pads' stand-ins there. Next: the video memory into the SDRAM, which needs the
   video chip's fetches to accept variable latency (the layers and sprites assume "the byte comes one clock later"),
   16-bit words, open rows, 126 MHz.
 - (Before, 2026-12-04:) the whole machine needed ~21,600 LUTs (93%) and 60 of 56 block RAMs; the placer gave up.

@@ -732,10 +732,10 @@ pnr: check-env rom
 	yosys -q -l $(PNR)/yosys.log \
 	      -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/sdram.v $(BOARD)/top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 11 $(TOP); synth_gowin -family gw5a -nolutram -top primer25k_top -json $(PNR)/mirage64.json"
 	nextpnr-himbaechel --json $(PNR)/mirage64.json --write $(PNR)/routed.json --device $(PNR_DEVICE) \
-	      --vopt family=$(PNR_FAMILY) --vopt cst=$(BOARD)/primer25k.cst --freq 25.2 \
+	      --vopt family=$(PNR_FAMILY) --vopt cst=$(BOARD)/primer25k.cst --vopt i2c_as_gpio --freq 25.2 \
 	      --report $(PNR)/report.json -l $(PNR)/nextpnr.log --quiet \
 	  || { grep -E "ERROR" $(PNR)/nextpnr.log; grep -A14 "Device utilisation" $(PNR)/nextpnr.log | grep -E "LUT4|BSRAM|DFF|ALU"; exit 1; }
-	gowin_pack -d $(PNR_FAMILY) -o $(PNR)/mirage64.fs $(PNR)/routed.json
+	gowin_pack -d $(PNR_FAMILY) --i2c_as_gpio -o $(PNR)/mirage64.fs $(PNR)/routed.json
 	@{ grep -A40 "Device utilisation" $(PNR)/nextpnr.log | grep -E "LUT4|ALU|DFF|BSRAM|IOB|PLLA" | sed 's/^Info: *//'; \
 	   grep -E "Max frequency for clock" $(PNR)/nextpnr.log | tail -2 | sed 's/^Info: *//'; } | tee $(PNR)/summary.txt
 
@@ -759,8 +759,8 @@ $(BOARD_BUILD)/blink%.fs: $(BOARD)/blink.v $(BOARD)/dock.cst | check-env
 $(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hex_display.v $(BOARD)/sdram.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
 	@mkdir -p $(BOARD_BUILD)
 	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hex_display.v $(BOARD)/sdram.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
-	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --freq 25.2 -l $(BOARD_BUILD)/serial.pnr.log
-	gowin_pack -d $(PNR_FAMILY) -o $@ $(BOARD_BUILD)/serial.routed.json 2>/dev/null
+	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --vopt i2c_as_gpio --freq 25.2 -l $(BOARD_BUILD)/serial.pnr.log
+	gowin_pack -d $(PNR_FAMILY) --i2c_as_gpio -o $@ $(BOARD_BUILD)/serial.routed.json 2>/dev/null
 	@grep -E "LUT4:|BSRAM:" $(BOARD_BUILD)/serial.pnr.log | sed 's/^Info: *//'; grep "Max frequency" $(BOARD_BUILD)/serial.pnr.log | tail -1 | sed 's/^Info: *//'
 prog: check-env
 	openFPGALoader -b tangprimer25k $(BOARD_BUILD)/$(BIT).fs
