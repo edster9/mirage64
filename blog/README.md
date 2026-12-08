@@ -23,6 +23,7 @@ It's written to be published as a blog (not yet: see below), and it never ends: 
 | 14 | [Teaching the video chip to wait](14-day-7-waiting-for-memory.md) | Tue 8 Dec, morning |
 | 15 | [Where we stand](15-day-7-where-we-stand.md) | Tue 8 Dec, later |
 | 16 | [Spin](16-day-7-spin.md) | Tue 8 Dec, afternoon |
+| 17 | [Sound, a license, and a maze](17-day-7-sound-license-maze.md) | Tue 8 Dec, late afternoon |
 
 How the posts are written (voice, facts, format, pictures): [STYLE.md](STYLE.md). The deep technical version of
 each step is in the lessons, [docs/lessons/](../docs/lessons/); the posts tell the story and link there.

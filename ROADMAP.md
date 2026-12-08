@@ -513,7 +513,7 @@ Phase 12 status (2026-12-08): ✅ reached in Phase 11.5's work: Zork, BASIC, PAT
 with a real keyboard and gamepad; flash boot works. Loose ends: the full build (`top.v`) still has DQM on stand-in
 pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug module.
 
-### Phase 13 — Sound on the board (started 2026-12-08)
+### Phase 13 — Sound on the board (built and simulated 2026-12-08; board check waiting for the extractor)
 - The board build has `HAS_SOUND(0)` (no sound output existed). Put the SID back and check it fits (46% LUTs,
   55/56 block RAM without it; the SID alone was ~7,600 LUTs).
 - HDMI audio: our HDMI output is picture-only (DVI). Sound needs real HDMI: **data islands** in the blanking (TERC4
@@ -522,16 +522,28 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
 - Built and tested in simulation first (a decoder in the test bench checks every packet and the samples), so that
   the day the HDMI audio extractor arrives only the board check is left.
 - ✅ MIRAGE PATROL with its music and sound effects from a speaker on the extractor.
+- **Done 2026-12-08 (simulated, board check waiting for the extractor):** `boards/primer25k/hdmi_encode.v` (picture
+  delayed 12 pixels to see DE early; an island with 2 packets every line from hsync; audio packets of 4 samples,
+  channel status 48 kHz/16-bit; ACR every 4th line with **CTS 25175**: the sound chip's rate is clock x 48000 /
+  25,175,000, so this matches on any clock; AVI + Audio InfoFrames once a frame), layouts checked against
+  hdl-util/hdmi. `make test-hdmi` decodes it like a receiver: all checks pass. Board build with the SID: 66% LUTs,
+  55/56 BSRAM, clk 36.7 MHz. To do on the board: flash, picture still fine on both monitors, sound out of the
+  extractor; if a TV refuses the audio, suspects: channel 0 bit 3 (we send 1 always, like hdl-util), ACR rate, CTS.
 
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,
   **CC BY 4.0** for the blog; third-party licenses checked (all compatible; README "License").
 - The blog's first journey: Days 1-8, ending with sound. Where to post, and making the GitHub repo public: the user's call.
 
-### Phase 15 — MAZE3D, a first-person maze
+### Phase 15 — MAZE3D, a first-person maze ✔️ in the simulator (2026-12-08)
 - A minimal Wolfenstein 3D-style raycaster: a small grid maze, textured walls drawn as vertical columns (the data
   port's step 320 walks down a column), flat floor and ceiling, walking and turning with the pad. Not a game: proof
   that it's feasible. Textures in RAM (the video memory is full with two pictures). Measured with SPIN3D's dashboard.
+- **Done 2026-12-08 in the simulator** (`sw/demos/maze3d.s`, data `sw/tools/make_maze3d_data.py`): 4-bit picture
+  so a 2-pixel column is one byte a row (port step 160), 160 rays, DDA with a 1/|cos| table, fisheye correction,
+  64x64 brick and stone textures (lit/shaded), ceiling/floor as STA runs, collisions, a tour along shortest paths.
+  26-29 fps (could do 32-36); the wall loop (23 cycles a pixel) is 37% of the time, the rays ~24%. Faster if
+  needed: 4-pixel columns through both data ports at once, texel runs for close walls. Board run: next session.
 
 ### Later — ideas discussed with the user (2026-12-07, not scheduled yet)
 
