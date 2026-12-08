@@ -31,7 +31,13 @@
 
 module sdram #(
     parameter integer INIT_CLOCKS    = 6000,   // > 200 us after power-up (5,040 clocks)
-    parameter integer REFRESH_CLOCKS = 190     // 7.8 us = 196 clocks; a little early
+    parameter integer REFRESH_CLOCKS = 190,    // 7.8 us = 196 clocks; a little early
+    // How many of the 16 data pins are wired up. One byte per word needs only
+    // the low 8; the boards use 8 (DQ8-15 then float on writes: the upper byte
+    // holds junk nobody reads). On the Primer 25K's header, DQ12/DQ13 are the
+    // FPGA's I2C configuration pins (B2/C2): using them needs i2c_as_gpio, and
+    // that together with HDMI's ODDRs kept the bitstream from booting from flash.
+    parameter integer DQ_BITS        = 16
 ) (
     input  wire        clk,                    // 25.2 MHz
     input  wire        reset,
@@ -53,7 +59,7 @@ module sdram #(
     output reg  [1:0]  sdram_ba,
     output reg  [12:0] sdram_a,
     output wire [1:0]  sdram_dqm,
-    inout  wire [15:0] sdram_dq
+    inout  wire [DQ_BITS-1:0] sdram_dq
 );
     assign sdram_clk = ~clk;
     assign sdram_dqm = 2'b00;                  // both bytes, always
@@ -66,7 +72,7 @@ module sdram #(
 
     reg [15:0] dq_out;
     reg        dq_oe;
-    assign sdram_dq = dq_oe ? dq_out : 16'hzzzz;
+    assign sdram_dq = dq_oe ? dq_out[DQ_BITS-1:0] : {DQ_BITS{1'bz}};
 
     // The word address: one byte per word, so the byte address IS the word address
     //   row = xm_addr[23:11], bank = xm_addr[10:9], column = xm_addr[8:0]

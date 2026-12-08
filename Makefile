@@ -732,10 +732,10 @@ pnr: check-env rom
 	yosys -q -l $(PNR)/yosys.log \
 	      -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/sdram.v $(BOARD)/top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 11 $(TOP); synth_gowin -family gw5a -nolutram -top primer25k_top -json $(PNR)/mirage64.json"
 	nextpnr-himbaechel --json $(PNR)/mirage64.json --write $(PNR)/routed.json --device $(PNR_DEVICE) \
-	      --vopt family=$(PNR_FAMILY) --vopt cst=$(BOARD)/primer25k.cst --vopt i2c_as_gpio --freq 25.2 \
+	      --vopt family=$(PNR_FAMILY) --vopt cst=$(BOARD)/primer25k.cst --freq 25.2 \
 	      --report $(PNR)/report.json -l $(PNR)/nextpnr.log --quiet \
 	  || { grep -E "ERROR" $(PNR)/nextpnr.log; grep -A14 "Device utilisation" $(PNR)/nextpnr.log | grep -E "LUT4|BSRAM|DFF|ALU"; exit 1; }
-	gowin_pack -d $(PNR_FAMILY) --i2c_as_gpio -o $(PNR)/mirage64.fs $(PNR)/routed.json
+	gowin_pack -d $(PNR_FAMILY) -o $(PNR)/mirage64.fs $(PNR)/routed.json
 	@{ grep -A40 "Device utilisation" $(PNR)/nextpnr.log | grep -E "LUT4|ALU|DFF|BSRAM|IOB|PLLA" | sed 's/^Info: *//'; \
 	   grep -E "Max frequency for clock" $(PNR)/nextpnr.log | tail -2 | sed 's/^Info: *//'; } | tee $(PNR)/summary.txt
 
@@ -746,7 +746,7 @@ pnr: check-env rom
 #                            gamepads, USB keyboard, SDRAM banked RAM; BASIC also over USB-C serial;
 #                            no sound, sprites or layer 0 yet)
 #   make prog BIT=serial  -> load build/board/serial.fs into the FPGA (until power-off)
-#   make flash BIT=serial -> write it into the board's flash (power-up boot: not working yet)
+#   make flash BIT=serial -> write it into the board's flash: it starts by itself at power-up
 #   make term             -> a terminal on the board's serial port (~. quits; sw/tools/board_term.py)
 # WSL: attach the board first (Windows terminal, admin once for `usbipd bind`):
 #   usbipd attach --wsl --busid <id> --auto-attach
@@ -764,16 +764,16 @@ $(BOARD_BUILD)/blink%.fs: $(BOARD)/blink.v $(BOARD)/dock.cst | check-env
 $(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/sdram.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
 	@mkdir -p $(BOARD_BUILD)
 	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/sdram.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
-	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --vopt i2c_as_gpio --freq 25.2 -l $(BOARD_BUILD)/serial.pnr.log
-	gowin_pack -d $(PNR_FAMILY) --i2c_as_gpio -o $@ $(BOARD_BUILD)/serial.routed.json 2>/dev/null
+	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --freq 25.2 -l $(BOARD_BUILD)/serial.pnr.log
+	gowin_pack -d $(PNR_FAMILY) -o $@ $(BOARD_BUILD)/serial.routed.json 2>/dev/null
 	@grep -E "LUT4:|BSRAM:" $(BOARD_BUILD)/serial.pnr.log | sed 's/^Info: *//'; grep "Max frequency" $(BOARD_BUILD)/serial.pnr.log | tail -1 | sed 's/^Info: *//'
 prog: check-env
 	openFPGALoader -b tangprimer25k $(BOARD_BUILD)/$(BIT).fs
-# Into the board's flash: the FPGA should load it by itself at every power-up, no
-# PC needed. NOT WORKING YET (2026-12-07): the write succeeds and reads back right,
-# but the FPGA doesn't boot from it (READY and DONE stay off). Suspect: openFPGALoader
-# on GW5A (its PR #644: same symptom); to test: write the same .fs with Gowin
-# Programmer. `make prog` (into the FPGA's RAM) is unaffected.
+# Into the board's flash: the FPGA loads it by itself at every power-up, no PC
+# needed (power from any USB-C charger). `make prog` still loads a build into the
+# FPGA's RAM for a quick try; the flash copy comes back at the next power-up.
+# (A bitstream using the I2C config pins B2/C2 together with HDMI's ODDRs did not
+# boot from flash, though it loaded fine into RAM: the board build avoids B2/C2.)
 flash: check-env
 	openFPGALoader -b tangprimer25k -f $(BOARD_BUILD)/$(BIT).fs
 # The serial port without a kernel driver: WSL's kernel has no ftdi_sio module, so

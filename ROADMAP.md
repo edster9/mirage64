@@ -399,10 +399,13 @@ Everything that can be done before the parts arrive, so the hardware day is most
   (modifiers = keys 224-231), which already does the FIFO, auto-repeat and Ctrl+C. An Amazon Basics keyboard types
   into BASIC on the HDMI screen. `PEEK(54786)` shows the USB port (bits 0-1 device type, bit 2 flips per report).
   Block RAM is now 56/56 in the board build (the USB core's ROM); the video memory's move to SDRAM frees it.
-- **Booting from flash: not yet (2026-12-07).** `make flash` (openFPGALoader -f) writes the board's SPI flash and it
-  reads back right, but after a power cycle the FPGA doesn't configure (READY and DONE stay off). openFPGALoader's
-  PR #644 describes the same symptom on another GW5A. Next test: write the same `.fs` with Gowin Programmer, to tell
-  the flash writer from the bitstream.
+- **Booting from flash (2026-12-07):** `make flash` writes the board build into the SPI flash, and the Mirage 64 starts
+  by itself at power-up: HDMI, keyboard, SD card, pad, SDRAM, no PC. Found by bisecting with the board's DONE light
+  (one power cycle per test): blink, a PLL, initialized block RAM, one ODDR, the whole HDMI block, `i2c_as_gpio`, the
+  computer without HDMI and the computer without SDRAM all booted; only HDMI's ODDRs TOGETHER with the SDRAM's
+  I2C-shared pins (B2/C2 = DQ12/13, which needed `i2c_as_gpio`) didn't, though they loaded fine into RAM over JTAG.
+  Fix: the boards wire only SDRAM DQ0-7 (`sdram.v` DQ_BITS = 8; one byte per word needs no more), no `i2c_as_gpio`.
+  (The video memory move may want 16 bits again: then this needs a real answer.)
 - (Before, 2026-12-04:) the whole machine needed ~21,600 LUTs (93%) and 60 of 56 block RAMs; the placer gave up.
   Without the sprites and layer 0 it fits (72%, 54 block RAMs) and **meets timing: 46.3 MHz after routing**
   (needs 25.2). The SID is still the biggest chip (7,640 LUTs with its voices: the shared multiplier, its operand

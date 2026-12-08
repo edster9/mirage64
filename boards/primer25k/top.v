@@ -67,7 +67,7 @@ module primer25k_top (
     output wire        sdram_we_n,
     output wire [1:0]  sdram_ba,
     output wire [12:0] sdram_a,
-    inout  wire [15:0] sdram_dq
+    inout  wire [7:0]  sdram_dq
 );
 
     // ---- Clock and reset (clock.v): 50 MHz -> PLL -> 25.2 MHz ----------------------
@@ -103,7 +103,7 @@ module primer25k_top (
     assign vga_fold = color_fold;
 
     // The banked RAM: the SDRAM controller and Sipeed's SDRAM module
-    sdram sdram (
+    sdram #(.DQ_BITS(8)) sdram (
         .clk(clk), .reset(reset),
         .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata),
         .sdram_clk(sdram_clk), .sdram_cs_n(sdram_cs_n), .sdram_ras_n(sdram_ras_n), .sdram_cas_n(sdram_cas_n),

@@ -82,6 +82,9 @@ IO_PORT "pad_dat[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 IO_LOC  "pad_clk[1]" J5;
 IO_PORT "pad_clk[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
 
+// (SDRAM data pins DQ8-15 aren't used: one byte per word. That keeps B2/C2, the FPGA's
+//  I2C configuration pins, free: with them in use, plus HDMI, the bitstream didn't boot
+//  from flash; see sdram.v.)
 // ---- Sipeed's SDRAM module on the 2x20 header (pins from Sipeed's LiteX example) ----
 IO_LOC  "sdram_clk" E3;
 IO_PORT "sdram_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
@@ -127,22 +130,6 @@ IO_LOC  "sdram_dq[6]" G1;
 IO_PORT "sdram_dq[6]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
 IO_LOC  "sdram_dq[7]" G2;
 IO_PORT "sdram_dq[7]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
-IO_LOC  "sdram_dq[8]" E1;
-IO_PORT "sdram_dq[8]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
-IO_LOC  "sdram_dq[9]" A1;
-IO_PORT "sdram_dq[9]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
-IO_LOC  "sdram_dq[10]" F2;
-IO_PORT "sdram_dq[10]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
-IO_LOC  "sdram_dq[11]" F1;
-IO_PORT "sdram_dq[11]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
-IO_LOC  "sdram_dq[12]" B2;
-IO_PORT "sdram_dq[12]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
-IO_LOC  "sdram_dq[13]" C2;
-IO_PORT "sdram_dq[13]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
-IO_LOC  "sdram_dq[14]" L4;
-IO_PORT "sdram_dq[14]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
-IO_LOC  "sdram_dq[15]" L3;
-IO_PORT "sdram_dq[15]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
 IO_LOC  "sdram_dqm[0]" L8;
 IO_PORT "sdram_dqm[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
 IO_LOC  "sdram_dqm[1]" L7;

@@ -67,7 +67,7 @@ module primer25k_serial (
     output wire [1:0]  sdram_ba,
     output wire [12:0] sdram_a,
     output wire [1:0]  sdram_dqm,
-    inout  wire [15:0] sdram_dq
+    inout  wire [7:0]  sdram_dq
 );
     wire        p_clk, p_cmd;
     wire        xm_req, xm_we, xm_ack;
@@ -97,7 +97,7 @@ module primer25k_serial (
     );
 
     // The memory module's plug -> the SDRAM controller -> the SDRAM module
-    sdram sdram (
+    sdram #(.DQ_BITS(8)) sdram (
         .clk(clk), .reset(reset),
         .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata),
         .sdram_clk(sdram_clk), .sdram_cs_n(sdram_cs_n), .sdram_ras_n(sdram_ras_n), .sdram_cas_n(sdram_cas_n),
