@@ -4,3 +4,4 @@ build/
 # Waveform dumps can get huge — keep them out of git
 *.vcd
 *.fst
+__pycache__/

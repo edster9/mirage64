@@ -7,18 +7,16 @@
 // which has a USB-serial bridge built in (115,200 baud, 8N1): BASIC answers
 // there, exactly as in Phase 4.
 //
-// Left out (build profile): the sound chip, the sprites, layer 0;
-// the video chip's picture isn't connected to anything, so the tools drop it.
-// What stays of the video chip: its registers and 8 KB of video memory, because
-// the kernel keeps the text screen there and the line editor reads your line
-// back from it when you press Enter (even when you typed it over serial).
+// Since then it grew into the whole machine: the video chip with both layers and
+// the sprites (its 128 KB of video memory on the SDRAM module), and since Phase 13
+// the sound chip, whose samples go out over HDMI with the picture.
 //
 // Pins (serial.cst): 50 MHz on E2, button on H11 (reset), serial on B3 (in) /
 // C3 (out), LED on L6 (the heartbeat). Sipeed's modules (since 2026-12-07):
 //   the TF card module (PMOD j5)  <- the SPI chip $D500: the SD card, in SPI mode
 //   the Game Module (PMOD j6)     <- the gamepad chip $D700: two PlayStation pads
-//   the SDRAM module (2x20 header) <- the banked RAM, through sdram.v
-//   the HDMI module (PMOD j4)     <- the video chip's picture, through hdmi.v
+//   the SDRAM module (2x20 header) <- the banked RAM and the video memory, through sdram16.v
+//   the HDMI module (PMOD j4)     <- the picture and the sound, through hdmi.v / hdmi_encode.v
 //   a USB keyboard (dock's USB-A) -> the keyboard chip $D200, through usb_keyboard.v
 //     (its D+ pin, L6, was our "heartbeat LED" until then: never a visible LED)
 //     The switches register shows the USB port: PEEK(54786) bits 0-1 = what's plugged
@@ -85,10 +83,12 @@ module primer25k_serial (
     wire [7:0] key_code;
     wire       hs_n, vs_n, de;
     wire [3:0] vr, vg, vb;
+    wire [15:0] audio_sample;
+    wire        audio_valid;
 
     system_top #(
         .VRAM_EXTERNAL(1), .VRAM_BITS(1),   // the video memory: on the SDRAM module
-        .HAS_SOUND(0),                      // (no sound out yet: HDMI audio comes later)
+        .HAS_SOUND(1),                      // the sound chip: out over HDMI (hdmi_encode.v)
         .HAS_SPRITES(1), .HAS_LAYER0(1), .HAS_PADS(1)
     ) mirage64 (
         .clk(clk), .reset(reset), .sw({usb_report, usb_type}),   // the USB port, see above
@@ -97,7 +97,7 @@ module primer25k_serial (
         .uart_rx(uart_rx), .uart_tx(uart_tx), .uart_rts_n(),     // (the bridge has no flow control)
         .key_valid(key_valid), .key_code(key_code), .key_down(key_down),   // the USB keyboard
         .sd_cs_n(sd_cs_n), .sd_sck(sd_sck), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cd_n(sd_cd_n),
-        .audio_sample(), .audio_valid(),
+        .audio_sample(audio_sample), .audio_valid(audio_valid),
         .pad_att_n(pad_att_n), .pad_clk(p_clk), .pad_cmd(p_cmd), .pad_dat(&pad_dat),   // (a pad only pulls DAT low)
         .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata),
         .vm_req(vm_req), .vm_ready(vm_ready), .vm_we(vm_we), .vm_addr(vm_addr), .vm_wdata(vm_wdata),
@@ -124,6 +124,7 @@ module primer25k_serial (
     hdmi_out hdmi (
         .clk(clk), .clk_5x(clk_5x), .reset(reset),
         .r(vr), .g(vg), .b(vb), .hsync_n(hs_n), .vsync_n(vs_n), .de(de),
+        .audio_sample(audio_sample), .audio_valid(audio_valid),
         .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n), .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n)
     );
 

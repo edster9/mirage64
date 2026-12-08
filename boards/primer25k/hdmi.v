@@ -2,9 +2,9 @@
 // Mirage 64 — HDMI out, for Sipeed's PMOD_DVI module (boards/primer25k/hdmi.v)
 // ============================================================================
 // The Mirage 64 makes a VGA-style picture: 4 bits each of red, green, blue, two
-// syncs, and DE ("display enable": 1 = a visible pixel). HDMI (strictly, its
-// older picture-only subset, DVI) sends the same information digitally, on four
-// pairs of wires:
+// syncs, and DE ("display enable": 1 = a visible pixel). HDMI sends the same
+// information digitally, on four pairs of wires (and, since Phase 13, the
+// sound too, in "data islands" in the blanking: hdmi_encode.v):
 //
 //   channel 0: blue  (and, while DE is 0, the two syncs)
 //   channel 1: green
@@ -33,59 +33,6 @@
 
 `default_nettype none
 
-// ---- One TMDS encoder (the DVI 1.0 specification's algorithm) ----------------
-module tmds_encoder (
-    input  wire       clk,
-    input  wire [7:0] d,          // the color
-    input  wire [1:0] c,          // the control bits (channel 0: {vsync, hsync})
-    input  wire       de,         // 1 = send the color, 0 = send the control bits
-    output reg  [9:0] q
-);
-    // 1. Transition-minimize: each bit is the previous one XOR (or XNOR) this one.
-    //    XNOR when the byte has many 1s: that's what keeps the changes few.
-    function [3:0] ones8(input [7:0] v);
-        ones8 = {3'd0, v[0]} + v[1] + v[2] + v[3] + v[4] + v[5] + v[6] + v[7];
-    endfunction
-    wire [3:0] n1d = ones8(d);
-    wire       use_xnor = (n1d > 4'd4) || (n1d == 4'd4 && !d[0]);
-    wire [8:0] qm;
-    assign qm[0] = d[0];
-    genvar i;
-    generate
-        for (i = 1; i < 8; i = i + 1) begin : g_qm
-            assign qm[i] = use_xnor ? ~(qm[i-1] ^ d[i]) : (qm[i-1] ^ d[i]);
-        end
-    endgenerate
-    assign qm[8] = ~use_xnor;           // (tells the receiver which one was used)
-
-    // 2. DC balance: keep a running count of (1s - 0s) sent; invert the 8 bits
-    //    when that brings the count back towards 0 (bit 9 says "inverted").
-    wire [3:0]        n1q  = ones8(qm[7:0]);
-    wire signed [4:0] diff = $signed({1'b0, n1q}) - $signed(5'd4);   // (1s - 0s) / 2
-    reg  signed [4:0] cnt;                                           // running (1s - 0s) / 2
-
-    always @(posedge clk) begin
-        if (!de) begin
-            cnt <= 5'sd0;
-            case (c)
-                2'b00:   q <= 10'b1101010100;
-                2'b01:   q <= 10'b0010101011;
-                2'b10:   q <= 10'b0101010100;
-                default: q <= 10'b1010101011;
-            endcase
-        end else if (cnt == 5'sd0 || diff == 5'sd0) begin
-            q   <= {~qm[8], qm[8], qm[8] ? qm[7:0] : ~qm[7:0]};
-            cnt <= qm[8] ? cnt + diff : cnt - diff;
-        end else if ((cnt > 5'sd0 && diff > 5'sd0) || (cnt < 5'sd0 && diff < 5'sd0)) begin
-            q   <= {1'b1, qm[8], ~qm[7:0]};
-            cnt <= cnt - diff + (qm[8] ? 5'sd1 : 5'sd0);
-        end else begin
-            q   <= {1'b0, qm[8], qm[7:0]};
-            cnt <= cnt + diff - (qm[8] ? 5'sd0 : 5'sd1);
-        end
-    end
-endmodule
-
 // ---- The whole output: 3 encoders, 4 serializers, 4 wire pairs ----------------
 module hdmi_out (
     input  wire       clk,        // the pixel clock, 25.2 MHz
@@ -93,14 +40,18 @@ module hdmi_out (
     input  wire       reset,
     input  wire [3:0] r, g, b,    // the Mirage 64's colors
     input  wire       hsync_n, vsync_n, de,
+    input  wire [15:0] audio_sample,          // the sound chip's samples (16-bit signed, mono)
+    input  wire        audio_valid,
     output wire [2:0] tmds_d_p, tmds_d_n,     // blue, green, red
     output wire       tmds_clk_p, tmds_clk_n
 );
-    // 4-bit colors to 8: repeat the bits (0 -> 0, 15 -> 255: full black to full white)
+    // The 10-bit words: the picture, the syncs, and the data islands with the
+    // sound (hdmi_encode.v). 4-bit colors become 8 there by repeating the bits.
     wire [9:0] q_b, q_g, q_r;
-    tmds_encoder enc_b (.clk(clk), .d({b, b}), .c({vsync_n, hsync_n}), .de(de), .q(q_b));
-    tmds_encoder enc_g (.clk(clk), .d({g, g}), .c(2'b00),              .de(de), .q(q_g));
-    tmds_encoder enc_r (.clk(clk), .d({r, r}), .c(2'b00),              .de(de), .q(q_r));
+    hdmi_encode enc (
+        .clk(clk), .reset(reset), .r(r), .g(g), .b(b), .hsync_n(hsync_n), .vsync_n(vsync_n), .de(de),
+        .audio_sample(audio_sample), .audio_valid(audio_valid), .q0(q_b), .q1(q_g), .q2(q_r)
+    );
 
     // The clock pair: 5 bits high, 5 low, once per pixel = the pixel clock itself
     wire [9:0] words [0:3];

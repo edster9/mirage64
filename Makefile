@@ -162,7 +162,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -227,7 +227,7 @@ APP_PRGS    := $(patsubst sw/apps/%.s,$(APPS_BUILD)/%.prg,$(wildcard sw/apps/*.s
 GAMES_BUILD := $(BUILD)/games
 GAME_PRGS   := $(patsubst sw/games/%.s,$(GAMES_BUILD)/%.prg,$(wildcard sw/games/*.s))
 DEMOS_BUILD := $(BUILD)/demos
-DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg
+DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg $(DEMOS_BUILD)/maze3d.prg
 ZORK_PRG    := $(BUILD)/zmachine/zork.prg
 MUSIC_BUILD := $(BUILD)/music
 MUSIC_SIDS  := $(patsubst sw/music/%.s,$(MUSIC_BUILD)/%.sid,$(wildcard sw/music/*.s))
@@ -255,6 +255,13 @@ $(DEMOS_BUILD)/spin3d_data.inc: sw/tools/make_spin3d_data.py
 $(DEMOS_BUILD)/spin3d.prg: sw/demos/spin3d.s $(DEMOS_BUILD)/spin3d_data.inc sw/games/game.cfg sw/include/mirage64.inc
 	ca65 -g -I sw/include -I $(DEMOS_BUILD) -l $(DEMOS_BUILD)/spin3d.lst -o $(DEMOS_BUILD)/spin3d.o $<
 	ld65 -C sw/games/game.cfg -Ln $(DEMOS_BUILD)/spin3d.lbl -o $@ $(DEMOS_BUILD)/spin3d.o
+
+$(DEMOS_BUILD)/maze3d_data.inc: sw/tools/make_maze3d_data.py
+	@mkdir -p $(DEMOS_BUILD)
+	python3 $< $@
+$(DEMOS_BUILD)/maze3d.prg: sw/demos/maze3d.s $(DEMOS_BUILD)/maze3d_data.inc sw/games/game.cfg sw/include/mirage64.inc
+	ca65 -g -I sw/include -I $(DEMOS_BUILD) -l $(DEMOS_BUILD)/maze3d.lst -o $(DEMOS_BUILD)/maze3d.o $<
+	ld65 -C sw/games/game.cfg -Ln $(DEMOS_BUILD)/maze3d.lbl -o $@ $(DEMOS_BUILD)/maze3d.o
 
 $(APPS_BUILD)/%.prg: sw/apps/%.s sw/apps/apps.cfg sw/include/mirage64.inc
 	@mkdir -p $(APPS_BUILD)
@@ -691,6 +698,14 @@ test-sdram16: check-env
 	./$(TEST)/sdram16_obj/sdram16_test
 # The board build's computer (video memory on the memory module) + sdram16 + the
 # simulated chip, whole: boots BASIC and types over serial
+# HDMI with sound (boards/primer25k/hdmi_encode.v), decoded like a receiver would
+test-hdmi: check-env
+	@mkdir -p $(TEST)/hdmi_obj
+	verilator --cc --exe --build -j 0 -O3 -Wno-fatal --top-module hdmi_encode \
+	  --Mdir $(TEST)/hdmi_obj -o hdmi_test -CFLAGS "-O2 -std=c++17" \
+	  boards/primer25k/hdmi_encode.v $(abspath sim/test/hdmi_test.cpp) > /dev/null
+	./$(TEST)/hdmi_obj/hdmi_test
+
 test-board-sys: check-env rom
 	@mkdir -p $(TEST)/board_sys_obj
 	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) -Wno-fatal --top-module board_sys_tb \
@@ -709,7 +724,7 @@ test-sound: check-env rom examples
 	./$(TEST)/sound_obj/sound_test
 
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys
+test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing
@@ -800,9 +815,9 @@ $(BOARD_BUILD)/blink%.fs: $(BOARD)/blink.v $(BOARD)/dock.cst | check-env
 	yosys -q -l $(BOARD_BUILD)/blink$*.yosys.log -p "read_verilog $(BOARD)/blink.v; chparam -set USE_PLL $* blink; synth_gowin -family gw5a -nolutram -top blink -json $(BOARD_BUILD)/blink$*.json"
 	$(PNR_BOARD) --json $(BOARD_BUILD)/blink$*.json --write $(BOARD_BUILD)/blink$*.routed.json --vopt cst=$(BOARD)/dock.cst --freq 50 -l $(BOARD_BUILD)/blink$*.pnr.log
 	gowin_pack -d $(PNR_FAMILY) -o $@ $(BOARD_BUILD)/blink$*.routed.json 2>/dev/null
-$(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/async_fifo.v $(BOARD)/sdram16.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
+$(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi_encode.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/async_fifo.v $(BOARD)/sdram16.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
 	@mkdir -p $(BOARD_BUILD)
-	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/async_fifo.v $(BOARD)/sdram16.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
+	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi_encode.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/async_fifo.v $(BOARD)/sdram16.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
 	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --vopt i2c_as_gpio --freq 25.2 -l $(BOARD_BUILD)/serial.pnr.log
 	gowin_pack -d $(PNR_FAMILY) --i2c_as_gpio -o $@ $(BOARD_BUILD)/serial.routed.json 2>/dev/null
 	@grep -E "LUT4:|BSRAM:" $(BOARD_BUILD)/serial.pnr.log | sed 's/^Info: *//'; grep "Max frequency" $(BOARD_BUILD)/serial.pnr.log | tail -1 | sed 's/^Info: *//'
