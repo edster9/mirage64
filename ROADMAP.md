@@ -430,7 +430,11 @@ Everything that can be done before the parts arrive, so the hardware day is most
   - Tests: `test-sdram16` (both memories on the simulated chip), `test-board-sys` (the board's computer + sdram16 +
     the chip: boots BASIC, PRINT 6*7). Measured: ~0.5 video bytes per clock when asked every clock (random-ish
     traffic of three streams).
-  - Flash boot with all 16 data pins (B2/C2 + i2c_as_gpio + HDMI): to check with a power cycle.
+  - Flash boot with all 16 data pins (B2/C2 + i2c_as_gpio + HDMI): **boots** (first power cycle, 2026-12-08).
+  - **BENCH** (`sw/examples/bench.s`) on the board at 25.2 MHz: CPU 25.3 MHz; writing video memory 6.0 MB/s (4.2
+    cycles a byte, the CPU's limit); reading 2.3 MB/s (SDRAM waits); plotting 143,000 pixels/s (176 cycles), lines
+    128,000 pixels/s (197 cycles). In the simulator (instant memory) only reading is faster (2.7x); plot/line change
+    2%: drawing speed is the software's, not the memory's. Comparison with the C64 and the X16: blog chapter 15.
 - (Before, 2026-12-04:) the whole machine needed ~21,600 LUTs (93%) and 60 of 56 block RAMs; the placer gave up.
   Without the sprites and layer 0 it fits (72%, 54 block RAMs) and **meets timing: 46.3 MHz after routing**
   (needs 25.2). The SID is still the biggest chip (7,640 LUTs with its voices: the shared multiplier, its operand

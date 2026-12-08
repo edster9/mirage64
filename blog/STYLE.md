@@ -90,5 +90,6 @@ cover: images/01-color-bars.png
 | 12 | `12-day-5-two-megabytes.md` | Sat 5 Dec, afternoon/evening | 11.5: banked RAM on the SDRAM module | Two megabytes, OK |
 | 13 | `13-day-6-three-modules.md` | Mon 7 Dec, afternoon | 11.5: SD card, gamepad, HDMI, USB keyboard, flash boot | A card, a pad, a picture, a keyboard, and no PC |
 | 14 | `14-day-7-waiting-for-memory.md` | Tue 8 Dec, morning | 11.5: the video memory in the SDRAM | Teaching the video chip to wait |
+| 15 | `15-day-7-where-we-stand.md` | Tue 8 Dec, later | 11.5: comparison with the C64 and the X16, a benchmark | Where we stand |
 
 From now on, each working day adds a post (or more) to this list.
