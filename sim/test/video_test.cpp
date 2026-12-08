@@ -271,7 +271,11 @@ static void CheckFrame(Machine& m, const std::string& what) {
 
 int main(int argc, char** argv) {
     Machine m(argc, argv);
-    std::printf("Video chip:\n");
+    // --stress: the same tests with a slow, busy video memory (as the SDRAM on the board)
+    bool stress = false;
+    for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--stress") stress = true;
+    m.SetVramStress(stress);
+    std::printf(stress ? "Video chip, with a slow and busy video memory (--stress):\n" : "Video chip:\n");
     Boot(m);
     const MonitorStatus st = m.Monitor().Status();
     Check(st.state == MonitorStatus::Locked && m.Monitor().Width() == 640 && m.Monitor().Height() == 480,

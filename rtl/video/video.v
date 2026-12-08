@@ -106,16 +106,19 @@ module video #(
     input  wire       re,        // commit a CPU read (one CPU cycle after it; see system_top) ...
     input  wire [5:0] re_addr,   // ... of this register
     input  wire       we,        // the CPU writes this chip in this (enabled) cycle
+    input  wire       rd,        // the CPU reads this chip in this cycle (to make it wait: hold)
     input  wire [7:0] din,
     output reg  [7:0] dout,
+    output wire       hold,      // 1 = the CPU's next cycle must wait (a data port isn't ready)
 
     input  wire [2:0] sw,        // board switches: which test pattern
 
     output wire       irq,       // interrupt request (to the IRQ line)
 
     // ---- The video memory bus (to vram.v on the motherboard; SDRAM on the board).
-    //      "Request now, data valid later": see vram.v.
+    //      "Ask now (if ready), answer later, in order": see vram.v.
     output wire        vram_req,
+    input  wire        vram_ready,
     output wire        vram_we,
     output wire [16:0] vram_addr,
     output wire [7:0]  vram_wdata,
@@ -258,9 +261,10 @@ module video #(
     wire [3:0]  p0_step, p1_step;
     wire [7:0]  p0_data, p1_data, p0_wdata, p1_wdata;
     wire        p0_want, p1_want, p0_we, p1_we;
-    wire        p0_grant = p0_want & ~p1_want;   // port 1 (the kernel) goes first
-    wire        p1_grant = p1_want;
+    wire        p0_grant, p1_grant;
+    wire        oq_space;                        // room to remember one more reader (below)
     wire        p0_done, p1_done;
+    wire        p0_full, p1_full, p0_valid, p1_valid;
     wire [7:0]  rd_value;                        // the finished read's byte (for whichever port)
 
     video_port port0 (
@@ -269,7 +273,8 @@ module video #(
         .wr_data (we && addr == 6'd3), .rd_data (re && re_addr == 6'd3), .din (din),
         .addr (p0_addr), .step_code (p0_step), .data0 (p0_data),
         .want (p0_want), .op_we (p0_we), .op_addr (p0_op_addr), .op_wdata (p0_wdata),
-        .grant (p0_grant), .rd_done (p0_done), .rd_value (rd_value)
+        .grant (p0_grant), .rd_done (p0_done), .rd_value (rd_value),
+        .full (p0_full), .valid (p0_valid)
     );
 
     video_port port1 (
@@ -278,15 +283,22 @@ module video #(
         .wr_data (we && addr == 6'd7), .rd_data (re && re_addr == 6'd7), .din (din),
         .addr (p1_addr), .step_code (p1_step), .data0 (p1_data),
         .want (p1_want), .op_we (p1_we), .op_addr (p1_op_addr), .op_wdata (p1_wdata),
-        .grant (p1_grant), .rd_done (p1_done), .rd_value (rd_value)
+        .grant (p1_grant), .rd_done (p1_done), .rd_value (rd_value),
+        .full (p1_full), .valid (p1_valid)
     );
 
-    // The operation chosen this clock (at most one port's)
-    wire        op_valid    = p0_want | p1_want;
-    wire        op_we       = p1_grant ? p1_we : p0_we;
-    wire [16:0] op_addr     = p1_grant ? p1_op_addr : p0_op_addr;
-    wire [7:0]  op_wdata    = p1_grant ? p1_wdata : p0_wdata;
+    // The operation chosen this clock (at most one port's: port 1, the kernel, first).
+    // Inside the chip it is always done at once; in video memory, when the memory
+    // is ready for it (and, for a read, there is room to remember who asked).
+    wire        op_we       = p1_want ? p1_we : p0_we;
+    wire [16:0] op_addr     = p1_want ? p1_op_addr : p0_op_addr;
+    wire [7:0]  op_wdata    = p1_want ? p1_wdata : p0_wdata;
     wire        op_internal = (op_addr[16:13] == 4'hF);      // $1E000-$1FFFF: inside the chip
+    wire        mem_ok      = vram_ready & ~reset;            // (nothing goes to video memory in reset)
+    wire        op_go       = (p0_want | p1_want) & (op_internal | (mem_ok & (op_we | oq_space)));
+    wire        op_valid    = op_go;                         // the operation is done this clock
+    assign      p1_grant    = op_go & p1_want;
+    assign      p0_grant    = op_go & ~p1_want;
     wire        op_font     = (op_addr[16:12] == 5'h1E);     // $1E000-$1EFFF
     wire        op_pal      = (op_addr[16:9]  == 8'hF8);     // $1F000-$1F1FF
     wire        op_spr      = (op_addr[16:9]  == 8'hFC);     // $1F800-$1F9FF
@@ -304,22 +316,51 @@ module video #(
     reg  [1:0]  rot;                                     // video memory: the three take turns
     always @(posedge clk) rot <= (rot == 2'd2) ? 2'd0 : rot + 2'd1;
 
-    wire        cpu_vram  = op_valid & ~op_internal;
-    // Who goes first this clock: rot 0: layer 1, layer 0, sprites; 1: layer 0, sprites,
-    // layer 1; 2: sprites, layer 1, layer 0. (A fixed order would starve the last one.)
-    wire        free      = ~cpu_vram;
-    wire        l1_vgrant = free & l1_vreq & ((rot == 2'd0) | ((rot == 2'd1) & ~l0_vreq & ~spr_vreq) | ((rot == 2'd2) & ~spr_vreq));
-    wire        l0_vgrant = free & l0_vreq & ((rot == 2'd1) | ((rot == 2'd2) & ~spr_vreq & ~l1_vreq) | ((rot == 2'd0) & ~l1_vreq));
-    wire        spr_vgrant = free & spr_vreq & ~l1_vgrant & ~l0_vgrant;
-    assign      vram_req   = cpu_vram | l0_vreq | l1_vreq | spr_vreq;
+    // The CPU's ports go first. Then the layers and the sprites take turns: rot 0:
+    // layer 1, layer 0, sprites; 1: layer 0, sprites, layer 1; 2: sprites, layer 1,
+    // layer 0. (A fixed order would starve the last one.) The one picked is what
+    // video memory sees; it is TAKEN (granted) only when the memory is ready.
+    wire        cpu_vram  = (p0_want | p1_want) & ~op_internal;   // the CPU wants video memory
+    wire        free      = ~cpu_vram & oq_space;
+    wire        l1_pick   = free & l1_vreq & ((rot == 2'd0) | ((rot == 2'd1) & ~l0_vreq & ~spr_vreq) | ((rot == 2'd2) & ~spr_vreq));
+    wire        l0_pick   = free & l0_vreq & ((rot == 2'd1) | ((rot == 2'd2) & ~spr_vreq & ~l1_vreq) | ((rot == 2'd0) & ~l1_vreq));
+    wire        spr_pick  = free & spr_vreq & ~l1_pick & ~l0_pick;
+    wire        l1_vgrant = l1_pick & mem_ok;
+    wire        l0_vgrant = l0_pick & mem_ok;
+    wire        spr_vgrant = spr_pick & mem_ok;
+    assign      vram_req   = ((cpu_vram & (op_we | oq_space)) | l1_pick | l0_pick | spr_pick) & ~reset;
     assign      vram_we    = cpu_vram & op_we;
-    assign      vram_addr  = cpu_vram ? op_addr : l1_vgrant ? l1_vaddr : l0_vgrant ? l0_vaddr : spr_vaddr;
+    assign      vram_addr  = cpu_vram ? op_addr : l1_pick ? l1_vaddr : l0_pick ? l0_vaddr : spr_vaddr;
     assign      vram_wdata = op_wdata;
 
-    // Whose read is coming back next clock: a layer (it knows itself), port 0, port 1
-    localparam [1:0] OWN_LAYER = 2'd0, OWN_P0 = 2'd1, OWN_P1 = 2'd2;
-    reg [1:0] rd_owner;
-    always @(posedge clk) rd_owner <= !cpu_vram ? OWN_LAYER : p1_grant ? OWN_P1 : OWN_P0;
+    // Who asked: every read video memory takes goes into this queue; the answers
+    // come back in the same order, so the front of the queue says whose byte it is.
+    localparam [2:0] OWN_L0 = 3'd0, OWN_L1 = 3'd1, OWN_SPR = 3'd2, OWN_P0 = 3'd3, OWN_P1 = 3'd4;
+    // The queue is NOT cleared by a reset: video memory still answers what it took
+    // before. A reset notes how many answers are due (oq_drop) and drops them as
+    // they come; the readers start afresh.
+    reg  [2:0] oq [0:31];
+    reg  [4:0] oq_wp, oq_rp;
+    reg  [5:0] oq_cnt, oq_drop;
+    initial begin oq_wp = 5'd0; oq_rp = 5'd0; oq_cnt = 6'd0; oq_drop = 6'd0; end
+    assign     oq_space = (oq_cnt < 6'd31);
+    wire       rd_taken = vram_req & vram_ready & ~vram_we;
+    wire [2:0] owner_in = cpu_vram ? (p1_want ? OWN_P1 : OWN_P0) : l1_pick ? OWN_L1 : l0_pick ? OWN_L0 : OWN_SPR;
+    wire [2:0] owner    = oq[oq_rp];
+    always @(posedge clk) begin
+        if (rd_taken) begin
+            oq[oq_wp] <= owner_in;
+            oq_wp <= oq_wp + 5'd1;
+        end
+        if (vram_rvalid) oq_rp <= oq_rp + 5'd1;
+        oq_cnt <= oq_cnt + {5'd0, rd_taken} - {5'd0, vram_rvalid};
+        if (reset)                           oq_drop <= oq_cnt - {5'd0, vram_rvalid};
+        else if (vram_rvalid && oq_drop != 0) oq_drop <= oq_drop - 6'd1;
+    end
+    wire ans        = vram_rvalid & (oq_drop == 6'd0) & ~reset;   // an answer for a reader
+    wire l0_vvalid  = ans & (owner == OWN_L0);
+    wire l1_vvalid  = ans & (owner == OWN_L1);
+    wire spr_vvalid = ans & (owner == OWN_SPR);
 
     // (The memory itself, vram.v, sits next to this chip on the motherboard.)
 
@@ -379,8 +420,15 @@ module video #(
                            (int_kind == 3'd2) ? {4'd0, pal_cpu_q[12:9]} :
                            (int_kind == 3'd4) ? spr_cpu_q : 8'd0;
     assign rd_value = int_rd_valid ? int_value : vram_rdata;
-    assign p0_done  = (int_rd_valid & ~int_rd_p1) | (vram_rvalid & rd_owner == OWN_P0);
-    assign p1_done  = (int_rd_valid &  int_rd_p1) | (vram_rvalid & rd_owner == OWN_P1);
+    assign p0_done  = (int_rd_valid & ~int_rd_p1) | (ans & owner == OWN_P0);
+    assign p1_done  = (int_rd_valid &  int_rd_p1) | (ans & owner == OWN_P1);
+
+    // ---- The CPU waits (like a read from the banked RAM, xmem.v): a DATA read
+    // whose byte hasn't arrived yet, or a write when two are already waiting,
+    // ends normally; then the CPU's NEXT cycle waits until the port is ready, and
+    // a read's byte is put where the CPU will take it (dout) as it arrives.
+    reg  p0_rdwait, p1_rdwait;
+    assign hold = p0_rdwait | p1_rdwait | p0_full | p1_full;
 
     // Register reads (registered, like RAM: valid one CPU cycle later)
     always @(posedge clk) begin
@@ -421,6 +469,12 @@ module video #(
                 default: dout <= 8'd0;
             endcase
         end
+        // a DATA read whose byte wasn't there yet: wait for it (see `hold`)
+        if (en && rd && addr == 6'd3 && !p0_valid) p0_rdwait <= 1'b1;
+        if (en && rd && addr == 6'd7 && !p1_valid) p1_rdwait <= 1'b1;
+        if (p0_rdwait && p0_valid) begin dout <= p0_data; p0_rdwait <= 1'b0; end
+        if (p1_rdwait && p1_valid) begin dout <= p1_data; p1_rdwait <= 1'b0; end
+        if (reset) begin p0_rdwait <= 1'b0; p1_rdwait <= 1'b0; end
     end
 
     // ========================================================================
@@ -436,7 +490,7 @@ module video #(
         .hscroll (l_hscroll[0]), .vscroll (l_vscroll[0]), .bmp_pal (l_bmppal[0]),
         .cursor_on (1'b0), .cur_x (cur_x), .cur_y (cur_y), .cur_under (cur_under),
         .start (start), .line (next_line[8:0]),
-        .vreq (l0_vreq), .vaddr (l0_vaddr), .vgrant (l0_vgrant), .vdata (vram_rdata),
+        .vreq (l0_vreq), .vaddr (l0_vaddr), .vgrant (l0_vgrant), .vvalid (l0_vvalid), .vdata (vram_rdata),
         .freq (l0_freq), .faddr (l0_faddr), .fgrant (l0_fgrant), .fdata (font_q),
         .rd_addr ({beam_y[0], l_config[0][4] ? {1'b0, beam_x[9:1]} : beam_x}), .rd_q (l0_q)
     );
@@ -447,7 +501,7 @@ module video #(
         .hscroll (l_hscroll[1]), .vscroll (l_vscroll[1]), .bmp_pal (l_bmppal[1]),
         .cursor_on (cursor_vis), .cur_x (cur_x), .cur_y (cur_y), .cur_under (cur_under),
         .start (start), .line (next_line[8:0]),
-        .vreq (l1_vreq), .vaddr (l1_vaddr), .vgrant (l1_vgrant), .vdata (vram_rdata),
+        .vreq (l1_vreq), .vaddr (l1_vaddr), .vgrant (l1_vgrant), .vvalid (l1_vvalid), .vdata (vram_rdata),
         .freq (l1_freq), .faddr (l1_faddr), .fgrant (l1_fgrant), .fdata (font_q),
         .rd_addr ({beam_y[0], l_config[1][4] ? {1'b0, beam_x[9:1]} : beam_x}), .rd_q (l1_q)
     );
@@ -462,7 +516,7 @@ module video #(
         .enable (spr_ctrl[0]), .double (spr_ctrl[1]),
         .start (start), .line (next_line[8:0]),
         .cpu_en (int_go & op_spr), .cpu_we (int_go & op_we & op_spr), .cpu_addr (op_addr[8:0]), .cpu_wdata (op_wdata), .cpu_rdata (spr_cpu_q),
-        .vreq (spr_vreq), .vaddr (spr_vaddr), .vgrant (spr_vgrant), .vdata (vram_rdata),
+        .vreq (spr_vreq), .vaddr (spr_vaddr), .vgrant (spr_vgrant), .vvalid (spr_vvalid), .vdata (vram_rdata),
         .disp_buf (beam_y[0]), .disp_x (spr_ctrl[1] ? {1'b0, beam_x[9:1]} : beam_x),
         .disp_clear (active && (!spr_ctrl[1] || beam_x[0])), .disp_q (spr_q),
         .frame_end (vsync_hit), .collided (spr_coll), .meeting (spr_meeting)

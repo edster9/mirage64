@@ -58,7 +58,8 @@ module primer25k_serial (
     output wire [1:0] pad_cmd,
     input  wire [1:0] pad_dat,
 
-    // Sipeed's SDRAM module on the 2x20 header: the banked RAM (2 MB of its 32)
+    // Sipeed's SDRAM module on the 2x20 header: the video memory (128 KB) and the banked
+    // RAM (2 MB), through sdram16.v at 50.4 MHz
     output wire        sdram_clk,
     output wire        sdram_cs_n,
     output wire        sdram_ras_n,
@@ -67,14 +68,18 @@ module primer25k_serial (
     output wire [1:0]  sdram_ba,
     output wire [12:0] sdram_a,
     output wire [1:0]  sdram_dqm,
-    inout  wire [7:0]  sdram_dq
+    inout  wire [15:0] sdram_dq
 );
     wire        p_clk, p_cmd;
     wire        xm_req, xm_we, xm_ack;
     wire [23:0] xm_addr;
     wire [7:0]  xm_wdata, xm_rdata;
-    wire clk, clk_5x, clk_usb, reset;
-    primer25k_clock clocks (.clk50(clk50), .btn_reset(btn_reset), .clk(clk), .clk_5x(clk_5x), .clk_usb(clk_usb), .reset(reset));
+    wire        vm_req, vm_ready, vm_we, vm_rvalid;
+    wire [16:0] vm_addr;
+    wire [7:0]  vm_wdata, vm_rdata;
+    wire clk, clk_5x, clk_usb, clk_2x, reset;
+    primer25k_clock clocks (.clk50(clk50), .btn_reset(btn_reset), .clk(clk), .clk_5x(clk_5x), .clk_usb(clk_usb),
+                            .clk_2x(clk_2x), .reset(reset));
     wire       key_valid, key_down, usb_report;
     wire [1:0] usb_type;
     wire [7:0] key_code;
@@ -82,8 +87,9 @@ module primer25k_serial (
     wire [3:0] vr, vg, vb;
 
     system_top #(
-        .VRAM_BITS(13),            // 8 KB: the text screen (32 rows x 256 bytes)
-        .HAS_SOUND(0), .HAS_SPRITES(0), .HAS_LAYER0(0), .HAS_PADS(1)
+        .VRAM_EXTERNAL(1), .VRAM_BITS(1),   // the video memory: on the SDRAM module
+        .HAS_SOUND(0),                      // (no sound out yet: HDMI audio comes later)
+        .HAS_SPRITES(1), .HAS_LAYER0(1), .HAS_PADS(1)
     ) mirage64 (
         .clk(clk), .reset(reset), .sw({usb_report, usb_type}),   // the USB port, see above
         .led(), .leds(),
@@ -93,12 +99,16 @@ module primer25k_serial (
         .sd_cs_n(sd_cs_n), .sd_sck(sd_sck), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cd_n(sd_cd_n),
         .audio_sample(), .audio_valid(),
         .pad_att_n(pad_att_n), .pad_clk(p_clk), .pad_cmd(p_cmd), .pad_dat(&pad_dat),   // (a pad only pulls DAT low)
-        .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata)
+        .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata),
+        .vm_req(vm_req), .vm_ready(vm_ready), .vm_we(vm_we), .vm_addr(vm_addr), .vm_wdata(vm_wdata),
+        .vm_rdata(vm_rdata), .vm_rvalid(vm_rvalid)
     );
 
-    // The memory module's plug -> the SDRAM controller -> the SDRAM module
-    sdram #(.DQ_BITS(8)) sdram (
-        .clk(clk), .reset(reset),
+    // The memory module: video memory + banked RAM -> the SDRAM controller -> the SDRAM module
+    sdram16 sdram (
+        .clk(clk), .clk2(clk_2x), .reset(reset),
+        .vm_req(vm_req), .vm_ready(vm_ready), .vm_we(vm_we), .vm_addr(vm_addr), .vm_wdata(vm_wdata),
+        .vm_rdata(vm_rdata), .vm_rvalid(vm_rvalid),
         .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata),
         .sdram_clk(sdram_clk), .sdram_cs_n(sdram_cs_n), .sdram_ras_n(sdram_ras_n), .sdram_cas_n(sdram_cas_n),
         .sdram_we_n(sdram_we_n), .sdram_ba(sdram_ba), .sdram_a(sdram_a), .sdram_dqm(sdram_dqm), .sdram_dq(sdram_dq)

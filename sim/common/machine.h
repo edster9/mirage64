@@ -276,6 +276,10 @@ public:
     // 4 BASIC ROM, 5 video, 6 keyboard, 7 nothing), and clocks the video memory was busy.
     uint64_t ChipActivity(int src) const { return chip_activity_[src & 15]; }
     uint64_t VramBusy() const { return vram_busy_; }
+    // Tests: make the simulated video memory slow and busy (rtl/video/vram.v): it says
+    // "not now" at random and answers reads 1-16 clocks late, still in order. The
+    // picture must not change.
+    void SetVramStress(bool on) { root_->system_top__DOT__vram__DOT__stress = on; }
     uint64_t Instructions() const { return instructions_; }
     uint16_t InstrPc() const { return instr_pc_; }    // instruction now executing
     uint8_t CpuSpeed() const { return root_->system_top__DOT__cpu_speed; }

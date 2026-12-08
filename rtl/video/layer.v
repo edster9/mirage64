@@ -26,14 +26,22 @@
 //   tile number bits 9..8, bit 2 flip sideways, bit 3 flip upside down, bits
 //   7..4 palette offset (2/4-bit pixels: color = offset * 16 + pixel).
 //
-// How a line is made, in groups of 8 pixels:
-//   FETCH  ask video memory for the group's bytes (map entry, then the tile's
-//          bytes for this row; or the bitmap's bytes), one request per clock.
-//          A byte asked for on one clock arrives on the next (vram.v).
-//   EMIT   turn the group into 8 palette indices, one per clock, into the line
-//          buffer. While one group is emitted, the next is fetched.
-// Video memory is shared (the CPU's ports, the other layer): a layer only gets
-// the clocks nobody else uses. A line has 800 clocks; see lesson 10b for what fits.
+// How a line is made, in GROUPS of 8 pixels. Video memory answers LATE (any
+// number of clocks after a request, in order: vram.v), so fetching is split in
+// two, and both run ahead of the pixels:
+//   MAP    (tiles, text) asks for the map entries, a few tiles ahead, into a
+//          small queue.
+//   DATA   takes the next map entry and asks for the group's bytes (the tile's
+//          bytes for this row; or the bitmap's bytes; TEXT: one font byte,
+//          from inside the chip). Up to 4 groups can be on their way at once.
+//   EMIT   turns the oldest complete group into 8 palette indices, one per
+//          clock, into the line buffer.
+// Every request to video memory gets a TAG in a little queue ("map byte low",
+// "data byte k of group slot s"); answers come back in the same order, so the
+// tag at the front of the queue says where each arriving byte belongs.
+// Video memory is shared (the CPU's ports, the other layer, the sprites): a
+// layer only gets the turns nobody else uses. A line has 800 clocks; see
+// lesson 10b for what fits.
 // ============================================================================
 
 `default_nettype none
@@ -66,13 +74,14 @@ module layer #(
     // Video memory (through the arbiter in video.v)
     output wire        vreq,
     output wire [16:0] vaddr,
-    input  wire        vgrant,       // our request is done this clock; the byte comes on the next
+    input  wire        vgrant,       // our request was taken on this clock
+    input  wire        vvalid,       // a byte of ours arrives (vdata), oldest request first
     input  wire [7:0]  vdata,
 
     // The font (TEXT mode; inside the chip, shared with the other layer)
     output wire        freq,
     output wire [11:0] faddr,
-    input  wire        fgrant,
+    input  wire        fgrant,       // granted: the byte comes on the next clock
     input  wire [7:0]  fdata,
 
     // The picture reads the line buffer: {buffer, pixel}
@@ -81,7 +90,10 @@ module layer #(
 );
 
     localparam [1:0] M_OFF = 2'd0, M_TEXT = 2'd1, M_TILE = 2'd2, M_BMP = 2'd3;
-    localparam [1:0] S_MAP0 = 2'd0, S_MAP1 = 2'd1, S_DATA = 2'd2, S_ASKED = 2'd3;
+    // The data fetcher's steps
+    localparam [1:0] B_SETUP = 2'd0, B_ISSUE = 2'd1, B_FONT = 2'd2, B_IDLE = 2'd3;
+    // Tag kinds
+    localparam [1:0] T_MAPLO = 2'd0, T_MAPHI = 2'd1, T_DATA = 2'd2;
 
     // ---- The line buffer: two lines of 640 pixels (one drawn, one shown) -----
     reg [7:0] lb [0:2047];
@@ -95,45 +107,66 @@ module layer #(
     reg [16:0] l_rowaddr;        // the map row's address (tiles, text)
     reg [7:0]  l_colmask;        // map width - 1
     reg [3:0]  l_trow_max;       // 7 or 15
-    reg [7:0]  col;              // the map column being fetched
-    reg        half;             // 16-wide tiles: the right half
-    reg [7:0]  groups_left;      // groups still to fetch
+    reg        l_on;             // this line is still being made
     reg [9:0]  px;               // the next pixel to write
-    reg [6:0]  text_col;             // TEXT: the cell being loaded (its screen column)
+    reg [6:0]  text_col;         // TEXT: the cell being emitted (its screen column)
 
-    // ---- Fetching a group ---------------------------------------------------
-    reg        f_on;             // still groups to fetch on this line
-    reg [1:0]  f_step;           // what to ask for next (S_*)
-    reg [2:0]  f_k;              // which data byte
-    reg [7:0]  g_m0, g_m1;       // the map entry
-    reg [63:0] g_data;           // the pixel bytes, the leftmost in bits 63..56
-    reg [1:0]  g_gotm;           // map bytes arrived
-    reg [3:0]  g_gotd;           // data bytes arrived
-    reg        v_pend;           // a video memory byte arrives this clock ...
-    reg [3:0]  v_slot;           // ... for: 0 map lo, 1 map hi, 8+k data byte k
-    reg        f_pend;           // a font byte arrives this clock
+    wire [3:0] nbytes = 4'd1 << l_depth;               // bytes per 8 pixels: 1, 2, 4, 8
 
-    wire [3:0] nbytes   = 4'd1 << l_depth;               // bytes per 8 pixels: 1, 2, 4, 8
-    wire       maps_in  = (g_gotm == 2'b11);
-    wire       g_done   = (f_step == S_ASKED) && !v_pend && !f_pend &&
-                          ((l_mode == M_BMP) || maps_in) &&
-                          ((l_mode == M_TEXT) ? (g_gotd == 4'd1) : (g_gotd == nbytes));
+    // ---- The tags of our requests on their way (answers come back in order) ---
+    // tag = {kind[1:0], slot[1:0], k[2:0]}
+    reg [6:0]  tq [0:7];
+    reg [2:0]  tq_wp, tq_rp;
+    reg [3:0]  tq_cnt;            // requests on their way (ours, including a line's leftovers)
+    reg [3:0]  drop;              // answers still due from an earlier line: thrown away
+    wire       tq_space = (tq_cnt < 4'd8);
+    wire [6:0] tq_head = tq[tq_rp];
 
-    // Where the tile's bytes for this row are
-    wire       hflip    = g_m1[2];
-    wire       half_eff = l_tw16 & (half ^ hflip);
-    // (Addresses are worked out in registers, once: the map entry's when the column
-    // changes, the tile row's when the map entry arrives. As plain wires they would be
-    // recalculated on every clock, which costs the simulation dearly: lesson 9.)
-    reg  [16:0] map_addr;        // this column's map entry
-    reg  [16:0] row_addr;        // TILES: the tile's bytes for this pixel row; BITMAP: the group's
-    wire [16:0] data_addr = row_addr + ((l_mode == M_TILE && half_eff) ? {13'd0, nbytes} : 17'd0) + {14'd0, f_k};
+    // ---- MAP: the map entries, fetched ahead --------------------------------
+    reg [15:0] mq [0:3];          // {byte 1, byte 0}
+    reg [1:0]  mq_wp, mq_rp;      // where the next arriving entry goes / the oldest
+    reg [2:0]  mq_full;           // entries complete
+    reg [2:0]  mq_used;           // entries asked for or complete (not yet used up)
+    reg [7:0]  a_left;            // map entries still to ask for on this line
+    reg        a_hi;              // the next byte to ask for is the entry's high byte
+    reg [7:0]  a_col;             // the map column being asked for
+    reg [16:0] a_addr;            // its address (low byte)
+    wire       a_want = (a_left != 8'd0) && (a_hi || mq_used < 3'd4);
 
-    wire want_data = (f_step == S_DATA) && (l_mode != M_TEXT) && ((l_mode == M_BMP) || maps_in);
-    assign vreq  = ENABLE && f_on && !g_done && ((f_step == S_MAP0) || (f_step == S_MAP1) || want_data);
-    assign vaddr = (f_step == S_MAP0) ? map_addr : (f_step == S_MAP1) ? {map_addr[16:1], 1'b1} : data_addr;
-    assign freq  = ENABLE && f_on && !g_done && (l_mode == M_TEXT) && (f_step == S_DATA) && g_gotm[0];
-    assign faddr = {g_m0, l_trow};
+    // ---- DATA: groups on their way (4 slots) -----------------------------------
+    reg [63:0] g_data [0:3];      // the pixel bytes, the leftmost in bits 63..56
+    reg [7:0]  g_col  [0:3];      // TEXT: colors; else: palette offset in bits 7..4
+    reg        g_flip [0:3];      // TILES: flipped sideways
+    reg [3:0]  g_got  [0:3];      // bytes arrived
+    reg [1:0]  g_wp, g_rp;        // the slot being asked for / the oldest
+    reg [2:0]  g_used;            // slots in use
+    reg [1:0]  b_step;
+    reg [2:0]  b_k;               // which data byte is next
+    reg [7:0]  b_left;            // groups still to ask for
+    reg        b_half;            // 16-wide tiles: the right half
+    reg [16:0] b_addr;            // this group's first byte
+    reg [16:0] bmp_addr;          // BITMAP: the next group's first byte
+    reg [1:0]  f_slot;            // TEXT: the group a font byte is for
+    reg        f_pend;            // a font byte arrives this clock
+
+    wire [15:0] mq_head = mq[mq_rp];
+    wire        b_issue = (b_step == B_ISSUE) && tq_space;
+    wire        a_ask   = !b_issue && a_want && tq_space;
+    assign vreq  = ENABLE && l_on && (b_issue || a_ask);
+    assign vaddr = b_issue ? (b_addr + {14'd0, b_k}) : (a_addr | {16'd0, a_hi});
+    assign freq  = ENABLE && l_on && (b_step == B_FONT);
+    assign faddr = {mq_head[7:0], l_trow};
+
+    // ---- This clock's events (each counter below changes in one place) ---------
+    wire       ret_live  = vvalid && (drop == 4'd0);
+    wire       ret_maphi = ret_live && (tq_head[6:5] == T_MAPHI);
+    wire       a_grant   = vgrant && !b_issue;            // a map byte was asked for
+    wire       a_lo      = a_grant && !a_hi;              // ... the first of an entry: reserve its place
+    wire       d_grant   = vgrant && b_issue;             // a data byte was asked for
+    wire       b_take    = (b_step == B_SETUP) && l_on && (g_used < 3'd4) &&
+                           ((l_mode == M_BMP) || (mq_full != 3'd0));
+    wire       b_end     = (d_grant && ({1'b0, b_k} == nbytes - 4'd1)) || fgrant;   // the group is asked for
+    wire       b_pop     = b_end && (l_mode != M_BMP) && !(l_tw16 && !b_half);   // its map entry is used up
 
     // ---- Emitting a group -----------------------------------------------------
     reg        e_on;
@@ -170,11 +203,13 @@ module layer #(
     endfunction
 
     wire [9:0] last_px   = l_hscale ? 10'd319 : 10'd639;
-    wire       load      = g_done && (!e_on || e_cnt == 4'd1);
+    wire [3:0] g_need    = (l_mode == M_TEXT) ? 4'd1 : nbytes;
+    wire       g_ready   = (g_used != 3'd0) && (g_got[g_rp] == g_need);
+    wire       load      = l_on && g_ready && (!e_on || e_cnt == 4'd1);
     wire       cursor_at = (l_mode == M_TEXT) && cursor_on && (text_col == cur_x) && (l_srow == cur_y) &&
                            (!cur_under || l_trow >= 4'd14);
 
-    // (Temporaries "=" below: worked out only on the clock that starts a line.)
+    // (Temporaries "=" below: worked out only on the clocks that use them.)
     reg [8:0]  sy;
     reg [11:0] src_y;
     reg [3:0]  mw_log, h_log;
@@ -182,65 +217,114 @@ module layer #(
     reg [12:0] h_size;           // (bit 12: a 4096-pixel map, masked by all 12 bits)
     /* verilator lint_on UNUSEDSIGNAL */
     reg [16:0] bmp_row;
-    reg        th16;
+    reg        th16, tw16_v;
     reg [2:0]  rb_log, tb_log;
     reg [9:0]  idx10;
     reg [3:0]  trow_v;
     /* verilator lint_off UNUSEDSIGNAL */
     reg [26:0] tile_off;         // (bits above 16 wrap away)
     /* verilator lint_on UNUSEDSIGNAL */
-    reg [7:0]  next_col, col_v;
+    reg [7:0]  next_col, col_v, groups_v;
     reg [16:0] rowaddr_v;
+    reg        hflip_v, half_eff;
+    reg        a_done_v;
 
     // Only on clocks where something can change (speed pass): a byte arriving or
-    // asked for, a group being fetched or emitted, a new line, a reset. On the
-    // other clocks (an off layer; a layer that has finished its line) every
-    // register keeps its value, so skipping the block is the same hardware: the
-    // simulation just doesn't walk through it. (It works because Verilator keeps the
-    // block in one piece: -fno-split, see the Makefile.)
-    wire active_now = v_pend | f_pend | vgrant | fgrant | e_on | f_on | start | reset;
+    // asked for, a line being made, a new line, a reset. On the other clocks (an
+    // off layer; a layer that has finished its line) every register keeps its
+    // value, so skipping the block is the same hardware: the simulation just
+    // doesn't walk through it. (It works because Verilator keeps the block in one
+    // piece: -fno-split, see the Makefile.)
+    wire active_now = vvalid | f_pend | vgrant | fgrant | e_on | l_on | start | reset;
     always @(posedge clk) if (ENABLE && active_now) begin
-        // ---- A byte arrives -------------------------------------------------
-        if (v_pend) begin
-            case (v_slot)
-                4'd0: begin g_m0 <= vdata; g_gotm[0] <= 1'b1; end
-                4'd1: begin
-                    g_m1 <= vdata;
-                    g_gotm[1] <= 1'b1;
-                    // the tile's bytes for this row: TILEBASE + number x tile size + row x row size
-                    idx10    = {vdata[1:0], g_m0};
-                    trow_v   = vdata[3] ? (l_trow_max - l_trow) : l_trow;
-                    rb_log   = {1'b0, l_depth} + {2'b0, l_tw16};
-                    tb_log   = rb_log + (l_th16 ? 3'd4 : 3'd3);
-                    tile_off = {17'd0, idx10} << tb_log;
-                    row_addr <= {tilebase, 9'd0} + tile_off[16:0] + ({13'd0, trow_v} << rb_log);
+        // ---- A byte arrives: the oldest tag says where it goes ------------------
+        if (vvalid) begin
+            tq_rp <= tq_rp + 3'd1;
+            if (drop != 4'd0) drop <= drop - 4'd1;       // a leftover from an earlier line
+        end
+        if (ret_live) begin
+            case (tq_head[6:5])
+                T_MAPLO: mq[mq_wp][7:0] <= vdata;
+                T_MAPHI: begin
+                    mq[mq_wp][15:8] <= vdata;
+                    mq_wp <= mq_wp + 2'd1;
                 end
                 default: begin
-                    g_data[63 - 8 * v_slot[2:0] -: 8] <= vdata;
-                    g_gotd <= g_gotd + 4'd1;
+                    g_data[tq_head[4:3]][63 - 8 * tq_head[2:0] -: 8] <= vdata;
+                    g_got[tq_head[4:3]] <= g_got[tq_head[4:3]] + 4'd1;
                 end
             endcase
         end
         if (f_pend) begin
-            g_data[63:56] <= fdata;
-            g_gotd <= 4'd1;
+            g_data[f_slot][63:56] <= fdata;
+            g_got[f_slot] <= 4'd1;
         end
-        v_pend <= vgrant;
         f_pend <= fgrant;
 
-        // ---- Asked: step on -------------------------------------------------
-        if (vgrant) begin
-            case (f_step)
-                S_MAP0: begin v_slot <= 4'd0; f_step <= S_MAP1; end
-                S_MAP1: begin v_slot <= 4'd1; f_step <= S_DATA; end
-                default: begin
-                    v_slot <= {1'b1, f_k};
-                    if ({1'b0, f_k} == nbytes - 4'd1) f_step <= S_ASKED;
-                    else f_k <= f_k + 3'd1;
-                end
-            endcase
+        // ---- MAP: an entry's byte was asked for --------------------------------
+        if (a_grant) begin
+            tq[tq_wp] <= {a_hi ? T_MAPHI : T_MAPLO, 2'd0, 3'd0};
+            if (!a_hi) begin
+                a_hi <= 1'b1;
+            end else begin
+                a_hi     <= 1'b0;
+                a_left   <= a_left - 8'd1;
+                next_col = (a_col + 8'd1) & l_colmask;
+                a_col    <= next_col;
+                a_addr   <= l_rowaddr + {8'd0, next_col, 1'b0};
+            end
         end
-        if (fgrant) f_step <= S_ASKED;
+
+        // ---- DATA: a group's slot, its bytes, the next group ---------------------
+        if (d_grant) begin
+            tq[tq_wp] <= {T_DATA, g_wp, b_k};
+            b_k <= b_k + 3'd1;
+        end
+        if (fgrant) f_slot <= g_wp;
+        if (b_take) begin
+            // the group's slot: its colors / palette offset, and its first byte's address
+            g_got[g_wp] <= 4'd0;
+            b_k <= 3'd0;
+            if (l_mode == M_BMP) begin
+                g_col[g_wp]  <= {bmp_pal, 4'd0};
+                g_flip[g_wp] <= 1'b0;
+                b_addr   <= bmp_addr;
+                bmp_addr <= bmp_addr + {13'd0, nbytes};
+                b_step   <= B_ISSUE;
+            end else begin
+                g_col[g_wp]  <= mq_head[15:8];
+                hflip_v       = mq_head[10] & (l_mode == M_TILE);
+                g_flip[g_wp] <= hflip_v;
+                if (l_mode == M_TEXT) begin
+                    b_step <= B_FONT;
+                end else begin
+                    // the tile's bytes for this row: TILEBASE + number x tile size + row x row size
+                    idx10    = mq_head[9:0];
+                    trow_v   = mq_head[11] ? (l_trow_max - l_trow) : l_trow;
+                    rb_log   = {1'b0, l_depth} + {2'b0, l_tw16};
+                    tb_log   = rb_log + (l_th16 ? 3'd4 : 3'd3);
+                    tile_off = {17'd0, idx10} << tb_log;
+                    half_eff = l_tw16 & (b_half ^ hflip_v);
+                    b_addr   <= {tilebase, 9'd0} + tile_off[16:0] + ({13'd0, trow_v} << rb_log) +
+                                (half_eff ? {13'd0, nbytes} : 17'd0);
+                    b_step   <= B_ISSUE;
+                end
+            end
+        end
+        if (b_end) begin
+            g_wp   <= g_wp + 2'd1;
+            b_left <= b_left - 8'd1;
+            b_step <= (b_left == 8'd1) ? B_IDLE : B_SETUP;
+            if (l_mode != M_BMP && l_tw16) b_half <= !b_half;    // 16-wide tiles: left half, right half
+            if (b_pop) mq_rp <= mq_rp + 2'd1;
+        end
+
+        // ---- The counters ------------------------------------------------------
+        if (vgrant) tq_wp <= tq_wp + 3'd1;
+        tq_cnt  <= tq_cnt  + {3'd0, vgrant} - {3'd0, vvalid};
+        mq_used <= mq_used + {2'd0, a_lo}      - {2'd0, b_pop};
+        mq_full <= mq_full + {2'd0, ret_maphi} - {2'd0, b_pop};
+        g_used  <= g_used  + {2'd0, b_take}    - {2'd0, load};
 
         // ---- Emit one pixel -------------------------------------------------
         if (e_on) begin
@@ -249,7 +333,7 @@ module layer #(
             end else begin
                 lb[{l_buf, px}] <= pixel_idx(e_data[63:56], e_col, e_inv, l_mode, l_depth);
                 px <= px + 10'd1;
-                if (px == last_px) f_on <= 1'b0;       // the line is complete
+                if (px == last_px) l_on <= 1'b0;       // the line is complete
             end
             case (l_mode == M_TEXT ? 2'd0 : l_depth)
                 2'd0: e_data <= {e_data[62:0], 1'b0};
@@ -261,45 +345,29 @@ module layer #(
             if (e_cnt == 4'd1 || (e_skip == 3'd0 && px == last_px)) e_on <= 1'b0;
         end
 
-        // ---- The fetched group -> the emitter; start the next one --------------
-        if (load && f_on) begin
-            e_data <= (l_mode == M_TILE && hflip) ? flip_px(g_data, l_depth) : g_data;
-            e_col  <= (l_mode == M_BMP) ? {bmp_pal, 4'd0} : g_m1;
+        // ---- The oldest complete group -> the emitter -----------------------------
+        if (load) begin
+            e_data <= g_flip[g_rp] ? flip_px(g_data[g_rp], l_depth) : g_data[g_rp];
+            e_col  <= g_col[g_rp];
             e_inv  <= cursor_at;
             e_cnt  <= 4'd8;
             e_on   <= 1'b1;
             text_col <= text_col + 7'd1;
-            g_gotd <= 4'd0;
-            f_k    <= 3'd0;
-            groups_left <= groups_left - 8'd1;
-            if (groups_left == 8'd1) f_on <= 1'b0;     // (the emitter finishes the line)
-            if (l_mode == M_BMP) begin
-                row_addr <= row_addr + {13'd0, nbytes};
-                f_step   <= S_DATA;
-            end else if (l_tw16 && !half) begin        // the same tile's right half: same map entry
-                half   <= 1'b1;
-                f_step <= S_DATA;
-            end else begin
-                next_col = (col + 8'd1) & l_colmask;
-                half     <= 1'b0;
-                col      <= next_col;
-                map_addr <= l_rowaddr + {8'd0, next_col, 1'b0};
-                g_gotm   <= 2'b00;
-                f_step   <= S_MAP0;
-            end
+            g_rp   <= g_rp + 2'd1;
         end
 
         // ---- A new line --------------------------------------------------------
         if (start) begin
             sy     = vscale_line(line, config_r[5]);
             th16   = config_r[7] | (config_r[1:0] == M_TEXT);
+            tw16_v = config_r[6] & (config_r[1:0] == M_TILE);
             mw_log = 4'd5 + {2'd0, mapsize[1:0]};
             h_log  = 4'd5 + {2'd0, mapsize[3:2]} + (th16 ? 4'd4 : 4'd3);   // log2(map height in pixels)
             h_size = 13'd1 << h_log;
             l_mode    <= config_r[1:0];
             l_depth   <= config_r[3:2];
             l_hscale  <= config_r[4];
-            l_tw16    <= config_r[6] & (config_r[1:0] == M_TILE);
+            l_tw16    <= tw16_v;
             l_th16    <= th16;
             l_trow_max <= th16 ? 4'd15 : 4'd7;
             l_buf     <= line[0];
@@ -314,39 +382,56 @@ module layer #(
                 l_trow   <= {1'b0, src_y[2:0]};
                 rowaddr_v = {mapbase, 9'd0} + ({9'd0, src_y[10:3]} << (mw_log + 4'd1));
             end
-            if (config_r[6] & (config_r[1:0] == M_TILE)) begin
+            if (tw16_v) begin
                 col_v = {2'd0, hscroll[9:4]} & ((8'd32 << mapsize[1:0]) - 8'd1);
-                half <= hscroll[3];
+                b_half <= hscroll[3];
             end else begin
                 col_v = {1'd0, hscroll[9:3]} & ((8'd32 << mapsize[1:0]) - 8'd1);
-                half <= 1'b0;
+                b_half <= 1'b0;
             end
             l_rowaddr <= rowaddr_v;
-            col       <= col_v;
-            map_addr  <= rowaddr_v + {8'd0, col_v, 1'b0};
+            a_col     <= col_v;
+            a_addr    <= rowaddr_v + {8'd0, col_v, 1'b0};
+            a_hi      <= 1'b0;
+            // groups on this line, and the map entries they need
+            groups_v = (config_r[4] ? 8'd40 : 8'd80) +
+                       ((config_r[1:0] != M_BMP && hscroll[2:0] != 3'd0) ? 8'd1 : 8'd0);
+            b_left <= groups_v;
+            a_done_v = (config_r[1:0] == M_BMP) || (config_r[1:0] == M_OFF);
+            a_left <= a_done_v ? 8'd0 :
+                      tw16_v ? ((groups_v + {7'd0, hscroll[3]} + 8'd1) >> 1) : groups_v;
             // a bitmap: its line starts at TILEBASE + line x (bytes per line: 40 or 80, x bits per pixel)
             bmp_row  = ({8'd0, sy} << 2) + {8'd0, sy};                       // sy x 5 ...
-            row_addr <= {tilebase, 9'd0} + (bmp_row << (4'd3 + {3'd0, ~config_r[4]} + {2'd0, config_r[3:2]}));
+            bmp_addr <= {tilebase, 9'd0} + (bmp_row << (4'd3 + {3'd0, ~config_r[4]} + {2'd0, config_r[3:2]}));
             e_skip   <= (config_r[1:0] == M_BMP) ? 3'd0 : hscroll[2:0];
-            groups_left <= (config_r[4] ? 8'd40 : 8'd80) +
-                           ((config_r[1:0] != M_BMP && hscroll[2:0] != 3'd0) ? 8'd1 : 8'd0);
-            f_on   <= (config_r[1:0] != M_OFF);
-            f_step <= (config_r[1:0] == M_BMP) ? S_DATA : S_MAP0;
-            f_k    <= 3'd0;
-            g_gotm <= 2'b00;
-            g_gotd <= 4'd0;
-            v_pend <= 1'b0;
-            f_pend <= 1'b0;
-            e_on   <= 1'b0;
-            px     <= 10'd0;
+            l_on     <= (config_r[1:0] != M_OFF);
+            b_step   <= (config_r[1:0] == M_OFF) ? B_IDLE : B_SETUP;
+            // whatever is still on its way belongs to the old line: drop it (the
+            // answers still come, in order, and still pop their tags)
+            drop     <= tq_cnt + {3'd0, vgrant} - {3'd0, vvalid};
+            mq_wp    <= 2'd0;
+            mq_rp    <= 2'd0;
+            mq_full  <= 3'd0;
+            mq_used  <= 3'd0;
+            g_wp     <= 2'd0;
+            g_rp     <= 2'd0;
+            g_used   <= 3'd0;
+            f_pend   <= 1'b0;
+            e_on     <= 1'b0;
+            px       <= 10'd0;
             text_col <= 7'd0;
         end
 
         if (reset) begin
-            f_on   <= 1'b0;
+            l_on   <= 1'b0;
             e_on   <= 1'b0;
-            v_pend <= 1'b0;
             f_pend <= 1'b0;
+            b_step <= B_IDLE;
+            a_left <= 8'd0;
+            tq_wp  <= 3'd0;
+            tq_rp  <= 3'd0;
+            tq_cnt <= 4'd0;
+            drop   <= 4'd0;
             l_mode <= M_OFF;
         end
     end

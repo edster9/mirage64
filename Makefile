@@ -162,7 +162,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run speed prof bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -541,6 +541,7 @@ test-video: check-env rom
 	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
 	  $(VLT) $(RTL) $(abspath sim/test/video_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
 	./$(TEST)/video_obj/video_test
+	./$(TEST)/video_obj/video_test --stress
 
 # The keyboard controller + kernel keyboard driver + screen editor, typing
 # through the keyboard pins like the lab bench does.
@@ -658,6 +659,21 @@ test-sdram: check-env
 	  -MAKEFLAGS "OPT_FAST=-O2" --Mdir $(TEST)/sdram_obj -o sdram_test \
 	  $(abspath sim/test/sdram_tb.v sim/test/sdram_model.v $(BOARD)/sdram.v sim/test/sdram_test.cpp)
 	./$(TEST)/sdram_obj/sdram_test
+# The 16-bit memory module (video memory + banked RAM, 50.4 MHz) on the simulated chip
+test-sdram16: check-env
+	@mkdir -p $(TEST)/sdram16_obj
+	verilator --cc --exe --build -j 0 -O3 -Wno-fatal --top-module sdram16_tb \
+	  -MAKEFLAGS "OPT_FAST=-O2" --Mdir $(TEST)/sdram16_obj -o sdram16_test \
+	  $(abspath sim/test/sdram16_tb.v sim/test/sdram_model.v $(BOARD)/sdram16.v $(BOARD)/async_fifo.v sim/test/sdram16_test.cpp)
+	./$(TEST)/sdram16_obj/sdram16_test
+# The board build's computer (video memory on the memory module) + sdram16 + the
+# simulated chip, whole: boots BASIC and types over serial
+test-board-sys: check-env rom
+	@mkdir -p $(TEST)/board_sys_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) -Wno-fatal --top-module board_sys_tb \
+	  -MAKEFLAGS "OPT_FAST=-O2" --Mdir $(TEST)/board_sys_obj -o board_sys_test \
+	  $(VLT) $(RTL) $(abspath sim/test/board_sys_tb.v sim/test/sdram_model.v $(BOARD)/sdram16.v $(BOARD)/async_fifo.v sim/test/board_sys_test.cpp)
+	./$(TEST)/board_sys_obj/board_sys_test
 
 test-sound: check-env rom examples
 	@mkdir -p $(TEST)/sound_obj
@@ -670,7 +686,7 @@ test-sound: check-env rom examples
 	./$(TEST)/sound_obj/sound_test
 
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram
+test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing
@@ -761,11 +777,11 @@ $(BOARD_BUILD)/blink%.fs: $(BOARD)/blink.v $(BOARD)/dock.cst | check-env
 	yosys -q -l $(BOARD_BUILD)/blink$*.yosys.log -p "read_verilog $(BOARD)/blink.v; chparam -set USE_PLL $* blink; synth_gowin -family gw5a -nolutram -top blink -json $(BOARD_BUILD)/blink$*.json"
 	$(PNR_BOARD) --json $(BOARD_BUILD)/blink$*.json --write $(BOARD_BUILD)/blink$*.routed.json --vopt cst=$(BOARD)/dock.cst --freq 50 -l $(BOARD_BUILD)/blink$*.pnr.log
 	gowin_pack -d $(PNR_FAMILY) -o $@ $(BOARD_BUILD)/blink$*.routed.json 2>/dev/null
-$(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/sdram.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
+$(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/async_fifo.v $(BOARD)/sdram16.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
 	@mkdir -p $(BOARD_BUILD)
-	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/sdram.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
-	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --freq 25.2 -l $(BOARD_BUILD)/serial.pnr.log
-	gowin_pack -d $(PNR_FAMILY) -o $@ $(BOARD_BUILD)/serial.routed.json 2>/dev/null
+	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/async_fifo.v $(BOARD)/sdram16.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
+	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --vopt i2c_as_gpio --freq 25.2 -l $(BOARD_BUILD)/serial.pnr.log
+	gowin_pack -d $(PNR_FAMILY) --i2c_as_gpio -o $@ $(BOARD_BUILD)/serial.routed.json 2>/dev/null
 	@grep -E "LUT4:|BSRAM:" $(BOARD_BUILD)/serial.pnr.log | sed 's/^Info: *//'; grep "Max frequency" $(BOARD_BUILD)/serial.pnr.log | tail -1 | sed 's/^Info: *//'
 prog: check-env
 	openFPGALoader -b tangprimer25k $(BOARD_BUILD)/$(BIT).fs

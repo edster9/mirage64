@@ -50,6 +50,7 @@ module system_top #(
     parameter FONT_FILE   = "build/video/font.hex",       // video chip: power-on font
     parameter PAL_FILE    = "build/video/palette.hex",    // ... and palette (RRRR 0 GGGGBBBB)
     parameter integer VRAM_BITS = 17,                     // video memory: 17 = 128 KB (SDRAM on the board)
+    parameter         VRAM_EXTERNAL = 0,                  // 1: the video memory is on the memory module (vm_*)
     parameter RAM_FILE = "",                  // optional RAM contents at power-on (test builds)
     parameter [1:0] RESET_SPEED = 2'd0,       // CPU speed after reset (0 = 3.15 MHz; tests use 3)
     // Build profiles (simulation speed): chips that aren't essential can be left
@@ -114,7 +115,18 @@ module system_top #(
     output wire [23:0] xm_addr,
     output wire [7:0]  xm_wdata,
     input  wire        xm_ack,
-    input  wire [7:0]  xm_rdata
+    input  wire [7:0]  xm_rdata,
+
+    // The video memory, when it is on the memory module too (VRAM_EXTERNAL = 1: the
+    // board's SDRAM). Ask (when ready), answers come later, in order (vram.v). With
+    // VRAM_EXTERNAL = 0 (the lab bench) the video memory is inside: these are unused.
+    output wire        vm_req,
+    input  wire        vm_ready,
+    output wire        vm_we,
+    output wire [16:0] vm_addr,
+    output wire [7:0]  vm_wdata,
+    input  wire [7:0]  vm_rdata,
+    input  wire        vm_rvalid
 );
 
     // A motherboard is just wiring: every block below is a chip (a module),
@@ -132,7 +144,8 @@ module system_top #(
     wire [7:0]  ram_bank;     // sysctl's RAMBANK: which 8 KB of banked RAM $A000 shows
     wire        c64_tick;     // the C64 clock (~1 MHz): sound chip + timer
     wire        cpu_irq;      // the interrupt request line: any chip asking
-    wire        cpu_hold;     // the memory module hasn't answered: the CPU waits
+    wire        xmem_hold;    // the memory module (banked RAM) hasn't answered: the CPU waits ...
+    wire        video_hold;   // ... or a video data port isn't ready
     wire        timer_irq, video_irq;   // ... the chips that may ask
 
     // ========================================================================
@@ -155,7 +168,8 @@ module system_top #(
         .reset  (sys_reset),
         .speed    (cpu_speed),
         .ntsc     (bank[7]),
-        .hold     (cpu_hold),
+        .hold     (xmem_hold),
+        .vhold    (video_hold),
         .cpu_ce   (cpu_ce),
         .c64_tick (c64_tick),
         .led      (led)
@@ -191,6 +205,7 @@ module system_top #(
     wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we, sid_we, timer_we, banked_sel;
     wire [3:0] rd_src;                 // who answers a read
     wire       video_re, uart_re, timer_re;   // read commits (dummy-read protection) ...
+    wire       video_rd;                      // this CPU cycle reads the video chip
     wire [5:0] re_addr;                // ... of this register
 
     addr_decoder decoder (
@@ -213,6 +228,7 @@ module system_top #(
         .kernal_off(bank[1]),
         .src       (rd_src),
         .video_re  (video_re),
+        .video_rd  (video_rd),
         .uart_re   (uart_re),
         .timer_re  (timer_re),
         .re_addr   (re_addr)
@@ -256,7 +272,7 @@ module system_top #(
         .addr     (cpu_addr[12:0]),
         .din      (cpu_dout),
         .dout     (banked_dout),
-        .hold     (cpu_hold),
+        .hold     (xmem_hold),
         .xm_req   (xm_req),
         .xm_we    (xm_we),
         .xm_addr  (xm_addr),
@@ -385,7 +401,7 @@ module system_top #(
     // ========================================================================
     // Video: the video chip at $D000 and its own memory
     // ========================================================================
-    wire        vram_req, vram_we, vram_rvalid;
+    wire        vram_req, vram_ready, vram_we, vram_rvalid;
     wire [16:0] vram_addr;
     wire [7:0]  vram_wdata, vram_rdata;
 
@@ -402,11 +418,14 @@ module system_top #(
         .re          (video_re),
         .re_addr     (re_addr),
         .we          (video_we),
+        .rd          (video_rd),
         .din         (cpu_dout),
         .dout        (video_dout),
+        .hold        (video_hold),
         .sw          (sw),
         .irq         (video_irq),
         .vram_req    (vram_req),
+        .vram_ready  (vram_ready),
         .vram_we     (vram_we),
         .vram_addr   (vram_addr),
         .vram_wdata  (vram_wdata),
@@ -420,16 +439,28 @@ module system_top #(
         .b           (vga_b)
     );
 
-    // Video memory: 128 KB (the SDRAM module on the real board)
+    // Video memory: 128 KB. In the lab bench, here (vram.v); on the board, on the
+    // memory module with the banked RAM (the vm_* pins). (With VRAM_EXTERNAL the
+    // inside one's outputs go nowhere, so synthesis leaves it out.)
+    wire       int_ready, int_rvalid;
+    wire [7:0] int_rdata;
     vram #(.ADDR_BITS(VRAM_BITS)) vram (
         .clk    (clk),
-        .req    (vram_req),
+        .req    (vram_req & ~VRAM_EXTERNAL[0]),
+        .ready  (int_ready),
         .we     (vram_we),
         .addr   (vram_addr),
         .wdata  (vram_wdata),
-        .rdata  (vram_rdata),
-        .rvalid (vram_rvalid)
+        .rdata  (int_rdata),
+        .rvalid (int_rvalid)
     );
+    assign vm_req      = vram_req & VRAM_EXTERNAL[0];
+    assign vm_we       = vram_we;
+    assign vm_addr     = vram_addr;
+    assign vm_wdata    = vram_wdata;
+    assign vram_ready  = VRAM_EXTERNAL ? vm_ready  : int_ready;
+    assign vram_rdata  = VRAM_EXTERNAL ? vm_rdata  : int_rdata;
+    assign vram_rvalid = VRAM_EXTERNAL ? vm_rvalid : int_rvalid;
 
     // ========================================================================
     // Data selector: which chip's output reaches the CPU's data input

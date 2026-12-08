@@ -59,7 +59,8 @@ module sprites #(
     // Video memory (through the arbiter in video.v)
     output wire        vreq,
     output wire [16:0] vaddr,
-    input  wire        vgrant,
+    input  wire        vgrant,       // our request was taken on this clock
+    input  wire        vvalid,       // a byte of ours arrives (vdata), oldest request first
     input  wire [7:0]  vdata,
 
     // The picture: reads buffer disp_buf at pixel disp_x; clears behind itself
@@ -173,19 +174,23 @@ module sprites #(
     reg [3:0]  pal, mask;
     reg [1:0]  z;
 
-    // A small queue of fetched bytes
-    reg [7:0]  fifo [0:3];
-    reg [1:0]  f_wp, f_rp;
-    reg [2:0]  f_cnt;
-    reg        v_pend;
+    // A small queue of fetched bytes. Video memory answers late (vram.v), so
+    // several requests are on their way at once: never more than the queue can
+    // still take.
+    reg [7:0]  fifo [0:7];
+    reg [2:0]  f_wp, f_rp;
+    reg [3:0]  f_cnt;                 // bytes in the queue
+    reg [3:0]  o_cnt;                 // requests on their way (ours, including a line's leftovers)
+    reg [3:0]  drop;                  // answers still due from an earlier line: thrown away
 
-    assign vreq  = ENABLE && (state == S_DRAW) && (f_left != 7'd0) && (f_cnt + {2'd0, v_pend} < 3'd3);
+    assign vreq  = ENABLE && (state == S_DRAW) && (f_left != 7'd0) && (f_cnt + o_cnt < 4'd8);
     assign vaddr = d_addr;
 
     // The next pixel, from the front of the queue
     wire [7:0] fb     = fifo[f_rp];
     wire [3:0] nib    = (sub ^ d_back) ? fb[3:0] : fb[7:4];
-    wire       have   = (state == S_DRAW) && (f_cnt != 3'd0) && (p_left != 7'd0);
+    wire       have   = (state == S_DRAW) && (f_cnt != 4'd0) && (p_left != 7'd0);
+    wire       v_in   = vvalid && (drop == 4'd0);   // a byte for the queue
     wire [7:0] pix    = bpp8 ? fb : ((nib == 4'd0) ? 8'd0 : {pal, nib});
     wire       on_scr = (x <= l_last);
     assign rmw_addr = x;
@@ -206,7 +211,7 @@ module sprites #(
 
     // Only on clocks where something can change (speed pass; see layer.v): drawing,
     // the pipeline's last write, a byte arriving, a new line, the picture's end, a reset.
-    wire active_now = (state != S_IDLE) | drawing | p_on | w_on | v_pend | vgrant | start | frame_end | reset;
+    wire active_now = (state != S_IDLE) | drawing | p_on | w_on | (o_cnt != 4'd0) | vgrant | start | frame_end | reset;
     always @(posedge clk) if (ENABLE && active_now) begin
         // ---- The pipeline's second step: write, unless a lower-numbered sprite was there
         w_on <= 1'b0;
@@ -222,11 +227,12 @@ module sprites #(
         p_on <= 1'b0;
 
         // ---- A fetched byte arrives -----------------------------------------------
-        v_pend <= vgrant;
-        if (v_pend) begin
+        if (vvalid && drop != 4'd0) drop <= drop - 4'd1;
+        if (v_in) begin
             fifo[f_wp] <= vdata;
-            f_wp <= f_wp + 2'd1;
+            f_wp <= f_wp + 3'd1;
         end
+        o_cnt <= o_cnt + {3'd0, vgrant} - {3'd0, vvalid};
         if (vgrant) begin
             d_addr <= d_back ? d_addr - 17'd1 : d_addr + 17'd1;
             f_left <= f_left - 7'd1;
@@ -243,10 +249,10 @@ module sprites #(
             end
             x      <= x + 10'd1;
             p_left <= p_left - 7'd1;
-            if (bpp8 || sub) f_rp <= f_rp + 2'd1;
+            if (bpp8 || sub) f_rp <= f_rp + 3'd1;
             sub <= bpp8 ? 1'b0 : ~sub;
         end
-        f_cnt <= f_cnt + {2'd0, v_pend} - {2'd0, have && (bpp8 || sub)};
+        f_cnt <= f_cnt + {3'd0, v_in} - {3'd0, have && (bpp8 || sub)};
 
         // ---- Through the sprites ----------------------------------------------------------
         case (state)
@@ -300,10 +306,11 @@ module sprites #(
             drawing <= enable;
             f_left  <= 7'd0;
             p_left  <= 7'd0;
-            f_wp    <= 2'd0;
-            f_rp    <= 2'd0;
-            f_cnt   <= 3'd0;
-            v_pend  <= 1'b0;
+            f_wp    <= 3'd0;
+            f_rp    <= 3'd0;
+            f_cnt   <= 4'd0;
+            // whatever is still on its way belongs to the old line: drop it
+            drop    <= o_cnt + {3'd0, vgrant} - {3'd0, vvalid};
         end
 
         if (frame_end) begin
@@ -314,12 +321,13 @@ module sprites #(
         if (reset) begin
             state    <= S_IDLE;
             drawing  <= 1'b0;
-            v_pend   <= 1'b0;
+            o_cnt    <= 4'd0;
+            drop     <= 4'd0;
             p_on     <= 1'b0;
             w_on     <= 1'b0;
             coll     <= 4'd0;
             collided <= 4'd0;
-            f_cnt    <= 3'd0;
+            f_cnt    <= 4'd0;
         end
     end
 

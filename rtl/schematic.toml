@@ -60,11 +60,12 @@ title    = "CLOCK GENERATOR"
 subtitle = "clock_gen"
 at = [-8, 8]
 w  = 18
-left  = ["clk", "reset", "speed", "ntsc", "hold"]
+left  = ["clk", "reset", "speed", "ntsc", "hold", "vhold"]
 right = ["cpu_ce", "c64_tick", "led"]
 info = """Makes the CPU's clock from the 25.175 MHz master clock.
 cpu_ce is 1 on every 8th, 4th, 2nd or every clock (3.15 / 6.29 / 12.6 / 25.2 MHz),
-set by sysctl's SPEED register; never while hold is on (the memory module hasn't answered). Also blinks the heartbeat LED.
+set by sysctl's SPEED register; never while hold is on (the memory module hasn't answered) or vhold
+(a video data port is still waiting for video memory). Also blinks the heartbeat LED.
 c64_tick: a Commodore 64's clock, 985,248 Hz (NTSC: 1,022,727), for the sound chip
 and the timer, made exactly by adding 985,248 on every clock (an NCO)."""
 
@@ -398,10 +399,11 @@ subtitle = "SDRAM module on the board"
 pitch    = 6
 at = [252, 94]
 w  = 24
-top = ["xm_req", "xm_we", "xm_addr", "xm_wdata", "xm_ack", "xm_rdata"]
+top = ["xm_req", "xm_we", "xm_addr", "xm_wdata", "xm_ack", "xm_rdata", "vm_req", "vm_ready", "vm_we", "vm_addr", "vm_wdata", "vm_rdata", "vm_rvalid"]
 info = """The banked RAM's 2 MB. In the lab bench: memory the simulator keeps (it answers a few
 clocks later, like the real one). On the board: the SDRAM module on the 2x20 header, through
-an SDRAM controller in the board wrapper."""
+an SDRAM controller in the board wrapper. On the board the video memory lives there too
+(vm_*: the board build sets VRAM_EXTERNAL); in the lab bench it is inside the computer."""
 
 [connector.vga]
 title    = "VIDEO OUT"

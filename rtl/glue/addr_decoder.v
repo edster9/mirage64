@@ -68,6 +68,7 @@ module addr_decoder (
     output reg  [3:0]  src,         // who answers a read (codes: data_mux.v)
 
     output wire        video_re,    // commit a read of video register re_addr
+    output wire        video_rd,    // this CPU cycle reads the video chip (its data ports may make it wait)
     output wire        uart_re,     // commit a read of UART register re_addr
     output wire        timer_re,    // commit a read of timer register re_addr
     output wire [5:0]  re_addr      // ... of this register (address bits 5..0)
@@ -138,6 +139,7 @@ module addr_decoder (
     wire read_commit = ce & rd_pending & ~(we & (addr == pend_addr));
     assign uart_re  = read_commit & (pend_addr[15:8] == 8'hD1);
     assign video_re = read_commit & (pend_addr[15:8] == 8'hD0);
+    assign video_rd = ~we & sel_video;
     assign timer_re = read_commit & (pend_addr[15:8] == 8'hDC);
     assign re_addr  = pend_addr[5:0];
 

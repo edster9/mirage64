@@ -9,7 +9,7 @@
 //
 // Checked: the power-up sequence (200 us, PRECHARGE ALL, >= 2 AUTO REFRESH, MODE
 // REGISTER), the mode (CAS latency 2, burst 1), tRCD, tRP, tRC, tRAS, tWR, tMRD,
-// DQM low on every READ/WRITE (we always use both bytes), ACTIVE only on a closed bank, READ/WRITE only on an open one, no refresh with
+// DQM low on every READ (on a WRITE, DQM high masks that byte), ACTIVE only on a closed bank, READ/WRITE only on an open one, no refresh with
 // a bank open, a refresh at least every 7.8 us, no WRITE while the chip drives
 // the data bus. Timings in clocks of TCK_PS picoseconds.
 // ============================================================================
@@ -116,7 +116,7 @@ module sdram_model #(
                 end
                 4'b0101, 4'b0100: begin                          // READ, WRITE
                     if (!open[ba]) fail("READ/WRITE on a closed bank");
-                    if (dqm !== 2'b00) fail("DQM not low: the bytes are masked off");
+                    if (cmd == 4'b0101 && dqm !== 2'b00) fail("DQM not low on a READ: bytes masked off");
                     if (cyc - t_act[ba] < clocks(T_RCD)) fail("tRCD: READ/WRITE too soon after ACTIVE");
                     if (cmd == 4'b0101) begin
                         rd_data2 <= mem[{open_row[ba], ba, a[8:0]}];
@@ -129,7 +129,9 @@ module sdram_model #(
                     end else begin
                         if (!dq_in_on) fail("WRITE without data on the bus");
                         if (dq_out_on || rd_on1) fail("WRITE while the chip drives the bus");
-                        mem[{open_row[ba], ba, a[8:0]}] <= dq_in;
+                        // DQM high = that byte is NOT written (a byte write: the other byte masked)
+                        if (!dqm[0]) mem[{open_row[ba], ba, a[8:0]}][7:0]  <= dq_in[7:0];
+                        if (!dqm[1]) mem[{open_row[ba], ba, a[8:0]}][15:8] <= dq_in[15:8];
                         n_writes = n_writes + 1;
                         if (a[10]) begin                         // auto-precharge after tWR
                             if (cyc + T_WR_CLK - t_act[ba] < clocks(T_RAS)) fail("tRAS: auto-precharge too soon");
