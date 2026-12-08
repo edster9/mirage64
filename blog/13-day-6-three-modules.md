@@ -138,7 +138,7 @@ controller only ever uses the low byte of each 16-bit memory word, so those two 
 upper byte, simply came out of the design, setting and all. MEMTEST still said `2 MB OK`. One more power cycle,
 and the Mirage 64 came up on the monitor by itself.
 
-It took about a dozen power cycles. Claude also had a few wrong turns: a theory about a checksum in the bitstream that
+It took seventeen power cycles. Claude also had a few wrong turns: a theory about a checksum in the bitstream that
 two tests disproved, and a build that silently never ran because it was started without its tools, which I noticed
 because it was taking so long. But every test answered a yes-or-no question, and the answers added up.
 
