@@ -454,6 +454,52 @@ Everything that can be done before the parts arrive, so the hardware day is most
 
 ---
 
+### Later — ideas discussed with the user (2026-12-07, not scheduled yet)
+
+Talked through at the end of Day 6; each gets its own day (and its own blog chapter when built). Suggested order:
+the video memory in SDRAM first (it unlocks most of this), then the graphics BASIC, the VS Code extension alongside,
+the mouse and a desktop later.
+
+**1. Mouse, GEOS-style desktop.**
+- The USB core we use (nand2mario's `usb_hid_host`) already reads low-speed mice (buttons + X/Y); missing is only a
+  mouse register for the 6502. A mouse pointer = one hardware sprite (as on the C64); a small windowed desktop with
+  icons is realistic at 25 MHz (needs the video memory in SDRAM first).
+- **Keyboard + mouse together**, options:
+  - a **USB hub**: NOT with the current core (low-speed only; a hub is full-speed and low-speed devices behind it need
+    extra protocol). Needs a full-speed core with hub support: a project of its own.
+  - a **second USB port**: a second copy of the same core on two more pins + a USB-A breakout. Problem: free pins (the 3
+    PMODs are HDMI, SD card, gamepad).
+  - a **wireless keyboard+mouse combo with ONE receiver** (the user's idea; very common: Logitech MK/Unifying/Bolt,
+    Microsoft, cheap 2.4 GHz sets). The receiver is one USB device with two HID interfaces (keyboard + mouse). Our core
+    reads only the first interface it understands: teach it to poll both (modest change, no hub protocol). Catch: many
+    receivers are **full-speed** (12 Mbit/s; the Unifying receiver, as far as we know), which the core can't do; some
+    cheap ones are low-speed. **Check the receiver first**: plug it into the PC, attach to WSL (usbipd), read its speed
+    and interfaces (`lsusb -t`, `lsusb -v`). Full-speed support would also be the first half of hub support.
+  - Bluetooth: no (a whole radio protocol stack).
+
+**2. More ROM: a graphics BASIC as a "cartridge".**
+- The limit is the 6502's 64 KB address space (RAM, BASIC $A000, I/O $D000, kernel $E000 all taken), not the FPGA
+  (whose block RAM frees up once the video memory moves out). So: bank switching, as C64 cartridges did.
+- Proposal: **ROM banks as files** — extension code in the SDRAM, loaded from the SD card or flash at power-up, shown in
+  the $A000 window (the banked-RAM mechanism exists: RAMBANK/BANK). Updating = copying a file, no FPGA rebuild.
+- BASIC gets a hook: an unknown command/function -> ask the extension bank (like the C64's vectors at $0300).
+- Model: **Simons' BASIC** (C64 cartridge; Final Cartridge III also added commands): `CIRCLE`, `LINE`, `BOX`, `PAINT`,
+  `PLOT`, plus Mirage ones: `SPRITE n,x,y`, `LAYER`, `TILE`, `SCROLL`, `PAD(1)`, collisions, `PLAY` (SID).
+- BASIC at 25 MHz is ~25x a C64's 1 MHz: with hardware sprites and scrolling, simple arcade games in pure BASIC become
+  practical. High value.
+
+**3. Game development tools: a VS Code extension** (kept apart from the lab bench, which stays the hardware-level tool).
+- Already there: Mirage Link + `m64` push files into a running machine (lab bench over TCP, real board over serial);
+  the whole machine runs in a browser (WebAssembly), so it can run inside a VS Code panel; we control the simulator,
+  so VS Code's debugger protocol (DAP: breakpoints, stepping, memory) can work against it (the real board later, with
+  the planned debug module).
+- Order: (1) syntax + build for ca65 and BASIC, errors linked to lines; (2) one-key "run on the Mirage" (simulated or
+  real); (3) asset editors: sprites, tiles/maps, palette, later a SID tracker, saving files the build turns into data;
+  (4) the debugger; (5) a game construction kit (in the spirit of *Shoot-'Em-Up Construction Kit*), once sprites,
+  maps and the graphics BASIC exist. The graphics BASIC could be one of its first languages.
+
+---
+
 ## Folder layout (planned)
 
 ```
