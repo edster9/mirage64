@@ -3,8 +3,8 @@ title: "Day 6: A card, a pad, a picture, a keyboard, and no PC"
 series: "How I Used Claude to Build a Retro 64K Computer"
 date: 2026-12-07
 chapter: 13
-phases: "11.5: the SD card, gamepad and HDMI modules on the real board"
-summary: "Three modules and a keyboard in one afternoon. Two modules needed their pin labels read off the back, one needed a slower clock, the picture took four tries and two monitors saying No Signal, and the keyboard explained an LED that never blinked."
+phases: "11.5: the SD card, gamepad and HDMI modules, a USB keyboard, and booting from flash"
+summary: "Three modules, a keyboard and a cold start in one afternoon. Two modules needed their pin labels read off the back, one needed a slower clock, the picture took five tries and two monitors saying No Signal, the keyboard explained an LED that never blinked, and starting from flash took seventeen power cycles."
 ---
 
 # Day 6: A card, a pad, a picture, a keyboard, and no PC
@@ -75,7 +75,7 @@ in a row, the line hadn't climbed back up in time for bit 6. The cure was to tal
 mode, now that something was talking to it properly. It took me two tries to press buttons at the right moment
 (the first time I wasn't watching), and then every button landed on exactly the bit the documentation gives it.
 
-## Four tries and a picture
+## Five tries and a picture
 
 HDMI was the big one. Claude wrote the encoder that turns each pixel's color into the 10-bit codes HDMI sends, checked
 it by decoding 200,000 random pixels in simulation, and added the 126 MHz clock the bits need: 252 million bits a
@@ -116,7 +116,7 @@ keyboard out while a key is held, so that no key stays stuck down.
 
 The first two tries showed nothing, because I forgot to actually type. Then:
 "its working... I can see it work on the monitor". An Amazon Basics keyboard, a monitor, a microSD card: the
-Mirage 64 at `READY.`, with the PC only there to load it and power it (for another hour).
+Mirage 64 at `READY.`, with the PC only there to load it and power it (for another hour and a quarter).
 
 ## Starting by itself
 
@@ -148,12 +148,13 @@ Three modules, three different kinds of problem. The card needed a fact (its pin
 it was to turn the module over. The pad needed physics: a wire takes time to rise, and the simulator's pads had never
 minded. The picture needed a change of approach once the tools wouldn't go along. Each time Claude found a way to see
 what was actually happening (a BASIC program talking to the card by hand, a register showing the pad's raw answer, a
-simulation decoding the encoder's output) and then fixed what it saw.
+simulation decoding the encoder's output) and then fixed what it saw. And when nothing could be seen, as with the
+flash, it fell back on the oldest method there is: change one thing, try again, and let me read the lights.
 
 ## Next time
 
-The board has a picture and a keyboard now, but only the text screen: the video memory on the board is still a small stand-in inside
-the FPGA. Moving it to the SDRAM will bring the graphics layers and the sprites, and with them MIRAGE PATROL, on a
+The board has a picture and a keyboard now, but only the text screen: the video memory on the board is still a small
+stand-in inside the FPGA. Moving it to the SDRAM will bring the graphics layers and the sprites, and with them MIRAGE PATROL, on a
 real screen, played with a real pad.
 
 Deep dive: the HDMI output at [`boards/primer25k/hdmi.v`](../boards/primer25k/hdmi.v), the gamepad at
