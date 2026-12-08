@@ -206,7 +206,8 @@ sw/               6502 software: rom/ (kernel, monitor, DOS, link), basic/ (the 
 sim/              the lab bench: common/ (machine, sim_host, panels, link), native/ (SDL2 app), web/ (WebAssembly),
                   test/, tools/ (m64, zref: the reference Z-machine)
 docs/lessons/     one lesson per phase
-third_party/      Dear ImGui, Microsoft BASIC source, 6502 test suite (submodules), the VGA font, Zork I-III (MIT)
+third_party/      Dear ImGui, Microsoft BASIC source, 6502 test suite (submodules), the VGA font, Zork I-III (MIT),
+                  the USB keyboard host core (Apache-2.0)
 ```
 
 ## Credits
@@ -223,9 +224,11 @@ Mirage 64 stands on the work of others:
 - **Zork I, II, III:** Infocom's games, released under the MIT license by Microsoft in 2025
   ([historicalsource](https://github.com/historicalsource/zork1)); `third_party/zork/`, the original story files,
   unchanged. Our Z-machine follows *The Z-Machine Standards Document* 1.1.
+- **USB keyboard host (board build):** nand2mario, [usb_hid_host](https://github.com/nand2mario/usb_hid_host)
+  (`third_party/usb_hid_host/`, unmodified, Apache-2.0).
 - **Font:** u_vga16 by Dmitry Bolkhovityanov (`third_party/fonts/`, MIT-style license).
 - **GUI:** [Dear ImGui](https://github.com/ocornut/imgui) by Omar Cornut (MIT), [SDL2](https://libsdl.org) (zlib).
-- **Tools:** Verilator, Yosys, cc65, Emscripten.
+- **Tools:** Verilator, Yosys, nextpnr, Apicula, openFPGALoader, cc65, Emscripten.
 - **Inspiration:** the Commodore 64, the Commander X16 and its VERA video chip, Ben Eater's 6502 computer.
 
 ## License

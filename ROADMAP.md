@@ -392,6 +392,13 @@ Everything that can be done before the parts arrive, so the hardware day is most
   pins of a pair) + ELVDS_OBUF (refused: the database marks these pins true-LVDS only, and the top-side "B" pins as
   not differential), TLVDS_OBUF (same gap on G10; no signal even with the check patched). The gamepad's poll wait
   shortened to keep ~90 polls/s at the slower bit clock.
+- **USB keyboard on the real board (2026-12-07):** the dock's USB-A port goes straight to FPGA pins (D+ L6, D- K6;
+  L6 had been our "heartbeat LED", which never visibly blinked). nand2mario's `usb_hid_host` (third_party, Apache-2.0,
+  low-speed USB, 12 MHz = the PLL's third output, VCO / 105) + `boards/primer25k/usb_keyboard.v`: each report (8
+  modifier bits + up to 4 keys) is compared with the last, and the differences go to the keyboard chip as key events
+  (modifiers = keys 224-231), which already does the FIFO, auto-repeat and Ctrl+C. An Amazon Basics keyboard types
+  into BASIC on the HDMI screen. `PEEK(54786)` shows the USB port (bits 0-1 device type, bit 2 flips per report).
+  Block RAM is now 56/56 in the board build (the USB core's ROM); the video memory's move to SDRAM frees it.
 - (Before, 2026-12-04:) the whole machine needed ~21,600 LUTs (93%) and 60 of 56 block RAMs; the placer gave up.
   Without the sprites and layer 0 it fits (72%, 54 block RAMs) and **meets timing: 46.3 MHz after routing**
   (needs 25.2). The SID is still the biggest chip (7,640 LUTs with its voices: the shared multiplier, its operand

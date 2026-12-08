@@ -19,6 +19,10 @@
 //   the Game Module (PMOD j6)     <- the gamepad chip $D700: two PlayStation pads
 //   the SDRAM module (2x20 header) <- the banked RAM, through sdram.v
 //   the HDMI module (PMOD j4)     <- the video chip's picture, through hdmi.v
+//   a USB keyboard (dock's USB-A) -> the keyboard chip $D200, through usb_keyboard.v
+//     (its D+ pin, L6, was our "heartbeat LED" until then: never a visible LED)
+//     The switches register shows the USB port: PEEK(54786) bits 0-1 = what's plugged
+//     in (0 nothing, 1 keyboard, 2 mouse, 3 gamepad), bit 2 flips with every report.
 // The first-light LED and 2-digit display modules are gone (their balls now
 // belong to the HDMI and TF card modules); hex_display.v stays for later.
 // ============================================================================
@@ -30,7 +34,10 @@ module primer25k_serial (
     input  wire btn_reset,
     input  wire uart_rx,
     output wire uart_tx,
-    output wire led,
+
+    // the dock's USB-A port: a USB keyboard
+    inout  wire usb_dp,
+    inout  wire usb_dm,
 
     // the HDMI (DVI) module: blue, green, red, clock; each a pair of pins
     output wire [2:0] tmds_d_p, tmds_d_n,
@@ -66,8 +73,11 @@ module primer25k_serial (
     wire        xm_req, xm_we, xm_ack;
     wire [23:0] xm_addr;
     wire [7:0]  xm_wdata, xm_rdata;
-    wire clk, clk_5x, reset;
-    primer25k_clock clocks (.clk50(clk50), .btn_reset(btn_reset), .clk(clk), .clk_5x(clk_5x), .reset(reset));
+    wire clk, clk_5x, clk_usb, reset;
+    primer25k_clock clocks (.clk50(clk50), .btn_reset(btn_reset), .clk(clk), .clk_5x(clk_5x), .clk_usb(clk_usb), .reset(reset));
+    wire       key_valid, key_down, usb_report;
+    wire [1:0] usb_type;
+    wire [7:0] key_code;
     wire       hs_n, vs_n, de;
     wire [3:0] vr, vg, vb;
 
@@ -75,11 +85,11 @@ module primer25k_serial (
         .VRAM_BITS(13),            // 8 KB: the text screen (32 rows x 256 bytes)
         .HAS_SOUND(0), .HAS_SPRITES(0), .HAS_LAYER0(0), .HAS_PADS(1)
     ) mirage64 (
-        .clk(clk), .reset(reset), .sw(3'b000),
-        .led(led), .leds(),
+        .clk(clk), .reset(reset), .sw({usb_report, usb_type}),   // the USB port, see above
+        .led(), .leds(),
         .vga_hsync(hs_n), .vga_vsync(vs_n), .vga_de(de), .vga_r(vr), .vga_g(vg), .vga_b(vb),
         .uart_rx(uart_rx), .uart_tx(uart_tx), .uart_rts_n(),     // (the bridge has no flow control)
-        .key_valid(1'b0), .key_code(8'd0), .key_down(1'b0),      // no keyboard: type over serial
+        .key_valid(key_valid), .key_code(key_code), .key_down(key_down),   // the USB keyboard
         .sd_cs_n(sd_cs_n), .sd_sck(sd_sck), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cd_n(sd_cd_n),
         .audio_sample(), .audio_valid(),
         .pad_att_n(pad_att_n), .pad_clk(p_clk), .pad_cmd(p_cmd), .pad_dat(&pad_dat),   // (a pad only pulls DAT low)
@@ -92,6 +102,12 @@ module primer25k_serial (
         .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata),
         .sdram_clk(sdram_clk), .sdram_cs_n(sdram_cs_n), .sdram_ras_n(sdram_ras_n), .sdram_cas_n(sdram_cas_n),
         .sdram_we_n(sdram_we_n), .sdram_ba(sdram_ba), .sdram_a(sdram_a), .sdram_dqm(sdram_dqm), .sdram_dq(sdram_dq)
+    );
+
+    // The USB keyboard -> key events
+    usb_keyboard keyboard (
+        .clk(clk), .reset(reset), .clk_usb(clk_usb), .usb_dp(usb_dp), .usb_dm(usb_dm),
+        .key_valid(key_valid), .key_code(key_code), .key_down(key_down), .usb_type(usb_type), .usb_report(usb_report)
     );
 
     // The picture, out over HDMI

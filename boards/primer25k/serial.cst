@@ -5,8 +5,12 @@
 
 IO_LOC  "clk50" E2;
 IO_PORT "clk50" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
-IO_LOC  "led" L6;
-IO_PORT "led" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+// The dock's USB-A port (as in Sipeed's nestang-25k): D+ on L6, D- on K6, pulled down
+// (a low-speed device pulls D- up: that's how the host sees it arrive)
+IO_LOC  "usb_dp" L6;
+IO_PORT "usb_dp" IO_TYPE=LVCMOS33 PULL_MODE=DOWN DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "usb_dm" K6;
+IO_PORT "usb_dm" IO_TYPE=LVCMOS33 PULL_MODE=DOWN DRIVE=8 BANK_VCCIO=3.3;
 IO_LOC  "btn_reset" H11;
 IO_PORT "btn_reset" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
 IO_LOC  "uart_rx" B3;

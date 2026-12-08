@@ -6,7 +6,8 @@
 //   E2   50 MHz crystal          H11  button (pressed = 1)
 //   B3   serial in  (from the dock's USB-C bridge, BL616)
 //   C3   serial out (to the USB-C bridge)
-//   L6   LED
+//   L6   "LED" -- it turned out to be the dock's USB-A D+ line, not an LED (it never visibly
+//        blinked); the board build uses it for the USB keyboard (serial.cst).
 // Used by the first-light builds (blink, serial). The full computer's pins
 // (HDMI on a PMOD, the SD card, the SDRAM header...) come with their modules.
 // ============================================================================
