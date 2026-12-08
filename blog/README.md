@@ -19,6 +19,7 @@ It's written to be published as a blog (not yet: see below), and it never ends: 
 | 10 | [First light](10-day-5-first-light.md) | Sat 5 Dec, morning |
 | 11 | [It fits](11-day-5-it-fits.md) | Sat 5 Dec, late morning |
 | 12 | [Two megabytes, OK](12-day-5-two-megabytes.md) | Sat 5 Dec, evening |
+| 13 | [A card, a pad and a picture](13-day-6-three-modules.md) | Mon 7 Dec, afternoon |
 
 How the posts are written (voice, facts, format, pictures): [STYLE.md](STYLE.md). The deep technical version of
 each step is in the lessons, [docs/lessons/](../docs/lessons/); the posts tell the story and link there.

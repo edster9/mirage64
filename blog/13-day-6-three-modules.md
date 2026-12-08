@@ -1,0 +1,115 @@
+---
+title: "Day 6: A card, a pad and a picture"
+series: "How I Used Claude to Build a Retro 64K Computer"
+date: 2026-12-07
+chapter: 13
+phases: "11.5: the SD card, gamepad and HDMI modules on the real board"
+summary: "Three modules in one afternoon. Two needed their pin labels read off the back, one needed a slower clock, and the picture took four tries and two monitors saying No Signal."
+---
+
+# Day 6: A card, a pad and a picture
+
+*The HDMI and SD card modules arrived over the weekend. On Monday afternoon the board went back on the desk with
+three modules plugged in: a card reader, a gamepad port and an HDMI output. By 4:19 pm all three worked, Zork I was
+loading from a real SD card, and the Mirage 64 was on a real monitor.*
+
+## Before anything else: a card
+
+I had only a 128 GB microSD card, and asked whether that was OK and whether to format it. The size was fine: our
+SD code already handles big cards. The format wasn't. A card that size comes formatted as exFAT, our DOS reads FAT32,
+and Windows won't make a FAT32 volume bigger than 32 GB. So I made a 32 GB FAT32 partition in Windows' Disk
+Management, and Claude checked it from the Windows side, read-only, before anything went on it. Then it copied over
+the same files the lab bench puts on its virtual card: the examples, the game, the music and the three Zorks.
+
+## Read the labels
+
+The first `DIR` on the board answered `?CARD ERROR`. Claude typed a tiny BASIC program into the board to send the
+card its very first command by hand. The answer was eight bytes of `$FF`: nobody home.
+
+No document Claude could find gave the card module's pin order, so it had used the order from Sipeed's own NES
+project. It asked me for a photo of the module's back, and there it was in white print: Digilent's standard SD
+layout, with chip select and clock on different pins from the ones it had guessed. Two lines changed in the pin
+file, and:
+
+```text
+DIR
+SYSTEM~1      <DIR>
+MUSIC         <DIR>
+EXAMPLES      <DIR>
+GAMES         <DIR>
+ZORK          <DIR>
+...
+33541152 KB FREE
+```
+
+`CD`, `LOAD` and `SAVE` worked too, and the card-detect switch said a card was in. Then Claude ran `RUN "ZORK"`. The
+story file came off the SD card into the banked RAM on Saturday's SDRAM module, and over the serial line:
+
+```text
+West of House
+You are standing in an open field west of a white house, with a boarded front
+door.
+There is a small mailbox here.
+
+>open mailbox
+Opening the small mailbox reveals a leaflet.
+```
+
+The same Zork that runs in the simulator, now on the real chips, from a real card.
+
+## A pad that was too slow to answer
+
+The gamepad module said nothing either: no pad present. A photo of its back confirmed the pin order this time, so the
+problem was somewhere else. Claude gave the gamepad chip a spare register showing the raw byte that came back, and the
+pad's ID read `$01` instead of `$41`:
+
+```text
+expected  $41 = 0100 0001
+received  $01 = 0000 0001
+```
+
+A PlayStation pad only ever pulls its data line *down*; something weak has to pull it back up. After five low bits
+in a row, the line hadn't climbed back up in time for bit 6. The cure was to talk slower: the bit clock went from
+246 kHz to 62 kHz, giving each bit four times as long. I told Claude a red LED had just come on, on the pad: its analog
+mode, now that something was talking to it properly. It took me two tries to press buttons at the right moment
+(the first time I wasn't watching), and then every button landed on exactly the bit the documentation gives it.
+
+## Four tries and a picture
+
+HDMI was the big one. Claude wrote the encoder that turns each pixel's color into the 10-bit codes HDMI sends, checked
+it by decoding 200,000 random pixels in simulation, and added the 126 MHz clock the bits need: 252 million bits a
+second on each wire pair. Each pair carries the signal and its mirror image.
+
+The FPGA has a part made for exactly this, a 10-to-1 serializer, plus special output buffers for wire pairs. Our
+open-source tools refused the buffers for these pins: their young database for this chip says the pins can't do it,
+although Sipeed's own example, built with Gowin's tools, uses exactly these pins. Claude tried the other kind of
+buffer, then patched the one check that stood in the way, for a test run. Each time the bitstream loaded fine and BASIC
+answered, and the screen stayed dark. I tried my small portable monitor, then a desktop HP: "HDMI: No Signal".
+
+Claude's next idea was to rule out the hardware with Sipeed's own example in Gowin's IDE, but that needed a license
+I had to apply for. While I waited, it changed its approach. A wire pair driven like this is really just two ordinary
+3.3 V pins carrying opposite signals. The serializer was the obstacle, because it takes up both pins of a pair. So
+Claude dropped it: each pin got its own small output register that sends two bits per clock tick, and plain logic
+running at 126 MHz shifts the 10 bits out, the second pin of each pair getting them inverted. No special parts, no
+patched tools. The router said the fast logic was good to 243 MHz, well above the 126 it needs.
+
+I typed back, "ahhh I see output on monitor". Then I switched to the small portable monitor that had shown nothing
+earlier, and it worked there too. Claude loaded `COLOURS.BAS` from the SD card to put all 16 colors on the screen.
+
+## What I took from it
+
+Three modules, three different kinds of problem. The card needed a fact (its pin order), and the fastest way to get
+it was to turn the module over. The pad needed physics: a wire takes time to rise, and the simulator's pads had never
+minded. The picture needed a change of approach once the tools wouldn't go along. Each time Claude found a way to see
+what was actually happening (a BASIC program talking to the card by hand, a register showing the pad's raw answer, a
+simulation decoding the encoder's output) and then fixed what it saw.
+
+## Next time
+
+The board has a picture now, but only the text screen: the video memory on the board is still a small stand-in inside
+the FPGA. Moving it to the SDRAM will bring the graphics layers and the sprites, and with them MIRAGE PATROL, on a
+real screen, played with a real pad.
+
+Deep dive: the HDMI output at [`boards/primer25k/hdmi.v`](../boards/primer25k/hdmi.v), the gamepad at
+[`rtl/io/gamepad.v`](../rtl/io/gamepad.v), the pins at [`boards/primer25k/serial.cst`](../boards/primer25k/serial.cst),
+and the roadmap's [Phase 11.5](../ROADMAP.md).
