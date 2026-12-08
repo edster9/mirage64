@@ -406,6 +406,27 @@ Everything that can be done before the parts arrive, so the hardware day is most
   I2C-shared pins (B2/C2 = DQ12/13, which needed `i2c_as_gpio`) didn't, though they loaded fine into RAM over JTAG.
   Fix: the boards wire only SDRAM DQ0-7 (`sdram.v` DQ_BITS = 8; one byte per word needs no more), no `i2c_as_gpio`.
   (The video memory move may want 16 bits again: then this needs a real answer.)
+- **The video memory on the SDRAM (2026-12-08; the user chose 16 bits at 50.4 MHz):**
+  - **The video chip waits for its memory.** The video memory bus is "ask (when ready), answer later, in order"
+    (`vram.v`). `layer.v`: a map fetcher running ahead + a data fetcher with up to 4 groups on their way, every
+    request tagged; `sprites.v`: an 8-byte queue; `video.v`: a queue of who asked (it survives a reset). The CPU's
+    data ports: a 2-write queue, and the CPU waits (`vhold`, like the banked RAM's hold) for a DATA read's byte.
+    The simulation's memory has a STRESS mode (random "not now", answers 1-16 clocks late); `make test-video` runs
+    pixel-exact both ways.
+  - **Doubled lines** (VSCALE, 240 lines): when nothing changed, the second line isn't made again, the picture shows
+    the first one's buffer once more: half the traffic in 320x240 modes (PATROL, HILLS).
+  - **LATE `$D022`**: lines a layer hadn't finished in time (a write clears it; a reset doesn't).
+  - `system_top` VRAM_EXTERNAL: the video memory on the memory module (`vm_*`).
+  - **The board:** `boards/primer25k/sdram16.v`: video memory + banked RAM in the SDRAM at 50.4 MHz (PLL CLKOUT3),
+    16 bits, rows kept open, DQM byte writes, one remembered word per bank, dual-clock queues (`async_fifo.v`).
+    Read timing found on the board: sdram_clk inverted, data taken on the 3rd clock after READ (4 and 5: garbage;
+    not inverted + 3 worked only by a race). Board build: layer 0 + sprites again, 47% LUTs, 55/56 BSRAM. On the
+    board: MEMTEST 2 MB OK, VRAMTEST (new) 120 KB OK, HILLS / BALLS / BASIC: 0 late lines (a few while a program
+    fills video memory: the CPU goes first).
+  - Tests: `test-sdram16` (both memories on the simulated chip), `test-board-sys` (the board's computer + sdram16 +
+    the chip: boots BASIC, PRINT 6*7). Measured: ~0.5 video bytes per clock when asked every clock (random-ish
+    traffic of three streams).
+  - Flash boot with all 16 data pins (B2/C2 + i2c_as_gpio + HDMI): to check with a power cycle.
 - (Before, 2026-12-04:) the whole machine needed ~21,600 LUTs (93%) and 60 of 56 block RAMs; the placer gave up.
   Without the sprites and layer 0 it fits (72%, 54 block RAMs) and **meets timing: 46.3 MHz after routing**
   (needs 25.2). The SID is still the biggest chip (7,640 LUTs with its voices: the shared multiplier, its operand

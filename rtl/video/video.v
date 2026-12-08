@@ -178,6 +178,7 @@ module video #(
     reg [9:0]  l_hscroll  [0:1];
     reg [9:0]  l_vscroll  [0:1];
     reg [3:0]  l_bmppal   [0:1];
+    reg [7:0]  late_count;        // LATE $D022: lines a layer hadn't finished in time (below)
 
     always @(posedge clk) begin
         if (we) begin
@@ -458,6 +459,7 @@ module video #(
                 6'd30: dout <= {4'd0, spr_coll};
                 6'd32: dout <= backdrop;
                 6'd33: dout <= {6'd0, spr_ctrl};
+                6'd34: dout <= late_count;
                 6'd48, 6'd56: dout <= l_config[addr[3]];
                 6'd49, 6'd57: dout <= {4'd0, l_mapsize[addr[3]]};
                 6'd50, 6'd58: dout <= l_mapbase[addr[3]];
@@ -481,6 +483,8 @@ module video #(
     // The two layers: each draws the NEXT line into its line buffer (layer.v)
     // ========================================================================
     wire       start      = (beam_x == 10'd0) && (next_line < 10'd480);
+    wire       show_go    = (beam_x == 10'd0) && (beam_y < 10'd480);   // a visible line begins
+    wire       l0_show, l1_show, l0_late, l1_late;
     wire       cursor_vis = cur_on && (!cur_blink || frame_count[4]);  // blink: 16 frames on, 16 off
     wire [7:0] l0_q, l1_q;
 
@@ -489,10 +493,10 @@ module video #(
         .config_r (l_config[0]), .mapsize (l_mapsize[0]), .mapbase (l_mapbase[0]), .tilebase (l_tilebase[0]),
         .hscroll (l_hscroll[0]), .vscroll (l_vscroll[0]), .bmp_pal (l_bmppal[0]),
         .cursor_on (1'b0), .cur_x (cur_x), .cur_y (cur_y), .cur_under (cur_under),
-        .start (start), .line (next_line[8:0]),
+        .start (start), .line (next_line[8:0]), .show_go (show_go), .show_buf (l0_show), .late (l0_late),
         .vreq (l0_vreq), .vaddr (l0_vaddr), .vgrant (l0_vgrant), .vvalid (l0_vvalid), .vdata (vram_rdata),
         .freq (l0_freq), .faddr (l0_faddr), .fgrant (l0_fgrant), .fdata (font_q),
-        .rd_addr ({beam_y[0], l_config[0][4] ? {1'b0, beam_x[9:1]} : beam_x}), .rd_q (l0_q)
+        .rd_addr ({l0_show, l_config[0][4] ? {1'b0, beam_x[9:1]} : beam_x}), .rd_q (l0_q)
     );
 
     layer layer1 (
@@ -500,11 +504,21 @@ module video #(
         .config_r (l_config[1]), .mapsize (l_mapsize[1]), .mapbase (l_mapbase[1]), .tilebase (l_tilebase[1]),
         .hscroll (l_hscroll[1]), .vscroll (l_vscroll[1]), .bmp_pal (l_bmppal[1]),
         .cursor_on (cursor_vis), .cur_x (cur_x), .cur_y (cur_y), .cur_under (cur_under),
-        .start (start), .line (next_line[8:0]),
+        .start (start), .line (next_line[8:0]), .show_go (show_go), .show_buf (l1_show), .late (l1_late),
         .vreq (l1_vreq), .vaddr (l1_vaddr), .vgrant (l1_vgrant), .vvalid (l1_vvalid), .vdata (vram_rdata),
         .freq (l1_freq), .faddr (l1_faddr), .fgrant (l1_fgrant), .fdata (font_q),
-        .rd_addr ({beam_y[0], l_config[1][4] ? {1'b0, beam_x[9:1]} : beam_x}), .rd_q (l1_q)
+        .rd_addr ({l1_show, l_config[1][4] ? {1'b0, beam_x[9:1]} : beam_x}), .rd_q (l1_q)
     );
+
+    // LATE ($D022): how many lines a layer hadn't finished when they were due
+    // (it counts up to 255; writing clears it; a reset does NOT, so it can be
+    // read after one). With video memory in the SDRAM, the way to see on the
+    // board whether a mode asks more of it than it gives.
+    initial late_count = 8'd0;
+    always @(posedge clk) begin
+        if (we && addr == 6'd34)                            late_count <= 8'd0;
+        else if ((l0_late | l1_late) && late_count != 8'hFF) late_count <= late_count + 8'd1;
+    end
 
     // ========================================================================
     // The sprites: also one line ahead, into their own line buffer (sprites.v)

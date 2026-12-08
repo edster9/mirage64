@@ -42,6 +42,13 @@
 // Video memory is shared (the CPU's ports, the other layer, the sprites): a
 // layer only gets the turns nobody else uses. A line has 800 clocks; see
 // lesson 10b for what fits.
+//
+// DOUBLED LINES (VSCALE, 240 lines): screen lines 2k and 2k+1 show the same
+// line of the layer. When nothing changed in between (every setting the same,
+// line 2k finished), line 2k+1 isn't made again: the picture simply shows
+// line 2k's buffer once more. Half the video memory traffic in 240-line modes
+// (on the board, video memory is the SDRAM, shared and not instant). So the
+// layer, not the beam, says which buffer is shown (show_buf).
 // ============================================================================
 
 `default_nettype none
@@ -67,9 +74,13 @@ module layer #(
     input  wire [4:0]  cur_y,
     input  wire        cur_under,    // underline: only the cell's last 2 pixel rows
 
-    // When: draw screen line `line` (0..479) into buffer line[0]
+    // When: make screen line `line` (0..479), to be shown next; and show_go: the
+    // beam starts a visible line (show the line made for it)
     input  wire        start,
     input  wire [8:0]  line,
+    input  wire        show_go,
+    output wire        show_buf,     // which of the two line buffers the picture reads now
+    output wire        late,         // a pulse: the last line wasn't finished in time
 
     // Video memory (through the arbiter in video.v)
     output wire        vreq,
@@ -95,7 +106,10 @@ module layer #(
     // Tag kinds
     localparam [1:0] T_MAPLO = 2'd0, T_MAPHI = 2'd1, T_DATA = 2'd2;
 
-    // ---- The line buffer: two lines of 640 pixels (one drawn, one shown) -----
+    // ---- The line buffer: two lines of 640 pixels (one made, one shown) ------
+    reg        prep_buf;         // the buffer of the line made last (shown at the next show_go)
+    reg        disp_q;           // the buffer shown now
+    assign show_buf = show_go ? prep_buf : disp_q;
     reg [7:0] lb [0:2047];
     always @(posedge clk) if (ENABLE && config_r[1:0] != M_OFF) rd_q <= lb[rd_addr];   // (an off layer rests)
 
@@ -227,6 +241,7 @@ module layer #(
     reg [7:0]  next_col, col_v, groups_v;
     reg [16:0] rowaddr_v;
     reg        hflip_v, half_eff;
+    reg        nb_v;
     reg        a_done_v;
 
     // Only on clocks where something can change (speed pass): a byte arriving or
@@ -235,7 +250,23 @@ module layer #(
     // value, so skipping the block is the same hardware: the simulation just
     // doesn't walk through it. (It works because Verilator keeps the block in one
     // piece: -fno-split, see the Makefile.)
-    wire active_now = vvalid | f_pend | vgrant | fgrant | e_on | l_on | start | reset;
+    // Doubled lines: what the last line was made with
+    reg  [7:0] s_cfg, s_mb, s_tb;
+    reg  [3:0] s_ms, s_bp;
+    reg  [9:0] s_hs, s_vs;
+    reg  [6:0] s_cx;
+    reg  [4:0] s_cy;
+    reg  [1:0] s_cur;
+    reg  [8:0] s_line;
+    reg        s_valid;
+    wire same_as_last = s_valid && (line == s_line + 9'd1) && (config_r == s_cfg) && (mapsize == s_ms) &&
+                        (mapbase == s_mb) && (tilebase == s_tb) && (hscroll == s_hs) && (vscroll == s_vs) &&
+                        (bmp_pal == s_bp) && (cur_x == s_cx) && (cur_y == s_cy) && ({cursor_on, cur_under} == s_cur);
+    // the second of a doubled line, the first finished, nothing changed: show it again
+    wire reuse = start && config_r[5] && line[0] && (config_r[1:0] != M_OFF) && !l_on && same_as_last;
+    assign late  = start && l_on;
+
+    wire active_now = vvalid | f_pend | vgrant | fgrant | e_on | l_on | start | show_go | reset;
     always @(posedge clk) if (ENABLE && active_now) begin
         // ---- A byte arrives: the oldest tag says where it goes ------------------
         if (vvalid) begin
@@ -356,6 +387,9 @@ module layer #(
             g_rp   <= g_rp + 2'd1;
         end
 
+        // ---- The beam starts a visible line: show the line made for it ----------
+        if (show_go) disp_q <= prep_buf;
+
         // ---- A new line --------------------------------------------------------
         if (start) begin
             sy     = vscale_line(line, config_r[5]);
@@ -370,7 +404,14 @@ module layer #(
             l_tw16    <= tw16_v;
             l_th16    <= th16;
             l_trow_max <= th16 ? 4'd15 : 4'd7;
-            l_buf     <= line[0];
+            // which buffer: a new line goes into the one NOT shown next; a reused
+            // line is the one shown next, once more
+            nb_v = show_go ? prep_buf : disp_q;
+            prep_buf  <= reuse ? nb_v : ~nb_v;
+            l_buf     <= ~nb_v;
+            s_cfg <= config_r; s_ms <= mapsize; s_mb <= mapbase; s_tb <= tilebase; s_hs <= hscroll;
+            s_vs <= vscroll; s_bp <= bmp_pal; s_cx <= cur_x; s_cy <= cur_y; s_cur <= {cursor_on, cur_under};
+            s_line <= line; s_valid <= 1'b1;
             l_srow    <= sy[8:4];
             l_colmask <= (8'd32 << mapsize[1:0]) - 8'd1;
             // the map row and the pixel row inside it (the map wraps around)
@@ -398,14 +439,14 @@ module layer #(
                        ((config_r[1:0] != M_BMP && hscroll[2:0] != 3'd0) ? 8'd1 : 8'd0);
             b_left <= groups_v;
             a_done_v = (config_r[1:0] == M_BMP) || (config_r[1:0] == M_OFF);
-            a_left <= a_done_v ? 8'd0 :
+            a_left <= (a_done_v || reuse) ? 8'd0 :
                       tw16_v ? ((groups_v + {7'd0, hscroll[3]} + 8'd1) >> 1) : groups_v;
             // a bitmap: its line starts at TILEBASE + line x (bytes per line: 40 or 80, x bits per pixel)
             bmp_row  = ({8'd0, sy} << 2) + {8'd0, sy};                       // sy x 5 ...
             bmp_addr <= {tilebase, 9'd0} + (bmp_row << (4'd3 + {3'd0, ~config_r[4]} + {2'd0, config_r[3:2]}));
             e_skip   <= (config_r[1:0] == M_BMP) ? 3'd0 : hscroll[2:0];
-            l_on     <= (config_r[1:0] != M_OFF);
-            b_step   <= (config_r[1:0] == M_OFF) ? B_IDLE : B_SETUP;
+            l_on     <= (config_r[1:0] != M_OFF) && !reuse;
+            b_step   <= (config_r[1:0] == M_OFF || reuse) ? B_IDLE : B_SETUP;
             // whatever is still on its way belongs to the old line: drop it (the
             // answers still come, in order, and still pop their tags)
             drop     <= tq_cnt + {3'd0, vgrant} - {3'd0, vvalid};
@@ -433,6 +474,7 @@ module layer #(
             tq_cnt <= 4'd0;
             drop   <= 4'd0;
             l_mode <= M_OFF;
+            s_valid <= 1'b0;
         end
     end
 
