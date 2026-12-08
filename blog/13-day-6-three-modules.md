@@ -11,8 +11,8 @@ summary: "Three modules and a keyboard in one afternoon. Two modules needed thei
 
 *The HDMI and SD card modules arrived over the weekend. On Monday afternoon the board went back on the desk with
 three modules plugged in: a card reader, a gamepad port and an HDMI output. By 4:19 pm all three worked, Zork I was
-loading from a real SD card, and the Mirage 64 was on a real monitor. By 4:32 pm it had a real USB keyboard too,
-and needed the PC for nothing but power.*
+loading from a real SD card, and the Mirage 64 was on a real monitor. By 4:32 pm it had a real USB keyboard too:
+once the PC has loaded it into the FPGA, the Mirage 64 needs it for nothing but power.*
 
 ## Before anything else: a card
 
@@ -116,7 +116,7 @@ keyboard out while a key is held, so that no key stays stuck down.
 
 The first two tries showed nothing, because I forgot to actually type. Then:
 "its working... I can see it work on the monitor". An Amazon Basics keyboard, a monitor, a microSD card: the
-Mirage 64 at `READY.` with no PC needed.
+Mirage 64 at `READY.`, with the PC only there to load it and power it.
 
 ## What I took from it
 
