@@ -5,6 +5,7 @@ date: 2026-12-07
 chapter: 13
 phases: "11.5: the SD card, gamepad and HDMI modules, a USB keyboard, and booting from flash"
 summary: "Three modules, a keyboard and a cold start in one afternoon. Two modules needed their pin labels read off the back, one needed a slower clock, the picture took five tries and two monitors saying No Signal, the keyboard explained an LED that never blinked, and starting from flash took seventeen power cycles."
+cover: images/13-colours-on-the-board.jpg
 ---
 
 # Day 6: A card, a pad, a picture, a keyboard, and no PC
@@ -13,6 +14,12 @@ summary: "Three modules, a keyboard and a cold start in one afternoon. Two modul
 three modules plugged in: a card reader, a gamepad port and an HDMI output. By 4:19 pm all three worked, Zork I was
 loading from a real SD card, and the Mirage 64 was on a real monitor. By 4:32 pm it had a real USB keyboard too, and
 by 5:48 pm it started all by itself from the board's flash memory: power on, `READY.`, no PC.*
+
+![The Mirage 64 on the real board: a monitor showing BASIC and the 16 colours, the Tang Primer 25K with its modules, a gamepad and a USB keyboard](images/13-colours-on-the-board.jpg)
+
+*The next morning, for the record: `COLOURS.BAS` loaded from the SD card and run from the USB keyboard. Under the
+HDMI cable, the Tang Primer 25K with its modules: HDMI, the SD card, the Game Module (the pad's plug), and the SDRAM
+module underneath.*
 
 ## Before anything else: a card
 
@@ -56,7 +63,13 @@ There is a small mailbox here.
 Opening the small mailbox reveals a leaflet.
 ```
 
-The same Zork that runs in the simulator, now on the real chips, from a real card.
+The same Zork that runs in the simulator, now on the real chips, from a real card. (That afternoon it played over
+the serial line; the screen and keyboard came later in the day.)
+
+![Zork I on the monitor, played from the USB keyboard, with the gamepad and the board in front](images/13-zork-on-the-board.jpg)
+
+*The next morning, with the screen and the keyboard: Zork I from the SD card, the story in the SDRAM, the status
+line ("Score: 0  Moves: 3") at the top.*
 
 ## A pad that was too slow to answer
 
