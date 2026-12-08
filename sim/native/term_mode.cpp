@@ -9,6 +9,7 @@
 //   ... --fast                                 don't hold the clock to real time
 //   ... --sd CARD.img                          with an SD card
 //   ... --link-port N / --no-link              Mirage Link's TCP port (default 6464)
+//   ... --min-seconds S                        scripted: run at least S seconds (machine time)
 //
 // No window: your terminal window becomes the Mirage 64's serial terminal,
 // exactly as if you'd run `screen /dev/ttyUSB0 115200` with the real board on
@@ -58,6 +59,11 @@ static void OnSigint(int) { g_stop = 1; }
 int RunTerminal(int argc, char** argv, bool fast, bool serve) {
     Machine m(argc, argv);
     m.Reset();
+    // --min-seconds S (scripted): keep running at least S seconds of machine time,
+    // for programs that go quiet for a while between reports (SPIN3D: one a test).
+    double min_seconds = 0;
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::string(argv[i]) == "--min-seconds") min_seconds = std::atof(argv[i + 1]);
 
     const bool tty_in = !serve && isatty(STDIN_FILENO), tty_out = isatty(STDOUT_FILENO);
 
@@ -125,7 +131,8 @@ int RunTerminal(int argc, char** argv, bool fast, bool serve) {
             }
         } else if (m.Serial().Queued() == 0 && quiet >= (heard ? kLineQuiet : kBootWait)) {
             if (next_line == script.size()) {
-                if (quiet >= kDoneQuiet) break;              // script done, 6502 quiet: finished
+                if (quiet >= kDoneQuiet && double(m.Cycles() - c0) / kClockHz >= min_seconds)
+                    break;                                   // script done, 6502 quiet: finished
             } else {
                 m.Serial().Send(script[next_line++]);
                 quiet = 0;

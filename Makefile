@@ -162,7 +162,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run speed prof bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -226,11 +226,13 @@ APPS_BUILD  := $(BUILD)/apps
 APP_PRGS    := $(patsubst sw/apps/%.s,$(APPS_BUILD)/%.prg,$(wildcard sw/apps/*.s))
 GAMES_BUILD := $(BUILD)/games
 GAME_PRGS   := $(patsubst sw/games/%.s,$(GAMES_BUILD)/%.prg,$(wildcard sw/games/*.s))
+DEMOS_BUILD := $(BUILD)/demos
+DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg
 ZORK_PRG    := $(BUILD)/zmachine/zork.prg
 MUSIC_BUILD := $(BUILD)/music
 MUSIC_SIDS  := $(patsubst sw/music/%.s,$(MUSIC_BUILD)/%.sid,$(wildcard sw/music/*.s))
 
-examples: $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(ZORK_PRG)
+examples: $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(DEMO_PRGS) $(ZORK_PRG)
 
 # The Z-machine (Phase 11): Infocom's games. A game-style program at $1000; the
 # story files (third_party/zork) go on the card as /ZORK/ZORK1.Z3 ...
@@ -244,6 +246,15 @@ $(GAMES_BUILD)/%.prg: sw/games/%.s sw/games/game.cfg sw/include/mirage64.inc
 	@mkdir -p $(GAMES_BUILD)
 	ca65 -g -I sw/include -l $(GAMES_BUILD)/$*.lst -o $(GAMES_BUILD)/$*.o $<
 	ld65 -C sw/games/game.cfg -Ln $(GAMES_BUILD)/$*.lbl -o $@ $(GAMES_BUILD)/$*.o
+
+# Demos take over the machine like games (sw/games/game.cfg). SPIN3D, the 3D
+# benchmark, looks up shapes and tables made by a Python script.
+$(DEMOS_BUILD)/spin3d_data.inc: sw/tools/make_spin3d_data.py
+	@mkdir -p $(DEMOS_BUILD)
+	python3 $< $@
+$(DEMOS_BUILD)/spin3d.prg: sw/demos/spin3d.s $(DEMOS_BUILD)/spin3d_data.inc sw/games/game.cfg sw/include/mirage64.inc
+	ca65 -g -I sw/include -I $(DEMOS_BUILD) -l $(DEMOS_BUILD)/spin3d.lst -o $(DEMOS_BUILD)/spin3d.o $<
+	ld65 -C sw/games/game.cfg -Ln $(DEMOS_BUILD)/spin3d.lbl -o $@ $(DEMOS_BUILD)/spin3d.o
 
 $(APPS_BUILD)/%.prg: sw/apps/%.s sw/apps/apps.cfg sw/include/mirage64.inc
 	@mkdir -p $(APPS_BUILD)
@@ -356,6 +367,18 @@ prof: check-env rom examples
 	                          $(COMMON)/sd_card.cpp $(COMMON)/fat32.cpp) > $(PROF)/build.log
 	SPEED_SECONDS=2 PROF_OUT=$(PROF)/samples.txt ./$(PROF)/prof $(WORKLOAD)
 	python3 sw/tools/prof_report.py $(PROF)/prof $(PROF)/samples.txt $(PROF) 40 | tee $(PROF)/report.txt
+
+# Where a 6502 program spends its time (sim/test/prof6502.cpp):
+#   make prof6502 PRG=build/demos/spin3d.prg AS=/DEMOS/SPIN3D.PRG KEYS="  " MS=3000
+prof6502: check-env rom examples
+	@mkdir -p $(TEST)/prof6502_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/prof6502_obj -o prof6502 \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/prof6502.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
+	                          $(COMMON)/fat32.cpp) > /dev/null
+	./$(TEST)/prof6502_obj/prof6502 $(PRG) $(AS) "$(KEYS)" $(or $(MS),3000)
 
 bench: sim
 	@for s in 0 1 2 3; do echo "--- switches=$$s"; ./$(NATIVE)/$(EXE) --bench --switches $$s; done
@@ -805,7 +828,7 @@ term: $(PYENV)/bin/pyterm.py
 #   make board-run PRG=build/examples/memtest.prg
 board-run: $(PYENV)/bin/pyterm.py
 	@test -n "$(PRG)" || { echo "usage: make board-run PRG=file.prg"; exit 1; }
-	@$(PYENV)/bin/python sw/tools/board_run.py $(PRG) $(if $(WAIT),--wait $(WAIT))
+	@$(PYENV)/bin/python sw/tools/board_run.py $(PRG) $(if $(WAIT),--wait $(WAIT)) $(if $(SAVE),--save $(SAVE))
 
 clean:
 	rm -rf $(BUILD)

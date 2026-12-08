@@ -435,6 +435,15 @@ Everything that can be done before the parts arrive, so the hardware day is most
     cycles a byte, the CPU's limit); reading 2.3 MB/s (SDRAM waits); plotting 143,000 pixels/s (176 cycles), lines
     128,000 pixels/s (197 cycles). In the simulator (instant memory) only reading is faster (2.7x); plot/line change
     2%: drawing speed is the software's, not the memory's. Comparison with the C64 and the X16: blog chapter 15.
+  - **SPIN3D** (`sw/demos/spin3d.s`, data from `sw/tools/make_spin3d_data.py`; `RUN "DEMOS/SPIN3D"`): nine 3D
+    tests (wireframe and solid: cubes, five regular solids, an original ship), double-buffered 8-bit 320x176 in
+    video memory, a text-layer dashboard measuring fps, "could do" and erase/math/draw shares every second; averages
+    to the serial port. Lines walk with the port's step (1 or 320): 14 cycles a pixel. On the board (= simulator):
+    four wireframe ships (176 edges, hidden lines) 60 fps, could do 76; sixteen wireframe cubes 30 (45); four solid
+    ships 30 (46). In busy scenes the 3D math is the biggest share (38-65%): a hardware multiplier is the first
+    helper worth having, if ever. New tools: `make prof6502` (which routine the 6502 spends its clocks in),
+    `--min-seconds` for scripted `--term` runs, `make board-run SAVE=DIR/NAME.PRG` (the board saves the program to
+    its own card). Blog chapter 16.
 - (Before, 2026-12-04:) the whole machine needed ~21,600 LUTs (93%) and 60 of 56 block RAMs; the placer gave up.
   Without the sprites and layer 0 it fits (72%, 54 block RAMs) and **meets timing: 46.3 MHz after routing**
   (needs 25.2). The SID is still the biggest chip (7,640 LUTs with its voices: the shared multiplier, its operand
