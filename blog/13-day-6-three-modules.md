@@ -1,5 +1,5 @@
 ---
-title: "Day 6: A card, a pad, a picture and a keyboard"
+title: "Day 6: A card, a pad, a picture, a keyboard, and no PC"
 series: "How I Used Claude to Build a Retro 64K Computer"
 date: 2026-12-07
 chapter: 13
@@ -7,12 +7,12 @@ phases: "11.5: the SD card, gamepad and HDMI modules on the real board"
 summary: "Three modules and a keyboard in one afternoon. Two modules needed their pin labels read off the back, one needed a slower clock, the picture took four tries and two monitors saying No Signal, and the keyboard explained an LED that never blinked."
 ---
 
-# Day 6: A card, a pad, a picture and a keyboard
+# Day 6: A card, a pad, a picture, a keyboard, and no PC
 
 *The HDMI and SD card modules arrived over the weekend. On Monday afternoon the board went back on the desk with
 three modules plugged in: a card reader, a gamepad port and an HDMI output. By 4:19 pm all three worked, Zork I was
-loading from a real SD card, and the Mirage 64 was on a real monitor. By 4:32 pm it had a real USB keyboard too:
-once the PC has loaded it into the FPGA, the Mirage 64 needs it for nothing but power.*
+loading from a real SD card, and the Mirage 64 was on a real monitor. By 4:32 pm it had a real USB keyboard too, and
+by 5:48 pm it started all by itself from the board's flash memory: power on, `READY.`, no PC.*
 
 ## Before anything else: a card
 
@@ -116,7 +116,31 @@ keyboard out while a key is held, so that no key stays stuck down.
 
 The first two tries showed nothing, because I forgot to actually type. Then:
 "its working... I can see it work on the monitor". An Amazon Basics keyboard, a monitor, a microSD card: the
-Mirage 64 at `READY.`, with the PC only there to load it and power it.
+Mirage 64 at `READY.`, with the PC only there to load it and power it (for another hour).
+
+## Starting by itself
+
+Until then, the PC loaded the Mirage 64 into the FPGA every time, and it was gone at power-off. The board has a flash
+chip for exactly this, and Claude added `make flash` to write it there. The write worked and read back perfectly, but
+after a power cycle only the POWER light came on: READY and DONE stayed dark. The FPGA had refused to load it.
+
+I reminded Claude that our older project on this board had flashed designs fine. It looked: same command, but a
+different setting in the build. That gave it a way in: if a simpler bitstream boots, the problem is in ours. The
+plain blink design booted. So it started building tiny test designs, each adding one ingredient of the Mirage 64,
+and I power-cycled the board and reported the lights. Block RAM with contents: all lights on. The PLL: on. The
+setting from the old project: on. One HDMI output register: on. The whole HDMI output on its own, with a test
+pattern: on, and the gradient came back by itself after power-up. The whole computer without HDMI: on. The whole
+computer without the SDRAM: on, and `READY.` on the monitor.
+
+Two of the SDRAM's data pins turned out to be the FPGA's own configuration pins (I2C), freed by a special setting.
+That setting together with HDMI's output registers was the only combination that wouldn't boot from flash. Our
+controller only ever uses the low byte of each 16-bit memory word, so those two pins, and the six others of the
+upper byte, simply came out of the design, setting and all. MEMTEST still said `2 MB OK`. One more power cycle,
+and the Mirage 64 came up on the monitor by itself.
+
+It took about a dozen power cycles. Claude also had a few wrong turns: a theory about a checksum in the bitstream that
+two tests disproved, and a build that silently never ran because it was started without its tools, which I noticed
+because it was taking so long. But every test answered a yes-or-no question, and the answers added up.
 
 ## What I took from it
 
