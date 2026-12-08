@@ -4,7 +4,7 @@
 // A PS2 pad talks a simple serial protocol, the same family as SPI (Phase 8):
 //
 //   ATT  "attention": the host pulls it low to talk to one pad (one wire per pad)
-//   CLK  the host's clock, ~250 kHz; idle high
+//   CLK  the host's clock, ~62 kHz here (pads take up to ~500); idle high
 //   CMD  host -> pad, one bit per clock, least significant bit first
 //   DAT  pad -> host, at the same time (the pad only pulls it low: "open drain")
 //
@@ -17,7 +17,7 @@
 // The buttons come as 16 bits, 0 = pressed. This chip asks both pads about 90
 // times a second, all by itself, and keeps the answers for the CPU, turned
 // around: 1 = pressed. It counts time in ticks of the C64 clock (~1 MHz, from
-// clock_gen): plenty for a 246 kHz bit clock, and 25 times less work than
+// clock_gen): plenty for a 62 kHz bit clock, and 25 times less work than
 // counting the 25 MHz master clock (lesson "speed").
 //
 //   $D700 PAD1     bit 0 SELECT  1 L3  2 R3  3 START  4 UP  5 RIGHT  6 DOWN  7 LEFT
@@ -25,6 +25,9 @@
 //   $D702 PAD2, $D703 PAD2_HI: the same for pad 2
 //   $D704 STATUS   bit 0: pad 1 answered (connected), bit 1: pad 2
 //   $D705 ID1      $D706 ID2: what kind of pad answered ($41 digital, $73 analog)
+//   $D707 RAW      the ID byte of the last exchange as it came off the wire, even
+//                  when nothing valid answered ($FF: DAT never went low): for
+//                  checking the wiring on a real board
 //   (The registers repeat every 8 bytes.)
 //
 // On the board: the Sipeed Game Module on PMOD 3 (two pads, one ATT each,
@@ -51,9 +54,15 @@ module gamepad #(
 );
 
     // ---- Timing, in ticks of the C64 clock (985,248 a second) ------------------------
-    localparam [5:0]  HALF  = 6'd1;        // half a bit: 2 ticks -> a 246 kHz bit clock
+    // Half a bit: 8 ticks -> a 62 kHz bit clock. (It was 246 kHz, which the lab
+    // bench's pads took happily; a real pad on the Game Module didn't: DAT is
+    // only ever pulled LOW by the pad, and the weak pull-up couldn't get it back
+    // up within a 4 us bit. The first ID read $01 instead of $41.)
+    localparam [5:0]  HALF  = 6'd7;
     localparam [9:0]  GAP   = 10'd20;      // ~20 us after ATT, between bytes, after the last
-    localparam [17:0] EVERY = 18'd10250;   // ask again every ~10.4 ms: ~90 times a second
+    // Ask again every ~11 ms, ~90 times a second: the wait plus both pads' exchanges
+    // (~766 ticks each at 62 kHz) add up to ~10,850 ticks.
+    localparam [17:0] EVERY = 18'd9290;
 
     reg [17:0] wait_cnt;
     reg [9:0]  gap_cnt;
@@ -174,7 +183,7 @@ module gamepad #(
                 3'd4: dout <= {6'd0, present};
                 3'd5: dout <= id[0];
                 3'd6: dout <= id[1];
-                default: dout <= 8'd0;
+                default: dout <= id_rx;
             endcase
         end
     end

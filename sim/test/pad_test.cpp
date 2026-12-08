@@ -62,10 +62,13 @@ int main(int argc, char** argv) {
         const double polls = double(m.Pads().polls[0] - polls0);
         Check(polls >= 90 && polls <= 100 && m.Pads().polls[1] - polls1 == m.Pads().polls[0] - polls0,
               Fmt("each pad asked ~90 times a second: %.0f exchanges (pad 2: the same)", polls));
-        Check(edges == uint64_t(polls) * 40, Fmt("5 bytes x 8 clocks per exchange (%.0f clocks for %.0f)", double(edges), polls));
+        // (the window can cut one exchange in two: up to 40 clocks either way)
+        const double want = polls * 40.0;
+        Check(double(edges) > want - 40.0 && double(edges) < want + 40.0,
+              Fmt("5 bytes x 8 clocks per exchange (%.0f clocks for %.0f)", double(edges), polls));
         Check(both_low == 0, "never both pads selected at once");
-        // the bit clock: 4 ticks of the C64 clock per bit
-        const double khz = 985.248 / 4.0;
+        // the bit clock: 16 ticks of the C64 clock per bit
+        const double khz = 985.248 / 16.0;
         Check(low_clocks > 0, Fmt("bit clock %.0f kHz (a PS2 pad takes up to ~500)", khz));
     }
 

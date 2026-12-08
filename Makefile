@@ -739,12 +739,14 @@ pnr: check-env rom
 	@{ grep -A40 "Device utilisation" $(PNR)/nextpnr.log | grep -E "LUT4|ALU|DFF|BSRAM|IOB|PLLA" | sed 's/^Info: *//'; \
 	   grep -E "Max frequency for clock" $(PNR)/nextpnr.log | tail -2 | sed 's/^Info: *//'; } | tee $(PNR)/summary.txt
 
-# First light on the real board (Phase 11.5): bitstreams for the bare Primer 25K
-# + dock (no modules yet), and loading them over the dock's USB-C port.
+# The real board (Phase 11.5): bitstreams for the Primer 25K + dock, and loading
+# them over the dock's USB-C port.
 #   make board            -> build/board/blink0.fs (LED, 50 MHz), blink1.fs (LED via our PLL),
-#                            serial.fs (the Mirage 64 without a monitor: BASIC over USB-C serial)
+#                            serial.fs (the Mirage 64 with its modules: HDMI picture, SD card,
+#                            gamepads, SDRAM banked RAM; BASIC also over USB-C serial;
+#                            no sound, sprites or layer 0 yet)
 #   make prog BIT=serial  -> load build/board/serial.fs into the FPGA (until power-off)
-#   make term             -> a terminal on the board's serial port (Ctrl+] quits; sw/tools/board_term.py)
+#   make term             -> a terminal on the board's serial port (~. quits; sw/tools/board_term.py)
 # WSL: attach the board first (Windows terminal, admin once for `usbipd bind`):
 #   usbipd attach --wsl --busid <id> --auto-attach
 BOARD_BUILD := $(BUILD)/board
@@ -756,9 +758,9 @@ $(BOARD_BUILD)/blink%.fs: $(BOARD)/blink.v $(BOARD)/dock.cst | check-env
 	yosys -q -l $(BOARD_BUILD)/blink$*.yosys.log -p "read_verilog $(BOARD)/blink.v; chparam -set USE_PLL $* blink; synth_gowin -family gw5a -nolutram -top blink -json $(BOARD_BUILD)/blink$*.json"
 	$(PNR_BOARD) --json $(BOARD_BUILD)/blink$*.json --write $(BOARD_BUILD)/blink$*.routed.json --vopt cst=$(BOARD)/dock.cst --freq 50 -l $(BOARD_BUILD)/blink$*.pnr.log
 	gowin_pack -d $(PNR_FAMILY) -o $@ $(BOARD_BUILD)/blink$*.routed.json 2>/dev/null
-$(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hex_display.v $(BOARD)/sdram.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
+$(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi.v $(BOARD)/sdram.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
 	@mkdir -p $(BOARD_BUILD)
-	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hex_display.v $(BOARD)/sdram.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
+	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi.v $(BOARD)/sdram.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
 	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --vopt i2c_as_gpio --freq 25.2 -l $(BOARD_BUILD)/serial.pnr.log
 	gowin_pack -d $(PNR_FAMILY) --i2c_as_gpio -o $@ $(BOARD_BUILD)/serial.routed.json 2>/dev/null
 	@grep -E "LUT4:|BSRAM:" $(BOARD_BUILD)/serial.pnr.log | sed 's/^Info: *//'; grep "Max frequency" $(BOARD_BUILD)/serial.pnr.log | tail -1 | sed 's/^Info: *//'

@@ -14,30 +14,69 @@ IO_PORT "uart_rx" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 IO_LOC  "uart_tx" C3;
 IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
 
-// ---- Sipeed PMOD modules (pins as in Sipeed's pmod_digitalTube-2bit example) ----
-// 8 LEDs on the G11 row
-IO_LOC "pmod_led[0]" G11;
-IO_LOC "pmod_led[1]" G10;
-IO_LOC "pmod_led[2]" D11;
-IO_LOC "pmod_led[3]" D10;
-IO_LOC "pmod_led[4]" B11;
-IO_LOC "pmod_led[5]" B10;
-IO_LOC "pmod_led[6]" C11;
-IO_LOC "pmod_led[7]" C10;
-// 2-digit display on the A11 row (segments in the module's own order; see hex_display.v)
-IO_LOC "pmod_seg[0]" A10;
-IO_LOC "pmod_seg[1]" A11;
-IO_LOC "pmod_seg[2]" E11;
-IO_LOC "pmod_seg[3]" E10;
-IO_LOC "pmod_seg[4]" L5;
-IO_LOC "pmod_seg[5]" K11;
-IO_LOC "pmod_seg[6]" L11;
-IO_LOC "pmod_sel" K5;
-// 4 switches on the F5 row (the 4 buttons, F5 G7 H7 J5, aren't used yet)
-IO_LOC "pmod_sw[0]" G5;
-IO_LOC "pmod_sw[1]" G8;
-IO_LOC "pmod_sw[2]" H8;
-IO_LOC "pmod_sw[3]" H5;
+// ---- Sipeed PMOD modules --------------------------------------------------------
+// The dock's three PMOD ports, 8 balls each in PMOD order (pins 1-4, then 7-10;
+// 5/6 and 11/12 are ground and 3.3 V), from litex-boards' dock table:
+//   j4: G11 D11 B11 C11 G10 D10 B10 C10   (the HDMI module)
+//   j5: A11 E11 K11 L5  A10 E10 L11 K5    (the TF card module)
+//   j6: F5  G7  H8  H5  G5  G8  H7  J5    (the Game Module)
+//
+// HDMI (PMOD_DVI) on j4: the pairs of Sipeed's hdmi/svo example, as "emulated LVDS": two plain
+// 3.3 V pins per pair, the negative one sending the inverted bits (hdmi.v: an ODDR on each pin).
+IO_LOC  "tmds_d_p[0]" B11;
+IO_PORT "tmds_d_p[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_n[0]" B10;
+IO_PORT "tmds_d_n[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_p[1]" D11;
+IO_PORT "tmds_d_p[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_n[1]" D10;
+IO_PORT "tmds_d_n[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_p[2]" G11;
+IO_PORT "tmds_d_p[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_n[2]" G10;
+IO_PORT "tmds_d_n[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_clk_p" C11;
+IO_PORT "tmds_clk_p" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "tmds_clk_n" C10;
+IO_PORT "tmds_clk_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// TF card module (Digilent's PmodMicroSD layout, as printed on it; square pad = pin 1):
+//   pin 1 D3 = CS, 2 CMD = MOSI, 3 D0 = MISO, 4 CLK, 7 D1, 8 D2, 9 CD (0 = card in), 10 WP
+IO_LOC  "sd_cs_n" A11;
+IO_PORT "sd_cs_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "sd_mosi" E11;
+IO_PORT "sd_mosi" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "sd_miso" K11;
+IO_PORT "sd_miso" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "sd_sck" L5;
+IO_PORT "sd_sck" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "sd_dat12[0]" A10;
+IO_PORT "sd_dat12[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "sd_dat12[1]" E10;
+IO_PORT "sd_dat12[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "sd_cd_n" L11;
+IO_PORT "sd_cd_n" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "sd_wp" K5;
+IO_PORT "sd_wp" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+// Game Module: two PlayStation pads, each with its own 4 wires (as nestang's joystick pins):
+//   pin 1 ATT1, 2 CMD1, 3 DAT1, 4 CLK1, 7 ATT2, 8 CMD2, 9 DAT2, 10 CLK2
+IO_LOC  "pad_att_n[0]" F5;
+IO_PORT "pad_att_n[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "pad_cmd[0]" G7;
+IO_PORT "pad_cmd[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "pad_dat[0]" H8;
+IO_PORT "pad_dat[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "pad_clk[0]" H5;
+IO_PORT "pad_clk[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "pad_att_n[1]" G5;
+IO_PORT "pad_att_n[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "pad_cmd[1]" G8;
+IO_PORT "pad_cmd[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "pad_dat[1]" H7;
+IO_PORT "pad_dat[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "pad_clk[1]" J5;
+IO_PORT "pad_clk[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
 
 // ---- Sipeed's SDRAM module on the 2x20 header (pins from Sipeed's LiteX example) ----
 IO_LOC  "sdram_clk" E3;

@@ -71,6 +71,7 @@ module system_top #(
     // VGA connector: 4-bit DACs per color, syncs active LOW in this mode.
     output wire       vga_hsync,
     output wire       vga_vsync,
+    output wire       vga_de,     // 1 = a visible pixel (for HDMI: VGA doesn't need it)
     output wire [3:0] vga_r,
     output wire [3:0] vga_g,
     output wire [3:0] vga_b,
@@ -413,6 +414,7 @@ module system_top #(
         .vram_rvalid (vram_rvalid),
         .hsync_n     (vga_hsync),
         .vsync_n     (vga_vsync),
+        .de          (vga_de),
         .r           (vga_r),
         .g           (vga_g),
         .b           (vga_b)

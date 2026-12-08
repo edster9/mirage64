@@ -48,7 +48,7 @@ value  = ["cpu_we", "cpu_dout", "cpu_din"]
 #      as on real schematics ("every pin labelled clk is connected").
 [wires]
 nets = ["cpu_din", "cpu_we", "xm_req", "xm_we", "xm_addr", "xm_wdata", "xm_ack", "xm_rdata", "audio_valid", "audio_sample", "sd_cs_n", "sd_sck", "sd_mosi", "sd_miso", "sd_cd_n", "vram_req", "vram_we", "vram_addr", "vram_wdata", "vram_rdata", "vram_rvalid",
-        "vga_hsync", "vga_vsync", "vga_r", "vga_g", "vga_b", "uart_rx", "uart_tx", "uart_rts_n",
+        "vga_hsync", "vga_vsync", "vga_de", "vga_r", "vga_g", "vga_b", "uart_rx", "uart_tx", "uart_rts_n",
         "key_valid", "key_code", "key_down", "leds", "pad_att_n", "pad_clk", "pad_cmd", "pad_dat"]
 route = { cpu_din = { via_x = 31 }, cpu_we = { via_x = 34 } }
 
@@ -409,8 +409,9 @@ subtitle = "VGA connector · HDMI on the board"
 pitch    = 8
 at = [172, 94]
 w = 38
-top = ["vga_hsync", "vga_vsync", "vga_r", "vga_g", "vga_b"]
-info = """The monitor connector: 4 bits each of red, green and blue, and the two syncs.
+top = ["vga_hsync", "vga_vsync", "vga_de", "vga_r", "vga_g", "vga_b"]
+info = """The monitor connector: 4 bits each of red, green and blue, the two syncs, and
+DE ("display enable": 1 = a visible pixel), which HDMI needs.
 On the board, PMOD_DVI turns these into HDMI."""
 
 # ============================================================================

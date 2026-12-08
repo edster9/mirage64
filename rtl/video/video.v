@@ -125,6 +125,7 @@ module video #(
     // ---- The monitor connector
     output reg        hsync_n,
     output reg        vsync_n,
+    output reg        de,         // 1 = a visible pixel (HDMI needs it; VGA monitors don't)
     output reg  [3:0] r,
     output reg  [3:0] g,
     output reg  [3:0] b
@@ -518,6 +519,7 @@ module video #(
     always @(posedge clk) begin
         hsync_n <= s2_hs;
         vsync_n <= s2_vs;
+        de      <= s2_act;
         if (!s2_act)        {r, g, b} <= 12'h000;
         else if (test_mode) {r, g, b} <= s2_pat;
         else                {r, g, b} <= {s2_r, s2_gb};

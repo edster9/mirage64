@@ -7,21 +7,20 @@
 // which has a USB-serial bridge built in (115,200 baud, 8N1): BASIC answers
 // there, exactly as in Phase 4.
 //
-// Left out (build profile): the sound chip, the sprites, layer 0, the gamepads;
+// Left out (build profile): the sound chip, the sprites, layer 0;
 // the video chip's picture isn't connected to anything, so the tools drop it.
 // What stays of the video chip: its registers and 8 KB of video memory, because
 // the kernel keeps the text screen there and the line editor reads your line
 // back from it when you press Enter (even when you typed it over serial).
 //
 // Pins (serial.cst): 50 MHz on E2, button on H11 (reset), serial on B3 (in) /
-// C3 (out), LED on L6 (the heartbeat). And Sipeed's PMOD modules, as in their
-// own pmod_digitalTube-2bit example:
-//   8 LEDs (G11 row)        <- the LED register $D600   (POKE 54784,n)
-//   2-digit display (A11)   <- the same register, in hex (POKE 54784,66 shows 42)
-//   4 switches (F5 row)     -> the switches register $D602 (PEEK(54786)), bits 2..0
-// And the SDRAM module on the 2x20 header (pins from Sipeed's LiteX example):
-// the banked RAM, through sdram.v.
-// The modules' LEDs and segments light on a 0: inverted here.
+// C3 (out), LED on L6 (the heartbeat). Sipeed's modules (since 2026-12-07):
+//   the TF card module (PMOD j5)  <- the SPI chip $D500: the SD card, in SPI mode
+//   the Game Module (PMOD j6)     <- the gamepad chip $D700: two PlayStation pads
+//   the SDRAM module (2x20 header) <- the banked RAM, through sdram.v
+//   the HDMI module (PMOD j4)     <- the video chip's picture, through hdmi.v
+// The first-light LED and 2-digit display modules are gone (their balls now
+// belong to the HDMI and TF card modules); hex_display.v stays for later.
 // ============================================================================
 
 `default_nettype none
@@ -32,10 +31,25 @@ module primer25k_serial (
     input  wire uart_rx,
     output wire uart_tx,
     output wire led,
-    output wire [7:0] pmod_led,   // the 8-LED module (0 = lit)
-    output wire [6:0] pmod_seg,   // the 2-digit display's segments (0 = lit)
-    output wire       pmod_sel,   // ... which digit (1 = left)
-    input  wire [3:0] pmod_sw,    // the switches
+
+    // the HDMI (DVI) module: blue, green, red, clock; each a pair of pins
+    output wire [2:0] tmds_d_p, tmds_d_n,
+    output wire       tmds_clk_p, tmds_clk_n,
+
+    // the TF card module, in SPI mode
+    output wire       sd_cs_n,     // DAT3
+    output wire       sd_sck,      // CLK
+    output wire       sd_mosi,     // CMD
+    input  wire       sd_miso,     // DAT0
+    input  wire [1:0] sd_dat12,    // DAT1, DAT2: unused in SPI mode (pulled up)
+    input  wire       sd_cd_n,     // card detect: 0 = a card is in
+    input  wire       sd_wp,       // write protect (microSD has none): unused
+
+    // the Game Module: each pad has its own four wires
+    output wire [1:0] pad_att_n,
+    output wire [1:0] pad_clk,
+    output wire [1:0] pad_cmd,
+    input  wire [1:0] pad_dat,
 
     // Sipeed's SDRAM module on the 2x20 header: the banked RAM (2 MB of its 32)
     output wire        sdram_clk,
@@ -48,25 +62,27 @@ module primer25k_serial (
     output wire [1:0]  sdram_dqm,
     inout  wire [15:0] sdram_dq
 );
-    wire [7:0]  leds;
+    wire        p_clk, p_cmd;
     wire        xm_req, xm_we, xm_ack;
     wire [23:0] xm_addr;
     wire [7:0]  xm_wdata, xm_rdata;
-    wire clk, reset;
-    primer25k_clock clocks (.clk50(clk50), .btn_reset(btn_reset), .clk(clk), .reset(reset));
+    wire clk, clk_5x, reset;
+    primer25k_clock clocks (.clk50(clk50), .btn_reset(btn_reset), .clk(clk), .clk_5x(clk_5x), .reset(reset));
+    wire       hs_n, vs_n, de;
+    wire [3:0] vr, vg, vb;
 
     system_top #(
         .VRAM_BITS(13),            // 8 KB: the text screen (32 rows x 256 bytes)
-        .HAS_SOUND(0), .HAS_SPRITES(0), .HAS_LAYER0(0), .HAS_PADS(0)
+        .HAS_SOUND(0), .HAS_SPRITES(0), .HAS_LAYER0(0), .HAS_PADS(1)
     ) mirage64 (
-        .clk(clk), .reset(reset), .sw(pmod_sw[2:0]),
-        .led(led), .leds(leds),
-        .vga_hsync(), .vga_vsync(), .vga_r(), .vga_g(), .vga_b(),
+        .clk(clk), .reset(reset), .sw(3'b000),
+        .led(led), .leds(),
+        .vga_hsync(hs_n), .vga_vsync(vs_n), .vga_de(de), .vga_r(vr), .vga_g(vg), .vga_b(vb),
         .uart_rx(uart_rx), .uart_tx(uart_tx), .uart_rts_n(),     // (the bridge has no flow control)
         .key_valid(1'b0), .key_code(8'd0), .key_down(1'b0),      // no keyboard: type over serial
-        .sd_cs_n(), .sd_sck(), .sd_mosi(), .sd_miso(1'b1), .sd_cd_n(1'b1),   // no SD card
+        .sd_cs_n(sd_cs_n), .sd_sck(sd_sck), .sd_mosi(sd_mosi), .sd_miso(sd_miso), .sd_cd_n(sd_cd_n),
         .audio_sample(), .audio_valid(),
-        .pad_att_n(), .pad_clk(), .pad_cmd(), .pad_dat(1'b1),
+        .pad_att_n(pad_att_n), .pad_clk(p_clk), .pad_cmd(p_cmd), .pad_dat(&pad_dat),   // (a pad only pulls DAT low)
         .xm_req(xm_req), .xm_we(xm_we), .xm_addr(xm_addr), .xm_wdata(xm_wdata), .xm_ack(xm_ack), .xm_rdata(xm_rdata)
     );
 
@@ -78,8 +94,17 @@ module primer25k_serial (
         .sdram_we_n(sdram_we_n), .sdram_ba(sdram_ba), .sdram_a(sdram_a), .sdram_dqm(sdram_dqm), .sdram_dq(sdram_dq)
     );
 
-    assign pmod_led = ~leds;
-    hex_display display (.clk(clk), .value(leds), .seg(pmod_seg), .sel(pmod_sel));
+    // The picture, out over HDMI
+    hdmi_out hdmi (
+        .clk(clk), .clk_5x(clk_5x), .reset(reset),
+        .r(vr), .g(vg), .b(vb), .hsync_n(hs_n), .vsync_n(vs_n), .de(de),
+        .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n), .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n)
+    );
+
+    // Our gamepad chip shares CLK and CMD between the pads (one ATT each); the
+    // Game Module gives each pad its own: send the same to both.
+    assign pad_clk = {2{p_clk}};
+    assign pad_cmd = {2{p_cmd}};
 endmodule
 
 `default_nettype wire

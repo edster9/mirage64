@@ -376,6 +376,22 @@ Everything that can be done before the parts arrive, so the hardware day is most
   for DQM: L8/L7 are the pads' stand-ins there. Next: the video memory into the SDRAM, which needs the
   video chip's fetches to accept variable latency (the layers and sprites assume "the byte comes one clock later"),
   16-bit words, open rows, 126 MHz.
+- **SD card + gamepad on the real board (2026-12-07):** `serial_top.v` now has the TF card module on PMOD j5
+  (Digilent PmodMicroSD layout, as printed on the module; card detect on L11) and the Game Module (PMOD-2xDS2) on j6
+  (each pad has its own 4 wires: the board top sends our shared CLK/CMD to both, ANDs the two DATs). The LED and
+  2-digit display modules are gone (their balls are the HDMI and TF modules now). On the board: DIR/CD/LOAD/SAVE on a
+  32 GB FAT32 partition of a 128 GB card, **Zork I playing over serial** (story from the SD card into the SDRAM),
+  and every pad button on the bit its register says. The pad bit clock went from 246 kHz to 62 kHz: a real pad's DAT
+  (only ever pulled low) couldn't rise in a 4 us bit (the first ID read $01, not $41). `$D707` = the raw ID byte of
+  the last exchange, for checking wiring.
+- **HDMI on the real board (2026-12-07):** `boards/primer25k/hdmi.v`: TMDS encoders (DVI 1.0 algorithm; checked by
+  decoding 200,000 random pixels in a testbench), the PLL's second output at 126 MHz (5 x 25.2), and per pin an ODDR
+  (two bits per tick) fed by 10-bit shift registers in the 126 MHz domain; each pair is "emulated LVDS": two 3.3 V
+  pins, the negative one sending the inverted bits. The video chip got a DE pin (`vga_de`, timed with the colors).
+  Picture on two monitors (640x480 @ 60 Hz). What didn't work with the open-source tools on GW5A: OSER10 (takes both
+  pins of a pair) + ELVDS_OBUF (refused: the database marks these pins true-LVDS only, and the top-side "B" pins as
+  not differential), TLVDS_OBUF (same gap on G10; no signal even with the check patched). The gamepad's poll wait
+  shortened to keep ~90 polls/s at the slower bit clock.
 - (Before, 2026-12-04:) the whole machine needed ~21,600 LUTs (93%) and 60 of 56 block RAMs; the placer gave up.
   Without the sprites and layer 0 it fits (72%, 54 block RAMs) and **meets timing: 46.3 MHz after routing**
   (needs 25.2). The SID is still the biggest chip (7,640 LUTs with its voices: the shared multiplier, its operand
