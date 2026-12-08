@@ -1,17 +1,18 @@
 ---
-title: "Day 6: A card, a pad and a picture"
+title: "Day 6: A card, a pad, a picture and a keyboard"
 series: "How I Used Claude to Build a Retro 64K Computer"
 date: 2026-12-07
 chapter: 13
 phases: "11.5: the SD card, gamepad and HDMI modules on the real board"
-summary: "Three modules in one afternoon. Two needed their pin labels read off the back, one needed a slower clock, and the picture took four tries and two monitors saying No Signal."
+summary: "Three modules and a keyboard in one afternoon. Two modules needed their pin labels read off the back, one needed a slower clock, the picture took four tries and two monitors saying No Signal, and the keyboard explained an LED that never blinked."
 ---
 
-# Day 6: A card, a pad and a picture
+# Day 6: A card, a pad, a picture and a keyboard
 
 *The HDMI and SD card modules arrived over the weekend. On Monday afternoon the board went back on the desk with
 three modules plugged in: a card reader, a gamepad port and an HDMI output. By 4:19 pm all three worked, Zork I was
-loading from a real SD card, and the Mirage 64 was on a real monitor.*
+loading from a real SD card, and the Mirage 64 was on a real monitor. An hour later it had a real USB keyboard too,
+and needed the PC for nothing but power.*
 
 ## Before anything else: a card
 
@@ -96,6 +97,27 @@ patched tools. The router said the fast logic was good to 243 MHz, well above th
 I typed back, "ahhh I see output on monitor". Then I switched to the small portable monitor that had shown nothing
 earlier, and it worked there too. Claude loaded `COLOURS.BAS` from the SD card to put all 16 colors on the screen.
 
+## And a keyboard
+
+With a picture on the screen, I asked what was next: a real USB keyboard, the PC acting as a keyboard, or games on the
+gamepad. Claude recommended the keyboard. When we chose the hardware, I'd said the first hardware version should
+have a real keyboard and a real monitor, and with both, the Mirage 64 would be a computer on its own.
+
+Its research turned up a small surprise. The dock's USB-A port goes straight to two FPGA pins, and one of them, L6,
+was the pin we had been blinking as a "heartbeat LED" since the first day on the board. That LED had never visibly
+blinked. It wasn't an LED at all: it was the USB data line.
+
+For the USB side, Claude used an open-source USB host core written for Tang boards (nand2mario's `usb_hid_host`).
+It reads a keyboard and reports "these keys are down now", up to four at a time plus Shift, Ctrl and the rest.
+The Mirage 64's keyboard chip, designed on Day 2 for exactly this moment, wants single events instead: "key 4 went
+down", "key 4 came up". So Claude wrote the small piece in between, which compares each report with the one before
+and sends the differences. It tested that piece in simulation with made-up reports first, including pulling the
+keyboard out while a key is held, so that no key stays stuck down.
+
+The first two tries showed nothing, because I forgot to actually type. Then:
+"its working... I can see it work on the monitor". An Amazon Basics keyboard, a monitor, a microSD card: the
+Mirage 64 at `READY.` with no PC needed.
+
 ## What I took from it
 
 Three modules, three different kinds of problem. The card needed a fact (its pin order), and the fastest way to get
@@ -106,10 +128,11 @@ simulation decoding the encoder's output) and then fixed what it saw.
 
 ## Next time
 
-The board has a picture now, but only the text screen: the video memory on the board is still a small stand-in inside
+The board has a picture and a keyboard now, but only the text screen: the video memory on the board is still a small stand-in inside
 the FPGA. Moving it to the SDRAM will bring the graphics layers and the sprites, and with them MIRAGE PATROL, on a
 real screen, played with a real pad.
 
 Deep dive: the HDMI output at [`boards/primer25k/hdmi.v`](../boards/primer25k/hdmi.v), the gamepad at
 [`rtl/io/gamepad.v`](../rtl/io/gamepad.v), the pins at [`boards/primer25k/serial.cst`](../boards/primer25k/serial.cst),
-and the roadmap's [Phase 11.5](../ROADMAP.md).
+the keyboard bridge at [`boards/primer25k/usb_keyboard.v`](../boards/primer25k/usb_keyboard.v), and the roadmap's
+[Phase 11.5](../ROADMAP.md).

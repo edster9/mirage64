@@ -88,6 +88,6 @@ cover: images/01-color-bars.png
 | 10 | `10-day-5-first-light.md` | Sat 5 Dec, morning | 11.5: first light on the real board | First light |
 | 11 | `11-day-5-it-fits.md` | Sat 5 Dec, late morning | 11.5: the whole machine fits | It fits |
 | 12 | `12-day-5-two-megabytes.md` | Sat 5 Dec, afternoon/evening | 11.5: banked RAM on the SDRAM module | Two megabytes, OK |
-| 13 | `13-day-6-three-modules.md` | Mon 7 Dec, afternoon | 11.5: SD card, gamepad, HDMI on the board | A card, a pad and a picture |
+| 13 | `13-day-6-three-modules.md` | Mon 7 Dec, afternoon | 11.5: SD card, gamepad, HDMI, USB keyboard on the board | A card, a pad, a picture and a keyboard |
 
 From now on, each working day adds a post (or more) to this list.
