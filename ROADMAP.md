@@ -416,6 +416,10 @@ Everything that can be done before the parts arrive, so the hardware day is most
   - **Doubled lines** (VSCALE, 240 lines): when nothing changed, the second line isn't made again, the picture shows
     the first one's buffer once more: half the traffic in 320x240 modes (PATROL, HILLS).
   - **LATE `$D022`**: lines a layer hadn't finished in time (a write clears it; a reset doesn't).
+  - **Doubled sprites** (SPRITES bit 1, 320x240): each sprite line is drawn ONCE per pair of screen lines, with two
+    lines' time (pair k+1 while pair k is shown; its buffer cleared on the pair's second line). Found on the board in
+    PATROL: drawn per screen line, the enemies came out on every other line only (the first line of a pair shared the
+    SDRAM with the layers, the second didn't). The user: "It looks great now.
   - `system_top` VRAM_EXTERNAL: the video memory on the memory module (`vm_*`).
   - **The board:** `boards/primer25k/sdram16.v`: video memory + banked RAM in the SDRAM at 50.4 MHz (PLL CLKOUT3),
     16 bits, rows kept open, DQM byte writes, one remembered word per bank, dual-clock queues (`async_fifo.v`).

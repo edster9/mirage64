@@ -525,14 +525,27 @@ module video #(
     // ========================================================================
     wire [9:0] spr_q;
 
+    // Sprites with pixels doubled (320x240): each sprite line is shown on TWO
+    // screen lines, so it is drawn once, with two lines' time: pair k+1 while
+    // pair k is shown (from the other buffer, cleared on its second line). (Drawn
+    // for each screen line, a pair's first line had to share video memory with the
+    // layers and the second didn't: on the board, with the SDRAM, the higher-
+    // numbered sprites came out on every other line only.)
+    wire       spr_dbl   = spr_ctrl[1];
+    wire [8:0] spr_pair  = next_line[0] ? next_line[9:1] + 9'd1 : 9'd0;   // the pair to draw
+    wire       spr_start = spr_dbl ? (start && (next_line[0] || next_line == 10'd0) && spr_pair < 9'd240) : start;
+    wire [8:0] spr_line  = spr_dbl ? {spr_pair[7:0], 1'b0} : next_line[8:0];
+    wire       spr_sbuf  = spr_dbl ? spr_pair[0] : next_line[0];
+    wire       spr_dbuf  = spr_dbl ? beam_y[1] : beam_y[0];
+
     sprites #(.ENABLE(HAS_SPRITES)) sprites (
         .clk (clk), .reset (reset),
         .enable (spr_ctrl[0]), .double (spr_ctrl[1]),
-        .start (start), .line (next_line[8:0]),
+        .start (spr_start), .line (spr_line), .sbuf (spr_sbuf),
         .cpu_en (int_go & op_spr), .cpu_we (int_go & op_we & op_spr), .cpu_addr (op_addr[8:0]), .cpu_wdata (op_wdata), .cpu_rdata (spr_cpu_q),
         .vreq (spr_vreq), .vaddr (spr_vaddr), .vgrant (spr_vgrant), .vvalid (spr_vvalid), .vdata (vram_rdata),
-        .disp_buf (beam_y[0]), .disp_x (spr_ctrl[1] ? {1'b0, beam_x[9:1]} : beam_x),
-        .disp_clear (active && (!spr_ctrl[1] || beam_x[0])), .disp_q (spr_q),
+        .disp_buf (spr_dbuf), .disp_x (spr_ctrl[1] ? {1'b0, beam_x[9:1]} : beam_x),
+        .disp_clear (active && (!spr_ctrl[1] || (beam_x[0] && beam_y[0]))), .disp_q (spr_q),
         .frame_end (vsync_hit), .collided (spr_coll), .meeting (spr_meeting)
     );
 

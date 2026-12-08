@@ -48,6 +48,7 @@ module sprites #(
     // When: draw screen line `line` (0..479) into buffer line[0]
     input  wire        start,
     input  wire [8:0]  line,
+    input  wire        sbuf,         // ... into this buffer (video.v: doubled lines draw once per pair)
 
     // The CPU's way to the attributes (through the ports, in video.v)
     input  wire        cpu_en,       // the CPU's port uses the attributes on this clock
@@ -300,7 +301,7 @@ module sprites #(
         if (start) begin
             l_line  <= double ? {1'b0, line[8:1]} : line;
             l_last  <= double ? 10'd319 : 10'd639;
-            l_buf   <= line[0];
+            l_buf   <= sbuf;
             sidx    <= 7'd0;
             state   <= enable ? S_READ : S_IDLE;
             drawing <= enable;

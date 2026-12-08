@@ -103,12 +103,18 @@ The part no test could do was mine: looking at the screen. HILLS and BALLS looke
 answered `?FILE NOT FOUND` (it lives in the GAMES folder on the card), then started with START on the real pad. I
 first tried the analog sticks, which the gamepad chip doesn't read; with the D-pad the ship flew, CROSS fired, and
 SELECT went back to BASIC. My verdict: "overall, it works pretty good." Not perfect: here and there I saw ghost
-images of other spaceships, which we'll hunt down another day.
+images of other spaceships, standing still, and I sent Claude a photo.
+
+It recognized them at once: PATROL's saucer enemies, drawn on every other line only. And the cause was the morning's
+own speed-up. In 320 x 240 the sprite engine drew each sprite line twice, once per screen line. Since the layers now
+rested on the second line of each pair, the sprites shared the SDRAM with them on the first line and had it to
+themselves on the second, so the higher-numbered sprites (the enemies; the ship is sprite 0) ran out of time on one
+line and not the other: stripes. The fix was the same idea once more: draw each pair once, with two lines of time
+instead of one. The tests passed, the new build went onto the board, and I looked again: "It looks great now."
 
 ## Next time
 
-The ghost spaceships, a cold start from flash with this build, and then sound: HDMI audio, for the HDMI audio
-extractor I ordered.
+A cold start from flash with this build, and then sound: HDMI audio, for the HDMI audio extractor I ordered.
 
 Deep dive: the layer's fetchers at [`rtl/video/layer.v`](../rtl/video/layer.v), the queue of who asked at
 [`rtl/video/video.v`](../rtl/video/video.v), the controller at [`boards/primer25k/sdram16.v`](../boards/primer25k/sdram16.v),
