@@ -216,7 +216,7 @@ Mirage 64 stands on the work of others:
 
 - **6502 CPU core:** Arlet Ottens, [verilog-6502](https://github.com/Arlet/verilog-6502) (`rtl/cpu/`, unmodified;
   free to use with its copyright notice kept).
-- **UART:** Russell Merrick, [nandland](https://nandland.com) (`rtl/uart/`, unmodified).
+- **UART:** Russell Merrick, [nandland](https://nandland.com) (`rtl/uart/`, unmodified, MIT; our `rtl/io/serial_tx.v`/`serial_rx.v` follow it).
 - **Microsoft BASIC for 6502:** the reconstructed source by Michael Steil, [mist64/msbasic](https://github.com/mist64/msbasic)
   (submodule; our changes are a patch in `sw/basic/`). Microsoft has since released 6502 BASIC under the MIT license.
 - **6502 functional tests:** Klaus Dormann, [6502_65C02_functional_tests](https://github.com/Klaus2m5/6502_65C02_functional_tests)
@@ -233,4 +233,12 @@ Mirage 64 stands on the work of others:
 
 ## License
 
-Not yet licensed: the project is still private. It will be released as open source when it's further along.
+The Mirage 64 is free and open: share it, learn from it, build on it.
+
+- **Code, hardware design, tools** (everything we wrote): the **MIT license** ([`LICENSE`](LICENSE)).
+- **The blog** (`blog/`: text and pictures): **CC BY 4.0** ([`blog/LICENSE.md`](blog/LICENSE.md)).
+- **Third-party parts** keep their own licenses, all of which allow this (see Credits above): the 6502 core
+  (Arlet Ottens: free to use with its notice kept), nandland's UART (MIT, `rtl/uart/LICENSE`), Microsoft BASIC
+  (msbasic: BSD 2-clause; Microsoft's 6502 BASIC: MIT), Zork I-III (MIT), usb_hid_host (Apache-2.0), the u_vga16
+  font (MIT-style), Dear ImGui (MIT), SDL2 (zlib). The 6502 functional tests (GPL-3.0) are a submodule used only
+  for testing; nothing of them is built into the Mirage 64.

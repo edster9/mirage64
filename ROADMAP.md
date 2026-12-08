@@ -10,8 +10,25 @@ A home-designed 6502 computer with 64K of memory. All of its hardware is written
 **software simulation** (Verilator) with a virtual VGA monitor, keyboard, SD card and speaker. It runs natively and in the
 browser through WebAssembly, and the same Verilog can later go onto a Tang Nano 20K or Tang Primer 25K.
 
-**End goal:** boot into BASIC on the virtual screen, write our own applications, then run Zork I, II and III on our own Z-machine
-interpreter port.
+**First goal (reached 2026-12-04, on the real board 2026-12-07):** boot into BASIC on the virtual screen, write our own
+applications, then run Zork I, II and III on our own Z-machine interpreter port.
+
+**Where we are (2026-12-08):** the Mirage 64 runs on a real Tang Primer 25K with HDMI, an SD card, a USB keyboard,
+gamepads and 2 MB of SDRAM (which also holds the video memory), and boots from flash. BASIC, Zork, MIRAGE PATROL
+and the SPIN3D 3D benchmark run on a real monitor. SPIN3D showed the machine can do Elite-style 3D at 60 frames a
+second, far beyond a C64: the next goals are about **games**.
+
+**The plan from here** (rewritten with the user 2026-12-08; details in each phase below):
+
+| Next | What | Why |
+|---|---|---|
+| Phase 13 | **Sound on the board**: the sound chip back in the board build, HDMI audio (data islands) | the HDMI audio extractor + a speaker are on the way; PATROL with music is the "full game and sound" demo |
+| Phase 14 | **First publication**: the license (MIT; blog CC BY 4.0, done 2026-12-08), the blog's first journey (Days 1-8) | to share with everybody |
+| Phase 15 | **MAZE3D**: a minimal Wolfenstein-style raycaster (textured walls, walk a simple maze) | prove that a first-person maze is feasible on a 6502 |
+| Phase 16 | **Graphics BASIC "cartridge"** + BASIC enhancements | games in plain BASIC (25x a C64) |
+| Phase 17 | **Game tools**: the VS Code extension, asset editors, later a game construction kit | making games easy |
+| Then | **Games**: our own takes on the classic arcade genres (maze chase, rock blasting, invaders, ...), then bigger ones: an Elite-style space trading game | the original goal of the machine |
+| Later | mouse + desktop, hardware helpers (a multiplier, if a game needs it), the debug module, Windows build | see "Later" |
 
 ---
 
@@ -491,6 +508,30 @@ Everything that can be done before the parts arrive, so the hardware day is most
 **Before then (no hardware needed):** Phase 11.5 above (`make pnr` exists since 2026-12-04).
 
 ---
+
+Phase 12 status (2026-12-08): ✅ reached in Phase 11.5's work: Zork, BASIC, PATROL and SPIN3D run on a real monitor
+with a real keyboard and gamepad; flash boot works. Loose ends: the full build (`top.v`) still has DQM on stand-in
+pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug module.
+
+### Phase 13 — Sound on the board (started 2026-12-08)
+- The board build has `HAS_SOUND(0)` (no sound output existed). Put the SID back and check it fits (46% LUTs,
+  55/56 block RAM without it; the SID alone was ~7,600 LUTs).
+- HDMI audio: our HDMI output is picture-only (DVI). Sound needs real HDMI: **data islands** in the blanking (TERC4
+  coding, guard bands, preambles, BCH error correction), packets: Audio Clock Regeneration (N = 6144, CTS = 25200 for
+  48 kHz at 25.2 MHz), Audio Sample (2-channel L-PCM), AVI InfoFrame, Audio InfoFrame; video guard bands.
+- Built and tested in simulation first (a decoder in the test bench checks every packet and the samples), so that
+  the day the HDMI audio extractor arrives only the board check is left.
+- ✅ MIRAGE PATROL with its music and sound effects from a speaker on the extractor.
+
+### Phase 14 — First publication
+- License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,
+  **CC BY 4.0** for the blog; third-party licenses checked (all compatible; README "License").
+- The blog's first journey: Days 1-8, ending with sound. Where to post, and making the GitHub repo public: the user's call.
+
+### Phase 15 — MAZE3D, a first-person maze
+- A minimal Wolfenstein 3D-style raycaster: a small grid maze, textured walls drawn as vertical columns (the data
+  port's step 320 walks down a column), flat floor and ceiling, walking and turning with the pad. Not a game: proof
+  that it's feasible. Textures in RAM (the video memory is full with two pictures). Measured with SPIN3D's dashboard.
 
 ### Later — ideas discussed with the user (2026-12-07, not scheduled yet)
 
