@@ -97,11 +97,18 @@ chip was fetching it twice. Now, when nothing changed in between, the second cop
 again: half the memory traffic. And a new register, LATE, counts lines a layer didn't finish in time, so the board
 can report on itself over the serial line. With the scrolling HILLS demo, BASIC, and 32 bouncing BALLS, it read `0`.
 
+## On the monitor
+
+The part no test could do was mine: looking at the screen. HILLS and BALLS looked right. MIRAGE PATROL first
+answered `?FILE NOT FOUND` (it lives in the GAMES folder on the card), then started with START on the real pad. I
+first tried the analog sticks, which the gamepad chip doesn't read; with the D-pad the ship flew, CROSS fired, and
+SELECT went back to BASIC. My verdict: "overall, it works pretty good." Not perfect: here and there I saw ghost
+images of other spaceships, which we'll hunt down another day.
+
 ## Next time
 
-The video memory is in the SDRAM, layer 0 and the sprites are back in the board build, and the computer and all its
-tests agree. What's left is the part no test can do: looking at the monitor while MIRAGE PATROL scrolls, with the
-real gamepad in hand.
+The ghost spaceships, a cold start from flash with this build, and then sound: HDMI audio, for the HDMI audio
+extractor I ordered.
 
 Deep dive: the layer's fetchers at [`rtl/video/layer.v`](../rtl/video/layer.v), the queue of who asked at
 [`rtl/video/video.v`](../rtl/video/video.v), the controller at [`boards/primer25k/sdram16.v`](../boards/primer25k/sdram16.v),
