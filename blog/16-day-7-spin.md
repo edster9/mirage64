@@ -98,9 +98,12 @@ the biggest slice is the **3D math**, because every multiplication is a small pr
 (VERA FX on the X16 has one) is the first candidate if we ever want more. That is for later: today, the graphics
 are good enough for an Elite-style game.
 
+On the monitor, the nine tests went round while I watched. My verdict: "its running and looks great". (My only
+question was how to stop it: SELECT on the pad, or Q or Esc on the keyboard.)
+
 ## Next time
 
-My verdict from the monitor, and then on to the next milestone.
+Deciding the next milestone.
 
 Deep dive: the program at [`sw/demos/spin3d.s`](../sw/demos/spin3d.s), the shapes and scenes at
 [`sw/tools/make_spin3d_data.py`](../sw/tools/make_spin3d_data.py), the profiler at
