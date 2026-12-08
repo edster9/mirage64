@@ -162,7 +162,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run speed prof bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram zref pnr board prog term board-run test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -746,6 +746,7 @@ pnr: check-env rom
 #                            gamepads, USB keyboard, SDRAM banked RAM; BASIC also over USB-C serial;
 #                            no sound, sprites or layer 0 yet)
 #   make prog BIT=serial  -> load build/board/serial.fs into the FPGA (until power-off)
+#   make flash BIT=serial -> write it into the board's flash (power-up boot: not working yet)
 #   make term             -> a terminal on the board's serial port (~. quits; sw/tools/board_term.py)
 # WSL: attach the board first (Windows terminal, admin once for `usbipd bind`):
 #   usbipd attach --wsl --busid <id> --auto-attach
@@ -768,6 +769,13 @@ $(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi.v $(BOARD)/usb_k
 	@grep -E "LUT4:|BSRAM:" $(BOARD_BUILD)/serial.pnr.log | sed 's/^Info: *//'; grep "Max frequency" $(BOARD_BUILD)/serial.pnr.log | tail -1 | sed 's/^Info: *//'
 prog: check-env
 	openFPGALoader -b tangprimer25k $(BOARD_BUILD)/$(BIT).fs
+# Into the board's flash: the FPGA should load it by itself at every power-up, no
+# PC needed. NOT WORKING YET (2026-12-07): the write succeeds and reads back right,
+# but the FPGA doesn't boot from it (READY and DONE stay off). Suspect: openFPGALoader
+# on GW5A (its PR #644: same symptom); to test: write the same .fs with Gowin
+# Programmer. `make prog` (into the FPGA's RAM) is unaffected.
+flash: check-env
+	openFPGALoader -b tangprimer25k -f $(BOARD_BUILD)/$(BIT).fs
 # The serial port without a kernel driver: WSL's kernel has no ftdi_sio module, so
 # no /dev/ttyUSB* appears. pyftdi talks to the dock's FTDI-style bridge (channel B)
 # straight over USB instead, in a private Python environment (build/pyenv).
