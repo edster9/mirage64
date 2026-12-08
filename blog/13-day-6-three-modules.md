@@ -11,7 +11,7 @@ summary: "Three modules and a keyboard in one afternoon. Two modules needed thei
 
 *The HDMI and SD card modules arrived over the weekend. On Monday afternoon the board went back on the desk with
 three modules plugged in: a card reader, a gamepad port and an HDMI output. By 4:19 pm all three worked, Zork I was
-loading from a real SD card, and the Mirage 64 was on a real monitor. An hour later it had a real USB keyboard too,
+loading from a real SD card, and the Mirage 64 was on a real monitor. By 4:32 pm it had a real USB keyboard too,
 and needed the PC for nothing but power.*
 
 ## Before anything else: a card
