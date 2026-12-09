@@ -58,7 +58,7 @@ sprites. Every picture came out identical, down to the sprite budget ("64 sprite
 
 The new SDRAM controller runs at 50.4 MHz, twice the computer's clock, and serves both the video memory and the
 banked RAM. It keeps rows open, so the next byte in the same row costs one clock, and it remembers the last word
-read in each bank, so a neighbouring byte needs no command at all. The two clocks talk through little queues built
+read in each bank, so a neighboring byte needs no command at all. The two clocks talk through little queues built
 so that a value can never be caught half-changed. Against the simulated Winbond chip its data was right from the first
 run: 92,810 video reads, every byte correct and in order, alongside the banked RAM. (The chip did object to one
 thing: a command sent before its power-up wait, a mistake the same as Saturday's, fixed the same way.)

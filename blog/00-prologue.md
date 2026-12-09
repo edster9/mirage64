@@ -20,7 +20,7 @@ Claude, written in the same language real chips are written in, and running, for
 ![Zork I running on the Mirage 64](images/00-zork.png)
 
 *Where this is going: Zork I, played on the Mirage 64's own screen. The picture is from day 4; this post is about the
-evening before day 1.*
+forty minutes before the first line of code.*
 
 ## The computer I never finished
 
@@ -162,6 +162,8 @@ as they come.
 
 Real hardware is still ahead: the board is chosen, the parts are ordered, and Phase 12 is waiting for them. Until
 then, the Mirage 64 lives on the screen. This series follows it day by day, and it has no last chapter yet.
+
+*(Written on day 4. The board came to life on day 5: chapter 10.)*
 
 ## Next time
 

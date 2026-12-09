@@ -3,7 +3,7 @@ title: "Day 7, late afternoon: Sound, a license, and a maze"
 series: "How I Used Claude to Build a Retro 64K Computer"
 date: 2026-12-08
 chapter: 17
-phases: "13: HDMI sound (simulated); 14: the license; 15: MAZE3D, a first-person maze"
+phases: "13: HDMI sound (simulated); 14: first publication (the license); 15: MAZE3D, a first-person maze"
 summary: "After SPIN3D I took stock: the plan rewritten around games, a license so everyone can use the Mirage 64, real HDMI with sound ready for the extractor in the mail, and a Wolfenstein-style maze to prove the next step is possible."
 cover: images/17-maze3d.png
 ---
@@ -11,18 +11,19 @@ cover: images/17-maze3d.png
 # Day 7, late afternoon: Sound, a license, and a maze
 
 *SPIN3D had gone round on the monitor, and I said what I thought of it: "From what I saw, it was way more than
-anything Commodore 64 could even dream of offering from graphics capabilities. What I was seeing rivaled almost an
+anything a Commodore 64 could even dream of offering in graphics capabilities. What I was seeing rivaled almost an
 Amiga level demo experience with the frame rate and the capabilities of the 3D objects that you were rendering."
 Then I asked the bigger question, where do we go from here, and left the house. The board was unplugged; the rest
 of the afternoon happened in the simulator.*
 
-![MAZE3D in the simulator: a brick corridor in perspective, grey ceiling, brown floor, and the blue dashboard reading 30 frames per second](images/17-maze3d.png)
+![MAZE3D in the simulator: a brick corridor in perspective, grey ceiling, brown floor, and the blue dashboard reading 30 frames per second at that moment](images/17-maze3d.png)
 
 *MAZE3D, walking down a corridor of its maze.*
 
 ## The plan, rewritten
 
-The roadmap had been written for the first goal, BASIC and Zork, reached days ago. Claude rewrote the front of it
+The roadmap had been written for the first goal, BASIC and Zork, reached days ago. Its Phase 12, "onto the real FPGA",
+had been reached too, along the way, in the board work of chapters 10 to 16. Claude rewrote the front of it
 around where we are now: the machine runs on the real board, and SPIN3D showed what it can do, so the next goals
 are about games. In order:
 
@@ -59,14 +60,15 @@ value, CTS = 25175, matches the chip on any clock.
 The details of HDMI have to be exactly right or a TV simply ignores the sound, so Claude had them checked against
 a well-known open-source HDMI core that works on real TVs. Then it wrote a test that decodes our output the way a
 TV's receiver does: every pixel of the picture, every packet's error correction, the descriptions' checksums, and
-every one of 3,212 sound samples, in order. All of it passed, and the whole machine, with the sound chip back in,
+every one of 3,212 sound samples, in order. All of it passed, and the whole machine, with the sound chip back in (the board build had left it out until now:
+nothing could play its sound),
 still fits the FPGA with a third of its logic to spare. What no test can do is the last step: hearing it. That waits for
 the extractor.
 
 ## A maze
 
-My request: "I like to make a minimalistic Wolfenstein clone game. It does not need to be a full-blown game. It
-just has to show the very basics of going down the maze of a very, very simple maze, just to prove that it is
+My request: "I'd like to make a minimalistic Wolfenstein clone game. It does not need to be a full-blown game. It
+just has to show the very basics of going down a very, very simple maze, just to prove that it is
 possible, it's feasible."
 
 **MAZE3D** does it the way Wolfenstein 3D did on the PC in 1992: raycasting. The maze is a 16 x 16 grid. For each

@@ -227,6 +227,7 @@ int main(int argc, char** argv) {
                      {"/BARS.PRG", "/examples/bars.prg"}, {"/HILLS.PRG", "/examples/hills.prg"},
                      {"/BALLS.PRG", "/examples/balls.prg"},
                      {"/GAMES/PATROL.PRG", "/games/patrol.prg"},
+                     {"/DEMOS/SPIN3D.PRG", "/demos/spin3d.prg"}, {"/DEMOS/MAZE3D.PRG", "/demos/maze3d.prg"},   // RUN "DEMOS/SPIN3D", "DEMOS/MAZE3D"
                      {"/ZORK.PRG", "/zork/zork.prg"},
                      {"/ZORK/ZORK1.Z3", "/zork/zork1.z3"},
                      {"/ZORK/ZORK2.Z3", "/zork/zork2.z3"},

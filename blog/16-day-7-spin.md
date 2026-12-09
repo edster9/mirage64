@@ -10,12 +10,12 @@ cover: images/16-four-ships-dashboard.png
 
 # Day 7, afternoon: Spin
 
-*Chapter 15 ended with estimates for 3D: worked out from BENCH's measured line speed, but nobody had drawn a cube
+*Chapter 15 gave estimates for 3D: worked out from BENCH's measured line speed, but nobody had drawn a cube
 yet. Around the same time a friend asked whether the Mirage 64 had "a blitter or do you get a pointer to the frame
 buffer, similar to something like vga 256?" (Neither: its video memory sits behind the video chip's data ports, like
 the Commander X16's.) So I asked Claude for the real thing: "a few tests to see how fast we can spin a bunch of
-wireframes cubes or or more complex shapes... or more solid filled objects... I will be able to tell really quickly
-if we in good shape compared to a c64 and if we can make an elite game that will be good."*
+wireframe cubes or more complex shapes... or more solid filled objects... I will be able to tell really quickly
+if we're in good shape compared to a C64 and if we can make an Elite game that will be good."*
 
 ![SPIN3D's fifth test on the screen: four wireframe spaceships, and the blue dashboard below them reading 60 frames per second, could do 75](images/16-four-ships-dashboard.png)
 
@@ -53,6 +53,9 @@ drawing the new one.
 
 ![All nine tests: one, eight and sixteen wireframe cubes; one and four wireframe ships; a solid cube; five solids; one and four solid ships](images/16-nine-tests.png)
 
+*The nine tests, left to right and top to bottom: one, eight and sixteen wireframe cubes; one and four ships; a solid
+cube; five solids; one and four solid ships. (Screenshots from the simulator.)*
+
 ## Where did the time go?
 
 The first runs, in the simulator, worked, but the solid shapes were slower than they should be. To find out why,
@@ -66,7 +69,7 @@ simulator) to 46.
 ## On the board
 
 The program went onto the board over the serial line, typed into the monitor as before, and this time the board
-also **saved it to its own SD card**: a few bytes typed in after it call the kernel's save routine. So now
+also **saved it to its own SD card**: a few bytes, typed in after it, call the kernel's save routine. So now
 `RUN "DEMOS/SPIN3D"` works on the board with no PC attached. Then it ran, and printed its averages:
 
 | Test | Frames per second | Could do | Erase / math / draw (% of a 60th) |
@@ -86,6 +89,9 @@ nothing here, as BENCH had suggested.
 
 ![Bar chart: for each of the nine tests, erase, 3D math and draw as a share of a 60th of a second, with lines at 60 and 30 frames per second](images/16-where-the-time-goes.png)
 
+*Where the time of one picture goes, as a share of a 60th of a second. Past the dashed line a picture takes two
+60ths: 30 frames a second.*
+
 ## What it means
 
 **An Elite-style scene runs at the full 60 frames a second**: four ships, 176 edges, hidden lines removed, with
@@ -98,7 +104,7 @@ the biggest slice is the **3D math**, because every multiplication is a small pr
 (VERA FX on the X16 has one) is the first candidate if we ever want more. That is for later: today, the graphics
 are good enough for an Elite-style game.
 
-On the monitor, the nine tests went round while I watched. My verdict: "its running and looks great". (My only
+On the monitor, the nine tests went round while I watched. My verdict: "it's running and looks great". (My only
 question was how to stop it: SELECT on the pad, or Q or Esc on the keyboard.)
 
 ## Next time

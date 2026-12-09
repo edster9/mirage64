@@ -162,7 +162,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -434,6 +434,7 @@ EM_APP      = $(foreach f,$(wildcard sw/examples/*.bas),--embed-file $(f)@/examp
               $(foreach f,$(EX_PRGS),--embed-file $(f)@/examples/$(notdir $(f))) \
               $(foreach f,$(APP_PRGS),--embed-file $(f)@/apps/$(notdir $(f))) \
               $(foreach f,$(GAME_PRGS),--embed-file $(f)@/games/$(notdir $(f))) \
+              $(foreach f,$(DEMO_PRGS),--embed-file $(f)@/demos/$(notdir $(f))) \
               --embed-file $(ZORK_PRG)@/zork/zork.prg \
               $(foreach n,1 2 3,--embed-file third_party/zork/zork$(n).z3@/zork/zork$(n).z3) \
               $(foreach f,$(MUSIC_SIDS),--embed-file $(f)@/music/$(notdir $(f))) \
@@ -446,10 +447,10 @@ web: check-env check-emcc rom examples $(SCH_H) $(WEB)/vobj/Vsystem_top.h
 	cp sim/web/index.html sim/web/serve.py $(WEB)/
 	@echo "Built: $(WEB)/index.html   (run: make serve)"
 
-$(WEB)/mirage64-st.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(ZORK_PRG)
+$(WEB)/mirage64-st.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(DEMO_PRGS) $(ZORK_PRG)
 	em++ $(EM_FLAGS) $(EM_APP) $(WEB_SRC) -o $@
 
-$(WEB)/mirage64-mt.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(ZORK_PRG)
+$(WEB)/mirage64-mt.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(DEMO_PRGS) $(ZORK_PRG)
 	em++ $(EM_FLAGS) $(EM_THREADS) $(EM_APP) $(WEB_SRC) -o $@
 
 web-bench: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h
@@ -501,9 +502,10 @@ win: check-env rom examples $(SCH_H)
 	cp $(SW_BUILD)/rom.hex $(SW_BUILD)/basic.hex $(SW_BUILD)/rom.lbl $(WIN_DIR)/build/sw/
 	cp $(VIDEO_BUILD)/*.hex $(WIN_DIR)/build/video/
 	cp $(EX_PRGS) $(WIN_DIR)/build/examples/
-	mkdir -p $(WIN_DIR)/build/apps $(WIN_DIR)/build/music $(WIN_DIR)/build/games
+	mkdir -p $(WIN_DIR)/build/apps $(WIN_DIR)/build/music $(WIN_DIR)/build/games $(WIN_DIR)/build/demos
 	cp $(APP_PRGS) $(WIN_DIR)/build/apps/
 	cp $(GAME_PRGS) $(WIN_DIR)/build/games/
+	cp $(DEMO_PRGS) $(WIN_DIR)/build/demos/
 	mkdir -p $(WIN_DIR)/build/zmachine $(WIN_DIR)/third_party/zork
 	cp $(ZORK_PRG) $(WIN_DIR)/build/zmachine/
 	cp third_party/zork/*.z3 $(WIN_DIR)/third_party/zork/
@@ -705,6 +707,22 @@ test-hdmi: check-env
 	  --Mdir $(TEST)/hdmi_obj -o hdmi_test -CFLAGS "-O2 -std=c++17" \
 	  boards/primer25k/hdmi_encode.v $(abspath sim/test/hdmi_test.cpp) > /dev/null
 	./$(TEST)/hdmi_obj/hdmi_test
+
+# The real music through HDMI: record MIRAGE PATROL's sound chip in the full simulated
+# machine (sim/test/audio_rec.cpp), feed it to the HDMI encoder, decode, compare (WAVs in build/test)
+test-hdmi-sound: check-env rom examples
+	@mkdir -p $(TEST)/audio_rec_obj $(TEST)/hdmi_snd_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/audio_rec_obj -o audio_rec \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/audio_rec.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
+	                          $(COMMON)/fat32.cpp) > /dev/null
+	./$(TEST)/audio_rec_obj/audio_rec $(GAMES_BUILD)/patrol.prg /GAMES/PATROL.PRG 3 $(TEST)/patrol_sound.txt
+	verilator --cc --exe --build -j 0 -O3 -Wno-fatal --top-module hdmi_encode \
+	  --Mdir $(TEST)/hdmi_snd_obj -o hdmi_test -CFLAGS "-O2 -std=c++17" \
+	  boards/primer25k/hdmi_encode.v $(abspath sim/test/hdmi_test.cpp) > /dev/null
+	./$(TEST)/hdmi_snd_obj/hdmi_test $(TEST)/patrol_sound.txt
 
 test-board-sys: check-env rom
 	@mkdir -p $(TEST)/board_sys_obj

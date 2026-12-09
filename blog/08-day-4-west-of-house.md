@@ -129,7 +129,7 @@ came back with five ideas, from simplest to smartest, and noted that I had been 
 newcomer would be. At 3:33 pm I picked three of them, and the commit landed at 3:40 pm:
 
 - a **Keys: typing / gamepad 1 (F9)** button in the Computer view's top bar, so you always know what your keys do;
-- **pad 1 drawn beside the picture**, each button labelled with its key, lighting up as the chip reads it;
+- **pad 1 drawn beside the picture**, each button labeled with its key, lighting up as the chip reads it;
 - **it switches by itself**: when a program starts reading the gamepad chip, the keyboard becomes pad 1, and when
   you're back in BASIC, it types again.
 

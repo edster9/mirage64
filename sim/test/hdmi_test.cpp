@@ -8,9 +8,15 @@
 // (TERC4), checks every packet's error correction, the InfoFrames' checksums,
 // N and CTS, and that every sound sample arrives, in order, with the right
 // parity and channel-status bits. What it can't check: that a real TV agrees.
+//
+// `make test-hdmi-sound`: the same, but the sound is a RECORDING of the real
+// sound chip playing MIRAGE PATROL's music (sim/test/audio_rec.cpp: every sample
+// at the clock it came out on); the decoded sound is saved as a WAV next to the
+// original, and must be the same, sample for sample.
 // ============================================================================
 #include <cstdio>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -52,7 +58,30 @@ static uint8_t Bch(const std::vector<int>& bits) {   // HDMI's BCH: G(x) = 1 + x
     return e;
 }
 
+static void WriteWav(const char* path, const std::vector<int>& s) {
+    FILE* f = std::fopen(path, "wb");
+    if (!f) return;
+    auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, f); };
+    auto u16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, f); };
+    const uint32_t bytes = uint32_t(s.size() * 2);
+    std::fwrite("RIFF", 1, 4, f); u32(36 + bytes); std::fwrite("WAVEfmt ", 1, 8, f);
+    u32(16); u16(1); u16(1); u32(48000); u32(96000); u16(2); u16(16);
+    std::fwrite("data", 1, 4, f); u32(bytes);
+    for (int v : s) u16(uint16_t(v));
+    std::fclose(f);
+}
+
 int main(int argc, char** argv) {
+    // A recording of the sound chip (audio_rec): "clocks since the last sample, sample" a line
+    std::vector<std::pair<long, int>> rec;
+    if (argc > 1 && argv[1][0] != '+') {
+        FILE* f = std::fopen(argv[1], "r");
+        if (!f) { std::printf("no recording %s\n", argv[1]); return 1; }
+        long d; int v;
+        while (std::fscanf(f, "%ld %d", &d, &v) == 2) rec.push_back({d, v});
+        std::fclose(f);
+        std::printf("The recording: %zu samples of the real sound chip\n", rec.size());
+    }
     Verilated::commandArgs(argc, argv);
     Vhdmi_encode t;
     t.reset = 1;
@@ -79,7 +108,12 @@ int main(int argc, char** argv) {
     long frame_idx = 0;                            // IEC 60958 frame of the next sample received
 
     const int kW = 800, kH = 525;
-    const long clocks = long(kW) * kH * 4 + 5000;  // 4 frames
+    long clocks = long(kW) * kH * 4 + 5000;        // 4 frames
+    long rec_total = 0;
+    for (auto& p : rec) rec_total += p.first;
+    if (!rec.empty()) clocks = rec_total + long(kW) * kH + 5000;
+    size_t rec_i = 0;
+    long rec_next = rec.empty() ? 0 : 40 + rec[0].first;
     int x = 0, y = 0;
     for (long c = 0; c < clocks; ++c) {
         // ---- the source: inputs for this clock ----
@@ -88,13 +122,22 @@ int main(int argc, char** argv) {
         t.hsync_n = !(x >= 656 && x < 752);
         t.vsync_n = !(y >= 490 && y < 492);
         t.r = x & 15; t.g = y & 15; t.b = (x >> 4) & 15;
-        acc += 48000;
         t.audio_valid = 0;
-        if (acc >= 25175000) {
-            acc -= 25175000;
-            t.audio_valid = 1;
-            t.audio_sample = uint16_t(sample_n(int(sent.size())));
-            if (c >= 4) sent.push_back(t.audio_sample);
+        if (!rec.empty()) {                         // the recording, at its own clocks
+            if (rec_i < rec.size() && c == rec_next) {
+                t.audio_valid = 1;
+                t.audio_sample = uint16_t(rec[rec_i].second);
+                sent.push_back(t.audio_sample);
+                if (++rec_i < rec.size()) rec_next += rec[rec_i].first;
+            }
+        } else {
+            acc += 48000;
+            if (acc >= 25175000) {
+                acc -= 25175000;
+                t.audio_valid = 1;
+                t.audio_sample = uint16_t(sample_n(int(sent.size())));
+                if (c >= 4) sent.push_back(t.audio_sample);
+            }
         }
         t.clk = 1; t.eval();
         t.clk = 0; t.eval();
@@ -284,6 +327,18 @@ int main(int argc, char** argv) {
     Check(order_ok, "every sound sample arrives, in order (" + std::to_string(got.size()) + " of " +
                         std::to_string(sent.size()) + " sent)");
     Check(lr_bad == 0, "left = right (mono)");
+    if (!rec.empty()) {
+        std::vector<int> a, b;
+        for (int v : sent) a.push_back(int16_t(v));
+        for (int v : got) b.push_back(int16_t(v));
+        WriteWav("build/test/hdmi_sound_original.wav", a);
+        WriteWav("build/test/hdmi_sound_decoded.wav", b);
+        int lo = 0, hi = 0;
+        for (int v : a) { if (v < lo) lo = v; if (v > hi) hi = v; }
+        Check(hi - lo > 1000, "the recording is music, not silence (from " + std::to_string(lo) + " to " +
+                                  std::to_string(hi) + ")");
+        std::printf("    saved build/test/hdmi_sound_original.wav and hdmi_sound_decoded.wav\n");
+    }
     Check(parity_bad == 0 && cs_bad == 0 && b_bad == 0,
           "IEC 60958: even parity, channel status (48 kHz, 16-bit, left/right), block starts");
     std::printf(g_failures ? "FAILED: %d\n" : "All HDMI checks passed.\n", g_failures);

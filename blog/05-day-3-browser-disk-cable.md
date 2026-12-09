@@ -67,7 +67,7 @@ of the rest. Skipping the CPU's idle clocks could save at most about 10%. The bi
 Verilator's own machinery: working out what changed and running each clock edge.
 
 I said yes, and Claude went to work with a rule it set out first: measure, change one thing, measure again, and
-keep only what helps without changing the hardware's behaviour. The test suites were the referee. A finer benchmark
+keep only what helps without changing the hardware's behavior. The test suites were the referee. A finer benchmark
 showed about 92% of each clock going into Verilator's two `eval()` calls, one per clock edge, and only about 8% into
 our own lab bench code. Two changes survived:
 

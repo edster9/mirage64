@@ -36,7 +36,7 @@ reconstruction of it by Michael Steil (`mist64/msbasic`), which assembles with t
 can produce ten historical versions, byte for byte. We added an eleventh machine.
 
 Our changes live in one patch file, about 50 lines, each one guarded by `.ifdef MIRAGE`. The original source stays
-untouched, so the patch *is* the list of what we changed. My favourite line in it is the one that gives the machine its
+untouched, so the patch *is* the list of what we changed. My favorite line in it is the one that gives the machine its
 voice. Microsoft's BASIC says `OK`; Commodore's says `READY.`. We chose Commodore:
 
 `sw/basic/mirage.patch`

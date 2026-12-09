@@ -9,12 +9,12 @@ It's written to be published as a blog (not yet: see below), and it never ends: 
 | 0 | [What we set out to build](00-prologue.md) | before the first line of code |
 | 1 | [From nothing to color bars](01-day-1-color-bars.md) | Tue 1 Dec 2026, evening |
 | 2 | [A 6502 wakes up (and a debugger to watch it)](02-day-2-a-cpu-wakes-up.md) | Wed 2 Dec, morning |
-| 3 | [READY. — BASIC, a screen, a keyboard](03-day-2-ready.md) | Wed 2 Dec, afternoon |
-| 4 | [Seeing inside: a live schematic](04-day-2-seeing-inside.md) | Wed 2 Dec, night |
+| 3 | [READY. — BASIC, a screen, a keyboard](03-day-2-ready.md) | Wed 2 Dec, afternoon/evening |
+| 4 | [Seeing inside — a live schematic](04-day-2-seeing-inside.md) | Wed 2 Dec, night |
 | 5 | [Into the browser, faster, and a disk drive](05-day-3-browser-disk-cable.md) | Thu 3 Dec, morning |
-| 6 | [Making noise, then making things move](06-day-3-sound-and-sprites.md) | Thu 3 Dec, afternoon |
+| 6 | [Making noise, then making things move](06-day-3-sound-and-sprites.md) | Thu 3 Dec, afternoon/evening |
 | 7 | [Gamepads, our first game, and a speed pass](07-day-4-a-game.md) | Fri 4 Dec, morning |
-| 8 | [West of House: Zork runs](08-day-4-west-of-house.md) | Fri 4 Dec, afternoon |
+| 8 | [West of House — Zork runs](08-day-4-west-of-house.md) | Fri 4 Dec, afternoon |
 | 9 | [Will it fit?](09-day-4-will-it-fit.md) | Fri 4 Dec, evening |
 | 10 | [First light](10-day-5-first-light.md) | Sat 5 Dec, morning |
 | 11 | [It fits](11-day-5-it-fits.md) | Sat 5 Dec, late morning |
@@ -45,8 +45,9 @@ one home and a few places that point to it:
 Not recommended as the home: Substack (built for newsletters, weak for code and pictures), Medium (paywall, and
 the posts belong to the platform's look and feed).
 
-**Before anything goes public:** pick a license for the project (README: "not yet licensed"), confirm the terms of
-the parts we use (msbasic, the nandland UART), and read every post once more for personal details.
+**Before anything goes public:** the license is chosen (2026-12-08: MIT for the project, CC BY 4.0 for this blog:
+`LICENSE.md`) and the third-party terms are checked (README, "License"); still to do: read every post once more for
+personal details.
 
 Sources: [GitHub Pages / dev.to / Hashnode / Substack comparisons](https://dev.to/rb_36f3afb77d0780/best-platforms-for-technical-blogging-in-2026-19k1),
 [draft.dev on technical blog platforms](https://draft.dev/learn/technical-blog-platforms),

@@ -2,30 +2,48 @@
 
 **A home-designed 8-bit computer:** a 6502 CPU, 64K of memory, its own video chip, Microsoft BASIC, built entirely as
 synthesizable Verilog, then run in a software "lab bench" (natively on Linux/WSL, and in the browser via WebAssembly)
-with the tools to look inside it while it runs. The same Verilog goes onto a real FPGA (a Sipeed Tang Primer 25K) at the end.
+with the tools to look inside it while it runs. The same Verilog runs on a real FPGA board, a Sipeed Tang Primer 25K,
+with HDMI, an SD card, a USB keyboard, two gamepads and 2 MB of SDRAM.
 
 ![Mirage 64 running BASIC](docs/lessons/img/phase-06-keyboard.png)
 
 It's also a **teaching project**: every phase comes with a lesson that explains what was built and why
-([docs/lessons/](docs/lessons/)), and the [roadmap](ROADMAP.md) keeps the plan and every design decision.
+([docs/lessons/](docs/lessons/)), and the [roadmap](ROADMAP.md) keeps the plan and every design decision. The whole
+story, day by day, is a blog: [How I Used Claude to Build a Retro 64K Computer](blog/README.md).
 
 ## What's inside
 
 | Part | What it is |
 | --- | --- |
 | **CPU** | NMOS 6502, cycle-exact (Arlet Ottens' Verilog core), 3.15 MHz at power-on, switchable up to 25 MHz |
-| **Memory** | 64 KB RAM; 8 KB BASIC ROM at `$A000`, 8 KB kernel ROM at `$E000` (with RAM underneath, C64-style) |
-| **Video chip** | VERA-style (like the Commander X16), at `$D000`: its own 128 KB of video memory, 80×30 or 40×30 text, a 256-colour palette from 4096, hardware scrolling, 640×480 VGA output |
+| **Memory** | 64 KB RAM; 8 KB BASIC ROM at `$A000`, 8 KB kernel ROM at `$E000` (with RAM underneath, C64-style); 2 MB banked RAM through an 8 KB window |
+| **Video chip** | VERA-style (like the Commander X16), at `$D000`: its own 128 KB of video memory reached through two data ports, 80×30 or 40×30 text, two layers of tiles or bitmaps (1-8 bits a pixel, 320×240 or 640×480, smooth scrolling), 64 hardware sprites, raster interrupts, 256 colours from 4096; VGA in the simulator, HDMI on the board |
 | **Serial port** | UART at `$D100`: 115200 baud, 256-byte buffers, RTS/CTS flow control; a BREAK on the line resets the board |
 | **Mirage Link** | the PC drives a running Mirage 64 over the serial cable: `m64 put/get/ls/run/reset` (a ~300-byte server in the kernel) |
 | **Keyboard** | controller at `$D200` for a USB keyboard: key-event queue, typematic repeat, "key held" bits for games |
 | **Sound chip** | **SID-compatible** (the Commodore 64's) at `$D400`: 3 voices, triangle/saw/pulse/noise, ring mod, sync, ADSR, a resonant filter; on the C64's exact clock, so C64 music plays at the right pitch and tempo. 48 kHz 16-bit out (HDMI audio on the board) |
+| **Gamepads** | two PlayStation pads at `$D700` (the real protocol on the wires) |
 | **Timer** | the C64 CIA's timer A at `$DC00` (the beat for music players); ROMs can be switched off (`$D604`) |
 | **SD card** | SPI controller at `$D500`; the kernel's DOS reads and writes **FAT32** (folders, 8.3 names), so cards move between the Mirage 64 and any PC |
 | **Kernel** | screen and keyboard drivers, a **C64-style screen editor**, a machine-language monitor, and a **DOS** (files, folders: a jump-table API for programs) |
 | **BASIC** | Microsoft BASIC (from [mist64/msbasic](https://github.com/mist64/msbasic)), 38,655 bytes free, with `LOAD`, `SAVE`, `RUN "X"`, `DIR`, `CD`, `MKDIR`, `DEL`, `REN` |
 
 Memory map: RAM `$0000-$9AFF` + `$C000-$CFFF` · DOS `$9B00-$9FFF` · BASIC `$A000-$BFFF` · I/O `$D000-$DFFF` · kernel `$E000-$FFFF`.
+
+## Demos and games
+
+On the SD card (in the lab bench, the browser and on the board):
+
+| | |
+| --- | --- |
+| `RUN "GAMES/PATROL"` | **MIRAGE PATROL**: an original side-scrolling shooter: layers, sprites, raster splits, SID music, gamepads |
+| `RUN "ZORK"` | **Zork I, II, III** on our own Z-machine |
+| `RUN "DEMOS/SPIN3D"` | **SPIN3D**: a 3D benchmark: wireframe and solid cubes, solids and spaceships, measured as they spin (an Elite-style scene at 60 fps) |
+| `RUN "DEMOS/MAZE3D"` | **MAZE3D**: a Wolfenstein 3D-style first-person maze with textured walls (a raycaster, ~28 fps) |
+| `RUN "HILLS"`, `RUN "BALLS"`, `RUN "BARS"` | parallax scrolling, 32 sprites, raster bars |
+| `RUN "SIDPLAY"` | plays C64 music (`MUSIC/DEMO`: an original tune) |
+
+(The lab bench simulates the hardware gate by gate, slower than the real thing: the demos run in slow motion there.)
 
 ## The lab bench
 
@@ -102,6 +120,10 @@ make test-irq                          # interrupts: raster/VSYNC/timer at the p
 make test-pad                          # the gamepad controller on the wires, every button, unplugging
 make test-game                         # MIRAGE PATROL plays itself through the simulated pads
 make test-zork                         # Zork I-III on our Z-machine vs. a reference, character for character
+make test-sdram16 test-board-sys       # the board's SDRAM controller, and the board's whole computer, on a simulated chip
+make test-hdmi                         # HDMI with sound, decoded like a TV's receiver would
+make test-hdmi-sound                   # MIRAGE PATROL's real music through HDMI, saved as WAVs
+make prof6502 PRG=... AS=...           # where a 6502 program spends its time, routine by routine
 make zref && build/tools/zref third_party/zork/zork1.z3   # the reference Z-machine: play in the terminal
 make speed                             # simulation speed: BASIC idle, printing, the game (PROFILE=lean too)
 make prof WORKLOAD=game                # where the simulation's time goes, by chip and signal
@@ -109,6 +131,8 @@ make test-web                          # the browser version in headless Chromiu
 make lint                              # strict Verilog check
 make synth                             # does it build for the Gowin FPGA? (size report)
 make pnr                               # place and route + timing for the Tang Primer 25K, and a bitstream
+make board && make prog / make flash   # the board's build, into the FPGA (or its flash: boots at power-on)
+make board-run PRG=x.prg [SAVE=DIR/X.PRG]   # a program onto the real board over serial (and onto its card)
 make wave                              # record every signal -> build/wave/capture.fst (GTKWave)
 make schematic MODULE=sysctl           # draw one module's gates -> build/schematics/*.svg
 ./build/native/mirage64 --bench        # simulation speed
@@ -149,7 +173,7 @@ editor works like a C64's: cursor up into a `LIST`, change a line, press Enter.
 ```
 MIRAGE 64 BASIC V1.0
 COPYRIGHT 1977 BY MICROSOFT CO.
- 39935 BYTES FREE
+ 38655 BYTES FREE
 
 READY.
 10 PRINT "HELLO"
@@ -190,8 +214,12 @@ default feels like ~1.3 MHz; 25 MHz feels like ~10 MHz. (Under WSL the lab bench
 | 10d | two PS2 gamepads ($D700, the real protocol); MIRAGE PATROL, an original shooter | ✔️ |
 | — | speed pass 1: profiler (`make speed`, `make prof`), `-fno-split`, idle chips skip their work, build profiles (`make run PROFILE=lean`): +21-28%, lean another +25% | ✔️ |
 | 11 | **Zork I, II, III** on our own Z-machine (6502); 2 MB banked RAM at `$A000` (`RAMBANK` `$D605`) | ✔️ |
-| 11.5 | ready for the board: `make pnr` (Primer 25K place and route + timing); the SID shrunk to fit; making it all fit | in progress |
-| 12 | onto the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads | planned |
+| 11.5 | ready for the board: it all fits; SDRAM controller (banked RAM and video memory); BENCH; SPIN3D | ✔️ |
+| 12 | on the real FPGA: Tang Primer 25K + SDRAM, HDMI, SD card, USB keyboard, gamepads; boots from flash | ✔️ |
+| 13 | sound on the board: real HDMI with audio (data islands) | built and simulated; waiting for the hardware check |
+| 14 | first publication: license (MIT; the blog CC BY 4.0) | in progress |
+| 15 | MAZE3D, a first-person maze | ✔️ (simulator) |
+| next | a graphics BASIC, game tools, games | planned |
 
 Details and design decisions: [ROADMAP.md](ROADMAP.md). The lessons: [docs/lessons/](docs/lessons/).
 

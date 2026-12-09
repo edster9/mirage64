@@ -5,21 +5,21 @@ date: 2026-12-08
 chapter: 15
 phases: "11.5: closing the video memory milestone: a comparison and a benchmark"
 summary: "With the graphics running on the real board, I asked how the Mirage 64 compares with a Commodore 64 and a Commander X16, and whether its graphics are worth more work. A benchmark on the board, published numbers for the other two, and an honest answer."
-cover: images/14-patrol-title-on-the-board.jpg
+cover: images/15-patrol-title-on-the-board.jpg
 ---
 
 # Day 7, later: Where we stand
 
 *By mid-morning MIRAGE PATROL was playing on the monitor, the Mirage 64 started on its own from the board's flash
-with all of it (the 16-pin build booted on the first power cycle), and I wanted to close the milestone with a
+with all of it (the build with all 16 SDRAM data pins booted on the first power cycle), and I wanted to close the milestone with a
 measure. How does it compare with the Commodore 64, and with the Commander X16, the modern 8-bit
 computer whose video chip inspired ours? Is it fast enough for the kind of 3D that Elite and Flight Simulator II
 squeezed out of a C64? And should we keep improving the graphics, or call them good enough and build games?*
 
-![MIRAGE PATROL's title screen on the monitor, with the Tang Primer 25K, the gamepad and the keyboard below](images/14-patrol-title-on-the-board.jpg)
+![MIRAGE PATROL's title screen on the monitor, with the Tang Primer 25K, the gamepad and the keyboard below](images/15-patrol-title-on-the-board.jpg)
 
 *MIRAGE PATROL on the real board, video memory in the SDRAM. A short video of it in play:
-[14-patrol-on-the-board.mp4](images/14-patrol-on-the-board.mp4) (12 seconds, no sound: the Mirage 64 doesn't make
+[15-patrol-on-the-board.mp4](images/15-patrol-on-the-board.mp4) (12 seconds, no sound: the Mirage 64 doesn't make
 any on the board yet).*
 
 ## Three machines
@@ -58,7 +58,7 @@ changed: only the pure reading test was faster (2.7 times); plotting and line dr
 SDRAM isn't what limits drawing. The plain routine is: for every pixel it works out an address, points the port at
 it, reads the byte back (two 4-bit pixels share one) and writes it again.
 
-![Two bar charts, logarithmic: CPU speed (C64 0.94 MHz, X16 8, Mirage 64 25.3) and writing video memory (C64 about 0.19 MB/s, X16 about 2, X16 with VERA FX about 5.3, Mirage 64 6.0)](images/14-three-machines.png)
+![Two bar charts, logarithmic: CPU speed (C64 0.94 MHz, X16 8, Mirage 64 25.3) and writing video memory (C64 about 0.19 MB/s, X16 about 2, X16 with VERA FX about 5.3, Mirage 64 6.0)](images/15-three-machines.png)
 
 *Mirage 64: measured. C64 and X16: worked out from instruction timings, and for VERA FX from a published screen
 clear. Logarithmic scales: each step is ten times.*
@@ -69,7 +69,7 @@ From the measured costs, Claude worked out what 3D drawing would do, labelling e
 
 | Workload | Commodore 64 | Mirage 64, today's plain routine | Mirage 64, a tuned routine |
 |---|---|---|---|
-| A rotating wireframe cube (about 1,000 pixels drawn and erased per frame) | about 5 fps for a straightforward routine; 50 fps for a heavily optimised demo in a 128x128 window (published) | about 2,000 x 197 cycles: around 60 fps, the screen's limit (worked out from the measurement) | under a tenth of the CPU (estimate) |
+| A rotating wireframe cube (about 1,000 pixels drawn and erased per frame) | about 5 fps for a straightforward routine; 50 fps for a heavily optimized demo in a 128x128 window (published) | about 2,000 x 197 cycles: around 60 fps, the screen's limit (worked out from the measurement) | under a tenth of the CPU (estimate) |
 | An Elite-style ship (taking about 4,000 pixels drawn and erased per frame) | Elite: below 12.5 updates a second (inferred from published sources) | around 16 fps (worked out) | the full 60 (estimate) |
 | Flight Simulator II | about 1 frame a second (published) | | around 25 fps, if the same program ran 27 times faster (estimate: 25.2 / 0.94 MHz) |
 
@@ -91,7 +91,8 @@ BASIC, the tools. That decision is mine to make, and the measurements are here t
 
 ## Next time
 
-Sound over HDMI, and the first steps toward the graphics BASIC.
+Sound over HDMI, and the first steps toward the graphics BASIC. (As it turned out, the next thing I asked for was a
+real 3D test, chapter 16; the sound came in chapter 17.)
 
 Deep dive: the benchmark at [`sw/examples/bench.s`](../sw/examples/bench.s), and the roadmap's
 [Phase 11.5](../ROADMAP.md).

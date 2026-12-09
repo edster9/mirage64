@@ -34,8 +34,7 @@ the details if they want them (the lessons in `docs/lessons/` go deep; the blog 
 
 - **Only true things.** Every number, date, feature and anecdote must come from the sources: the git history
   (`git log`), the lessons (`docs/lessons/*.md`), ROADMAP.md, README.md, the code, and the owner's own messages
-  (`/tmp/claude-1000/s/167530175640/scratchpad/blog_user_messages.txt`, timestamps in UTC; local time = UTC-8: the
-  project started on **Tuesday 1 December 2026 at about 8:20 pm**). If you're not sure, leave it out.
+  (from the session transcripts, timestamps in UTC; local time = UTC-8: the project started on **Tuesday 1 December 2026 at about 8:20 pm**). If you're not sure, leave it out.
 - The owner's messages were dictated (speech to text): quote the IDEA in clean words, don't quote the typos. Short
   real quotes are welcome when they carry the moment (`"ok I am in front of computer finally and want to test the sound"`).
 - Times: from commit timestamps (local time) — "by 9:33 pm the color bars were on screen".
@@ -45,6 +44,7 @@ the details if they want them (the lessons in `docs/lessons/` go deep; the blog 
 ```markdown
 ---
 title: "Day 1: From nothing to color bars"
+series: "How I Used Claude to Build a Retro 64K Computer"
 date: 2026-12-01
 chapter: 1
 phases: "0, 1"
@@ -79,15 +79,15 @@ cover: images/01-color-bars.png
 | 1 | `01-day-1-color-bars.md` | Tue 1 Dec, evening | 0, 1, speed, start of 2 | From nothing to color bars |
 | 2 | `02-day-2-a-cpu-wakes-up.md` | Wed 2 Dec, morning | 2 (part 2), 2b, 3 | A 6502 wakes up (and a debugger to watch it) |
 | 3 | `03-day-2-ready.md` | Wed 2 Dec, afternoon/evening | 4, 5, 6 (+ the hardware decisions) | READY. — BASIC, a screen, a keyboard |
-| 4 | `04-day-2-seeing-inside.md` | Wed 2 Dec, night | 6b, README | Seeing inside: a live schematic |
+| 4 | `04-day-2-seeing-inside.md` | Wed 2 Dec, night | 6b, README | Seeing inside — a live schematic |
 | 5 | `05-day-3-browser-disk-cable.md` | Thu 3 Dec, morning | 7, performance pass, Windows build, 8, 8b | Into the browser, faster, and a disk drive |
 | 6 | `06-day-3-sound-and-sprites.md` | Thu 3 Dec, afternoon/evening | 9, 10a, 10b, 10c | Making noise, then making things move |
 | 7 | `07-day-4-a-game.md` | Fri 4 Dec, morning | 10d, speed pass 1 | Gamepads, our first game, and a speed pass |
-| 8 | `08-day-4-west-of-house.md` | Fri 4 Dec, afternoon | 11, lab bench polish, what's next | West of House: Zork runs |
+| 8 | `08-day-4-west-of-house.md` | Fri 4 Dec, afternoon | 11, lab bench polish, what's next | West of House — Zork runs |
 | 9 | `09-day-4-will-it-fit.md` | Fri 4 Dec, evening | review, the blog, 11.5 (start) | Will it fit? |
 | 10 | `10-day-5-first-light.md` | Sat 5 Dec, morning | 11.5: first light on the real board | First light |
 | 11 | `11-day-5-it-fits.md` | Sat 5 Dec, late morning | 11.5: the whole machine fits | It fits |
-| 12 | `12-day-5-two-megabytes.md` | Sat 5 Dec, afternoon/evening | 11.5: banked RAM on the SDRAM module | Two megabytes, OK |
+| 12 | `12-day-5-two-megabytes.md` | Sat 5 Dec, evening | 11.5: banked RAM on the SDRAM module | Two megabytes, OK |
 | 13 | `13-day-6-three-modules.md` | Mon 7 Dec, afternoon | 11.5: SD card, gamepad, HDMI, USB keyboard, flash boot | A card, a pad, a picture, a keyboard, and no PC |
 | 14 | `14-day-7-waiting-for-memory.md` | Tue 8 Dec, morning | 11.5: the video memory in the SDRAM | Teaching the video chip to wait |
 | 15 | `15-day-7-where-we-stand.md` | Tue 8 Dec, later | 11.5: comparison with the C64 and the X16, a benchmark | Where we stand |

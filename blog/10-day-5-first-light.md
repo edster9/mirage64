@@ -44,7 +44,8 @@ I said it all made sense, and that last time the board had worked with my VGA ex
 ## A blink that wasn't
 
 While I drove home, Claude prepared three bitstreams: a blinking LED straight from the board's crystal, the same
-through our PLL (the circuit that turns 50 MHz into our 25.2 MHz), and the Mirage 64 itself without a monitor:
+through our PLL (the circuit that turns 50 MHz into our 25.2 MHz: the
+closest it can get to the 25.175 MHz of the VGA standard, which the simulator uses), and the Mirage 64 itself without a monitor:
 CPU, 64K of RAM, both ROMs, the timer, the serial port. Before I'd plugged anything in, it had run the whole serial
 test suite in the simulator in exactly that configuration, and it passed.
 

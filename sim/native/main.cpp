@@ -303,6 +303,7 @@ int main(int argc, char** argv) {
                         {"/BARS.PRG", "build/examples/bars.prg"}, {"/HILLS.PRG", "build/examples/hills.prg"},
                         {"/BALLS.PRG", "build/examples/balls.prg"},
                         {"/GAMES/PATROL.PRG", "build/games/patrol.prg"},
+                        {"/DEMOS/SPIN3D.PRG", "build/demos/spin3d.prg"}, {"/DEMOS/MAZE3D.PRG", "build/demos/maze3d.prg"},   // RUN "DEMOS/SPIN3D", "DEMOS/MAZE3D"
                         {"/ZORK.PRG", "build/zmachine/zork.prg"},          // Phase 11: RUN "ZORK"
                         {"/ZORK/ZORK1.Z3", "third_party/zork/zork1.z3"},
                         {"/ZORK/ZORK2.Z3", "third_party/zork/zork2.z3"},

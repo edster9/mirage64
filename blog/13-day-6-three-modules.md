@@ -15,7 +15,7 @@ three modules plugged in: a card reader, a gamepad port and an HDMI output. By 4
 loading from a real SD card, and the Mirage 64 was on a real monitor. By 4:32 pm it had a real USB keyboard too, and
 by 5:48 pm it started all by itself from the board's flash memory: power on, `READY.`, no PC.*
 
-![The Mirage 64 on the real board: a monitor showing BASIC and the 16 colours, the Tang Primer 25K with its modules, a gamepad and a USB keyboard](images/13-colours-on-the-board.jpg)
+![The Mirage 64 on the real board: a monitor showing BASIC and the 16 colors, the Tang Primer 25K with its modules, a gamepad and a USB keyboard](images/13-colours-on-the-board.jpg)
 
 *The next morning, for the record: `COLOURS.BAS` loaded from the SD card and run from the USB keyboard. Under the
 HDMI cable, the Tang Primer 25K with its modules: HDMI, the SD card, the Game Module (the pad's plug), and the SDRAM
@@ -128,7 +128,7 @@ and sends the differences. It tested that piece in simulation with made-up repor
 keyboard out while a key is held, so that no key stays stuck down.
 
 The first two tries showed nothing, because I forgot to actually type. Then:
-"its working... I can see it work on the monitor". An Amazon Basics keyboard, a monitor, a microSD card: the
+"it's working... I can see it work on the monitor". An Amazon Basics keyboard, a monitor, a microSD card: the
 Mirage 64 at `READY.`, with the PC only there to load it and power it (for another hour and a quarter).
 
 ## Starting by itself

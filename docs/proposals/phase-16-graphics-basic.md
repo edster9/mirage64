@@ -1,0 +1,61 @@
+# Proposal: Phase 16, a graphics BASIC ("cartridge")
+
+*For review: three decisions to make before building. Written 2026-12-08.*
+
+## The goal
+
+Games in plain BASIC: draw, move sprites, scroll, read the pads, play sounds, with commands instead of `POKE`s.
+At 25 MHz BASIC runs about 25 times as fast as a C64's; with hardware sprites and scrolling doing the heavy work, simple
+arcade games written in BASIC become realistic. Model: Simons' BASIC (a C64 cartridge, 114 new commands), plus what is
+special about the Mirage 64.
+
+## What limits the design
+
+- **BASIC's 8 KB ROM is full** (176 bytes free), and the FPGA's block RAM is full too (55 of 56), so the new code can't
+  go into ROM. It must live in **RAM** (fast) or in the **SDRAM** (2 MB banked RAM: plenty of room, but every byte the CPU
+  reads from there waits for the memory chip: code running there is several times slower; to be measured).
+- BASIC knows its commands from a table inside the ROM. To add commands from outside, BASIC needs **hooks** (as the C64 has
+  at `$0300`): "this word isn't mine: ask the extension" when a line is typed in (tokenizing), listed, run, and when a
+  function like `PAD(1)` appears in an expression. The 176 free bytes are enough for those hooks.
+
+## Decision 1: where the extension's code lives
+
+| Option | Fast? | Cost | Grows? |
+|---|---|---|---|
+| **A. In RAM** at `$8000-$9AFF` (BASIC's top lowered) | yes | BASIC programs get ~31.5 KB instead of 38.6 KB (the C64 has 38.9 KB) | up to ~6.7 KB |
+| B. In SDRAM banks, through a new 4 KB "cartridge window" at `$C000` (new hardware) | slower (to measure) | the `$C000` RAM is hidden while a bank is in | without limit |
+| C. A: the hot code (drawing loops) in RAM, the rest (rare commands, tables) in SDRAM banks | yes where it matters | ~3-4 KB of BASIC memory | without limit |
+
+**Recommendation: start with A**, and design the hooks so that the code's location doesn't matter: once the extension
+outgrows 6.7 KB, move the rarely used parts into banks (C). Measure the speed of code running from the SDRAM first.
+
+## Decision 2: the first commands
+
+Graphics (a bitmap on layer 0: 320 x 240, 16 or 256 colors):
+`SCREEN mode`, `CLS`, `COLOR fg[,bg]`, `PALETTE n,r,g,b`, `PLOT x,y`, `LINE x1,y1,x2,y2`, `BOX x1,y1,x2,y2[,fill]`,
+`CIRCLE x,y,r`, `PAINT x,y`, `TEXT x,y,"string"`
+
+Sprites and layers: `SPRITE n,x,y[,image,flags]`, `SPRDEF n,size,data...` / `SPRLOAD n,"file"`, `COLLIDE(n)` (function),
+`LAYER n,mode`, `SCROLL n,x,y`, `TILE x,y,t`, `VLOAD "file",address`
+
+Input and time: `PAD(n)` and `KEY(code)` (functions), `WAIT VSYNC`, `TIMER` (function)
+
+Sound: `SOUND voice,note,wave,duration`, `VOLUME v`, later `PLAY "music string"`
+
+About 30 keywords; BASIC has room for them (its tokens go up to 255; it uses about 80).
+
+**Recommendation:** these, in that order (graphics first: they can be tested pixel by pixel against a reference, like
+the video chip), then a small BASIC game as the milestone (and its blog chapter).
+
+## Decision 3: how it arrives
+
+| Option | |
+|---|---|
+| **A. Like a cartridge**: if `/SYSTEM/GBASIC.PRG` is on the card at power-on, the kernel loads it before BASIC starts; the start-up banner says "GRAPHICS BASIC" | always there, nothing to type |
+| B. A program you start: `RUN "GBASIC"` | plain BASIC unless asked |
+
+**Recommendation: A**, with a way to skip it (hold a key at power-on), as a C64 cartridge could be disabled.
+
+## What it costs
+
+About two sessions: the hooks and 5 commands with their tests first (the proof), then the rest, then a small game.

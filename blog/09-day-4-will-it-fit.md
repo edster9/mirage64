@@ -19,7 +19,7 @@ the simulator never could: the sound chip alone was using half the FPGA.*
 At 6:22 pm I asked Claude for a review: the original plan was BASIC, our own programs, then Zork, and we had all
 three. Was anything left?
 
-The answer came back as a table of the eleven phases, all checked off, and then a list of what was still open. Most
+The answer came back as a table of phases 0 to 11, all checked off, and then a list of what was still open. Most
 of it was one theme: **the board**. The simulation takes shortcuts a real FPGA won't allow. Its video memory and
 banked RAM answer instantly, where the real ones will live in an SDRAM chip with delays and refresh cycles; there's
 no HDMI encoder yet; and we had never asked the real chip's tools the most basic question of all: *does the design

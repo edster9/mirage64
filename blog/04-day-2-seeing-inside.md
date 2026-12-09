@@ -42,8 +42,8 @@ I/O above, the planned chips dashed on the right.*
 ## Reading it
 
 If you've watched Ben Eater's breadboard 6502, this will look familiar. The **address bus** (`A0-A15`, the
-CPU saying *which* memory location) and the **data bus** (`D0-D7`, the byte travelling to or from it) run in gold from
-the CPU across the whole board. Each chip hangs off them with a short stub labelled with the lines it uses: `A0-A12`
+CPU saying *which* memory location) and the **data bus** (`D0-D7`, the byte traveling to or from it) run in gold from
+the CPU across the whole board. Each chip hangs off them with a short stub labeled with the lines it uses: `A0-A12`
 for an 8 KB ROM, just `A0` for the serial port, which has only two registers.
 
 Running, it comes alive:
