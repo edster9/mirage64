@@ -45,7 +45,7 @@ On the SD card (in the lab bench, the browser and on the board):
 | `RUN "DEMOS/MAZE3DB"`, `"DEMOS/SPIN3DB"` | the same, drawn by the blitter: 60 fps |
 | `RUN "DEMOS/ARENA"` | **ARENA**: a top-down mini game, everything drawn by the blitter: walk round, collect gems, add creatures (100+ at 60 fps) |
 | `RUN "HILLS"`, `RUN "BALLS"`, `RUN "BARS"` | parallax scrolling, 32 sprites, raster bars |
-| `RUN "SIDPLAY"` | plays C64 music (`MUSIC/DEMO`: an original tune) |
+| `RUN "SIDPLAY"` | plays C64 music: a menu of the tunes in `MUSIC/` (up/down, Enter) |
 
 (The lab bench simulates the hardware gate by gate, slower than the real thing: the demos run in slow motion there.)
 
@@ -104,7 +104,7 @@ make dist                              # the browser version in one folder + zip
 make win                               # a native Windows .exe via MSYS2 MinGW-w64 (C:\temp\mirage64-win)
 make m64                               # the PC-side tool: build/tools/m64 (Mirage Link + card images)
 ./build/native/mirage64 --serve        # no window: a Mirage 64 for m64 / scripts (--sd CARD.img)
-./build/native/mirage64 --wav out.wav --seconds 30 --type 'RUN"SIDPLAY"\nMUSIC/DEMO\n'   # record the exact sound
+./build/native/mirage64 --sd ~/.local/share/mirage64/sdcard.img --wav out.wav --seconds 30 --type 'RUN"SIDPLAY"\n\n'   # record the exact sound (the menu's first tune)
 ```
 
 **Test and inspect:**
@@ -154,9 +154,11 @@ the BASIC program in memory as a `.bas` file. Write your own machine code: `sw/e
 another): `DIR`, `CD "EXAMPLES"`, `RUN "GUESS"`, `SAVE "MINE"`, `LOAD "MINE"`, `SAVE "MINE.BAS"` (a text listing). A
 `BOOT.PRG`/`BOOT.BAS` on the card starts at power-on.
 
-**Music:** `RUN "SIDPLAY"`, then `MUSIC/DEMO` (an original tune). C64 tunes from the
-[High Voltage SID Collection](https://www.hvsc.c64.org/) play too: copy one onto the card (`m64 put Commando.sid
-MUSIC/`, or *Tools > SD card*), then `RUN "SIDPLAY"`, `MUSIC/COMMANDO`.
+**Music:** `RUN "SIDPLAY"` shows a menu of the `.sid` files in `MUSIC/`, with each tune's title and composer: choose
+with up/down (or W/S, or the pad), Enter (or CROSS) plays, N/P change the song, Q goes back to the menu, Q again to
+BASIC. `MUSIC/DEMO` is an original tune; C64 tunes from the [High Voltage SID Collection](https://www.hvsc.c64.org/)
+play too: copy them onto the card (`m64 put Commando.sid MUSIC/`, or *Tools > SD card*). Grey ones can't play yet:
+RSID tunes (they need a whole C64), and tunes that load into the DOS's memory (`$9B00-$9FFF`) or the I/O page.
 
 **From the PC, while it runs** (Mirage Link; start the lab bench, then in another terminal):
 

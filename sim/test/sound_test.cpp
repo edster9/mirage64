@@ -308,9 +308,10 @@ int main(int argc, char** argv) {
         fs.WriteFile("/MUSIC/DEMO.SID", ReadFile("build/music/demo.sid"));
         fs.WriteFile("/MUSIC/DEMO_IRQ.SID", ReadFile("build/music/demo_irq.sid"));
     }
-    struct Tune { const char* file; const char* lbl; const char* title; int part; };
-    for (const Tune& tune : {Tune{"MUSIC/DEMO", "build/music/demo.lbl", "First Light", 2},
-                             Tune{"MUSIC/DEMO_IRQ", "build/music/demo_irq.lbl", "First Light (interrupt)", 3}}) {
+    // The menu lists /MUSIC in the directory's order: DEMO.SID first, DEMO_IRQ.SID second.
+    struct Tune { const char* file; const char* lbl; const char* title; int part; int down; };
+    for (const Tune& tune : {Tune{"MUSIC/DEMO", "build/music/demo.lbl", "First Light", 2, 0},
+                             Tune{"MUSIC/DEMO_IRQ", "build/music/demo_irq.lbl", "First Light (interrupt)", 3, 1}}) {
         if (part != 0 && part != tune.part) continue;
         std::printf("SIDPLAY + %s.SID\n", tune.file);
         char a0[] = "sound_test", a1[] = "--sd";
@@ -323,12 +324,23 @@ int main(int argc, char** argv) {
         p.Serial().TakeReceived();
         const uint16_t cinv = uint16_t(p.Peek(0x0314) | p.Peek(0x0315) << 8);   // the kernel's handler
         p.Serial().Send("RUN \"SIDPLAY\"\r");
+        // The menu: its list on the serial port too ("A First Light", "B First Light (interrupt)")
+        auto menu = [&](std::string& said) {
+            for (int t = 0; t < 3000 && said.find("B First Light (interrupt)\r\n") == std::string::npos; ++t) {
+                p.Run(kMs);
+                said += p.Serial().TakeReceived();
+            }
+            const bool ok = said.find("A First Light\r\nB First Light (interrupt)\r\n") != std::string::npos;
+            if (!ok) std::printf("  (it said: %s)\n", said.substr(0, 300).c_str());
+            return ok;
+        };
         std::string said;
-        for (int t = 0; t < 3000 && said.find("SID FILE?") == std::string::npos; ++t) {
-            p.Run(kMs);
-            said += p.Serial().TakeReceived();
+        Check(menu(said), "RUN \"SIDPLAY\": the menu lists /MUSIC's two tunes by title");
+        for (int i = 0; i < tune.down; ++i) {           // the down arrow, then Enter
+            p.Serial().Send("\x1F");
+            p.Run(20 * kMs);
         }
-        p.Serial().Send(std::string(tune.file) + "\r");
+        p.Serial().Send("\r");
         // The tune's sequencer counts bars in its variable "bar" (from the label file).
         const int bar_addr = Label(tune.lbl, "bar");
         int changes[4] = {-1, -1, -1, -1}, n = 0, last = -1;
@@ -346,12 +358,16 @@ int main(int argc, char** argv) {
             }
         }
         Check(bar_addr > 0 && said.find(tune.title) != std::string::npos && said.find("AT $1000-$1") != std::string::npos,
-              std::string("RUN \"SIDPLAY\", ") + tune.file + ": title, author, loaded at $1000");
+              std::string("chosen in the menu, ") + tune.file + ": title, author, loaded at $1000");
         // A bar = 16 steps x 6 calls of PLAY = 96 beats; at 50.12 per second (PAL frames: 19656 C64 clocks) = 1915 ms.
         const int bar_ms = kFull ? (n >= 3 ? (changes[2] - changes[0]) / 2 : -1) : (n >= 2 ? changes[1] - changes[0] : -1);
         Check(std::abs(bar_ms - 1915) <= 3, Fmt("50 beats a second: a bar lasts %.0f ms (96 calls = 1915)", bar_ms));
         Check(Rms(sound) > 1500, Fmt("it makes sound: RMS %.0f", Rms(sound)));
-        p.Serial().Send("Q");
+        p.Serial().Send("Q");                         // Q: back to the menu (loaded again), the tune still chosen ...
+        said.clear();
+        Check(menu(said) && p.Peek(0x07) == tune.down && p.Peek(0xD418) == 0,
+              Fmt("Q: silence, back to the menu, on the same tune (%.0f)", p.Peek(0x07)));
+        p.Serial().Send("Q");                         // ... and Q again: BASIC
         said.clear();
         for (int t = 0; t < 3000 && said.find("READY.") == std::string::npos; ++t) {
             p.Run(kMs);
@@ -360,7 +376,7 @@ int main(int argc, char** argv) {
         const uint16_t cinv_after = uint16_t(p.Peek(0x0314) | p.Peek(0x0315) << 8);
         Check(said.find("READY.") != std::string::npos && p.Peek(0xD418) == 0 && cinv_after == cinv &&
                   !p.Root()->system_top__DOT__timer__DOT__mask,
-              "Q: silence, back to BASIC; the interrupt vector and the timer's interrupt as before");
+              "Q in the menu: back to BASIC; the interrupt vector and the timer's interrupt as before");
     }
 
     std::printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);

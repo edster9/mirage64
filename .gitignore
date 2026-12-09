@@ -5,3 +5,6 @@ build/
 *.vcd
 *.fst
 __pycache__/
+
+# C64 tunes from the HVSC for the SD card (copyrighted: never committed)
+hvsc/

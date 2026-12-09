@@ -161,7 +161,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run test-web wave schematic lint clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run board-link test-web wave schematic lint clean check-env check-emcc
 
 all: sim
 
@@ -222,7 +222,7 @@ EX_PRGS   := $(patsubst sw/examples/%.s,$(EX_BUILD)/%.prg,$(wildcard sw/examples
 
 # Tools (sw/apps: SIDPLAY, at $0320) and music (sw/music: .sid files, PSID format).
 APPS_BUILD  := $(BUILD)/apps
-APP_PRGS    := $(patsubst sw/apps/%.s,$(APPS_BUILD)/%.prg,$(wildcard sw/apps/*.s))
+APP_PRGS    := $(APPS_BUILD)/sidplay.prg   # (SIDPLAY: the menu at $C000, carrying the player sidcore)
 GAMES_BUILD := $(BUILD)/games
 GAME_PRGS   := $(patsubst sw/games/%.s,$(GAMES_BUILD)/%.prg,$(wildcard sw/games/*.s))
 ENGINE_BUILD := $(BUILD)/engine
@@ -305,10 +305,15 @@ $(DEMOS_BUILD)/maze3db.prg: sw/demos/maze3d.s $(DEMOS_BUILD)/maze3d_data.inc sw/
 	ca65 -g -D USE_BLIT -I sw/include -I $(DEMOS_BUILD) -l $(DEMOS_BUILD)/maze3db.lst -o $(DEMOS_BUILD)/maze3db.o $<
 	ld65 -C sw/games/game.cfg -Ln $(DEMOS_BUILD)/maze3db.lbl -o $@ $(DEMOS_BUILD)/maze3db.o
 
-$(APPS_BUILD)/%.prg: sw/apps/%.s sw/apps/apps.cfg sw/include/mirage64.inc
+# the player, at $0320 (sw/apps/apps.cfg) ...
+$(APPS_BUILD)/sidcore.prg: sw/apps/sidcore.s sw/apps/apps.cfg sw/include/mirage64.inc
 	@mkdir -p $(APPS_BUILD)
-	ca65 -g -I sw/include -l $(APPS_BUILD)/$*.lst -o $(APPS_BUILD)/$*.o $<
-	ld65 -C sw/apps/apps.cfg -Ln $(APPS_BUILD)/$*.lbl -o $@ $(APPS_BUILD)/$*.o
+	ca65 -g -I sw/include -l $(APPS_BUILD)/sidcore.lst -o $(APPS_BUILD)/sidcore.o $<
+	ld65 -C sw/apps/apps.cfg -Ln $(APPS_BUILD)/sidcore.lbl -o $@ $(APPS_BUILD)/sidcore.o
+# ... carried by the menu at $C000 (RUN "SIDPLAY")
+$(APPS_BUILD)/sidplay.prg: sw/apps/sidplay.s sw/apps/menu.cfg $(APPS_BUILD)/sidcore.prg sw/include/mirage64.inc
+	ca65 -g -I sw/include --bin-include-dir $(APPS_BUILD) -l $(APPS_BUILD)/sidplay.lst -o $(APPS_BUILD)/sidplay.o $<
+	ld65 -C sw/apps/menu.cfg -Ln $(APPS_BUILD)/sidplay.lbl -o $@ $(APPS_BUILD)/sidplay.o
 
 $(MUSIC_BUILD)/demo_irq.sid: sw/music/demo.s     # (it includes demo.s)
 $(MUSIC_BUILD)/%.sid: sw/music/%.s sw/music/psid.cfg
@@ -871,6 +876,10 @@ $(PYENV)/bin/pyterm.py:
 	$(PYENV)/bin/pip install -q pyftdi
 term: $(PYENV)/bin/pyterm.py
 	@$(PYENV)/bin/python sw/tools/board_term.py
+# Mirage Link (m64) to the board: a TCP port passed through to its serial bridge
+#   make board-link      then: build/tools/m64 --port localhost:6465 put FILE MUSIC/
+board-link: $(PYENV)/bin/pyterm.py
+	@$(PYENV)/bin/python sw/tools/board_link.py
 # A machine-code program onto the board without an SD card: typed into the monitor
 #   make board-run PRG=build/examples/memtest.prg
 board-run: $(PYENV)/bin/pyterm.py
