@@ -604,6 +604,13 @@ big RPGs, tested in the simulator and pushed to the board instantly. My feedback
   + descriptive language for ONE genre first (top-down tile adventure/RPG), with visual editors for maps, characters,
   dialogue, events; (4) AI on top ("describe it, get the script", checked in the simulator). Genre kits succeeded
   historically; "one visual language for every game" mostly didn't.
+- **Confirmed with the user (2026-12-08), the architecture:** like Python and its C libraries. A **Mirage core
+  engine** of hand-tuned 6502 routines (line, circle, fill, sprites, scroll, tiles, sound, pads, math, banked memory)
+  behind ONE fixed entry table with fixed calling rules (registers or a parameter block), resident on the board.
+  Clients: the graphics BASIC first, then assembly programs, C/Prog8, the game VMs/script languages. Hot loops live
+  in the core, decisions in the client. Layers: a shared core + swappable genre modules (RPG tiles and line of sight,
+  shoot-'em-up scrolling and bullets ...); maybe one unified engine one day. Hardware helpers, if ever added, change
+  only the core: every client gets faster.
 
 ---
 

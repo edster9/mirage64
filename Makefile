@@ -162,7 +162,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -226,13 +226,15 @@ APPS_BUILD  := $(BUILD)/apps
 APP_PRGS    := $(patsubst sw/apps/%.s,$(APPS_BUILD)/%.prg,$(wildcard sw/apps/*.s))
 GAMES_BUILD := $(BUILD)/games
 GAME_PRGS   := $(patsubst sw/games/%.s,$(GAMES_BUILD)/%.prg,$(wildcard sw/games/*.s))
+ENGINE_BUILD := $(BUILD)/engine
+ENGINE_PRGS := $(ENGINE_BUILD)/engine.prg $(ENGINE_BUILD)/engine_drive.prg
 DEMOS_BUILD := $(BUILD)/demos
 DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg $(DEMOS_BUILD)/maze3d.prg
 ZORK_PRG    := $(BUILD)/zmachine/zork.prg
 MUSIC_BUILD := $(BUILD)/music
 MUSIC_SIDS  := $(patsubst sw/music/%.s,$(MUSIC_BUILD)/%.sid,$(wildcard sw/music/*.s))
 
-examples: $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(DEMO_PRGS) $(ZORK_PRG)
+examples: $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(DEMO_PRGS) $(ENGINE_PRGS) $(ZORK_PRG)
 
 # The Z-machine (Phase 11): Infocom's games. A game-style program at $1000; the
 # story files (third_party/zork) go on the card as /ZORK/ZORK1.Z3 ...
@@ -255,6 +257,16 @@ $(DEMOS_BUILD)/spin3d_data.inc: sw/tools/make_spin3d_data.py
 $(DEMOS_BUILD)/spin3d.prg: sw/demos/spin3d.s $(DEMOS_BUILD)/spin3d_data.inc sw/games/game.cfg sw/include/mirage64.inc
 	ca65 -g -I sw/include -I $(DEMOS_BUILD) -l $(DEMOS_BUILD)/spin3d.lst -o $(DEMOS_BUILD)/spin3d.o $<
 	ld65 -C sw/games/game.cfg -Ln $(DEMOS_BUILD)/spin3d.lbl -o $@ $(DEMOS_BUILD)/spin3d.o
+
+# The core engine (Phase 16: graphics first) at $8000, and its test driver at $C000
+$(ENGINE_BUILD)/engine.prg: sw/engine/engine.s sw/engine/engine.cfg sw/include/mirage64.inc
+	@mkdir -p $(ENGINE_BUILD)
+	ca65 -g -I sw/include -l $(ENGINE_BUILD)/engine.lst -o $(ENGINE_BUILD)/engine.o $<
+	ld65 -C sw/engine/engine.cfg -Ln $(ENGINE_BUILD)/engine.lbl -o $@ $(ENGINE_BUILD)/engine.o
+$(ENGINE_BUILD)/engine_drive.prg: sw/engine/engine_drive.s sw/examples/prg.cfg
+	@mkdir -p $(ENGINE_BUILD)
+	ca65 -o $(ENGINE_BUILD)/engine_drive.o $<
+	ld65 -C sw/examples/prg.cfg -o $@ $(ENGINE_BUILD)/engine_drive.o
 
 $(DEMOS_BUILD)/maze3d_data.inc: sw/tools/make_maze3d_data.py
 	@mkdir -p $(DEMOS_BUILD)
@@ -700,6 +712,17 @@ test-sdram16: check-env
 	./$(TEST)/sdram16_obj/sdram16_test
 # The board build's computer (video memory on the memory module) + sdram16 + the
 # simulated chip, whole: boots BASIC and types over serial
+# The core engine's graphics against a model, pixel by pixel (sim/test/engine_test.cpp)
+test-engine: check-env rom examples
+	@mkdir -p $(TEST)/engine_obj
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/engine_obj -o engine_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/engine_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
+	                          $(COMMON)/fat32.cpp) > /dev/null
+	./$(TEST)/engine_obj/engine_test $(if $(SHOT),$(SHOT))
+
 # HDMI with sound (boards/primer25k/hdmi_encode.v), decoded like a receiver would
 test-hdmi: check-env
 	@mkdir -p $(TEST)/hdmi_obj
@@ -742,7 +765,7 @@ test-sound: check-env rom examples
 	./$(TEST)/sound_obj/sound_test
 
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi
+test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing
