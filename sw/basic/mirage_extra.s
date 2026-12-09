@@ -36,5 +36,62 @@ SYS:
         jsr     GETADR          ; -> a 16-bit address in LINNUM
         jmp     (LINNUM)
 
+; ----------------------------------------------------------------------------
+; Phase 16: HOOKS FOR EXTENSIONS (the graphics BASIC). Four places in Microsoft's
+; code (the patch) come here, and from here through RAM vectors that an
+; extension points at its own routines (XVEC_*, mirage64.inc). An extension
+; keyword is stored as two bytes: TOKEN_ESC, then its number (1..57, not 58).
+;   XVEC_TOKEN  typing: X = the word's first character in the input line.
+;               Return C = 1, A = the keyword's number, X = its last character;
+;               or C = 0: not one of yours
+;   XVEC_LIST   LIST: A = the number. Print the name but its last character (OUTDO),
+;               return that character in A
+;   XVEC_STMT   a statement: A = the number (CHRGET has just read it)
+;   XVEC_FUNC   in an expression: TXTPTR is on the escape; read the number with
+;               CHRGET, the argument(s), leave the value in FAC
+; Cold start puts the "no extension" defaults back (games leave through it).
+; ----------------------------------------------------------------------------
+XHOOK_INIT:
+        ldx     #7
+@v:     lda     xhook_none,x
+        sta     XVEC_TOKEN,x
+        dex
+        bpl     @v
+        rts
+xhook_none:
+        .word   xtok_none, xlist_none, SYNERR, SYNERR
+xtok_none:
+        clc
+        rts
+xlist_none:
+        lda     #'?'
+        rts
+
+XTOKEN: ldx     TXTPTR          ; (the word's start)
+        jsr     @call
+        bcc     @plain
+        pha                     ; an extension's keyword: the escape, then its number
+        ldy     STRNG2
+        iny
+        lda     #TOKEN_ESC
+        sta     INPUTBUFFER-5,y
+        sty     STRNG2
+        pla
+        jmp     L24AA
+@plain: ldx     TXTPTR
+        lda     INPUTBUFFERX,x  ; (what the original did: store the character)
+        jmp     L24AA
+@call:  jmp     (XVEC_TOKEN)
+
+XLIST:  iny
+        lda     (LOWTRX),y      ; the number
+        sty     FORPNT
+        jsr     @call
+        jmp     L25CA           ; (prints the last character, carries on)
+@call:  jmp     (XVEC_LIST)
+
+XSTMT:  jmp     (XVEC_STMT)
+XFUNC:  jmp     (XVEC_FUNC)
+
 ; LOAD, SAVE and the other SD card commands: mirage_dos.s (in the kernel ROM).
 .include "mirage_dos.s"

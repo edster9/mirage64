@@ -1,10 +1,22 @@
-# Mirage 64 port of Microsoft BASIC (mist64/msbasic). Applied at build time to a copy of
-# third_party/msbasic (which stays unmodified). Every change is guarded by .ifdef MIRAGE.
-# Regenerate: copy upstream to a/ and b/, edit b/, then: diff -ru a b > mirage.patch
-
+diff --color -ru a/eval.s b/eval.s
+--- a/eval.s	2026-12-08 18:49:10.659510896 -0800
++++ b/eval.s	2026-12-08 18:49:19.478378660 -0800
+@@ -408,6 +408,12 @@
+         bne     L2D7B
+         jmp     L31F3
+ L2D7B:
++.ifdef MIRAGE
++        cmp     #TOKEN_ESC      ; an extension's function (mirage_extra.s)
++        bne     @rom
++        jmp     XFUNC
++@rom:
++.endif
+         cmp     #TOKEN_SGN
+         bcc     PARCHK
+         jmp     UNARY
 diff --color -ru a/extra.s b/extra.s
---- a/extra.s	2026-12-03 09:05:02.302129162 -0800
-+++ b/extra.s	2026-12-03 09:05:02.302129162 -0800
+--- a/extra.s	2026-12-08 18:49:10.659510896 -0800
++++ b/extra.s	2026-12-08 18:49:10.678993067 -0800
 @@ -31,3 +31,7 @@
  .ifdef W65C816SXB
  .include "w65c816sxb_extra.s"
@@ -14,8 +26,8 @@ diff --color -ru a/extra.s b/extra.s
 +.include "mirage_extra.s"
 +.endif
 diff --color -ru a/flow2.s b/flow2.s
---- a/flow2.s	2026-12-03 09:05:02.302129162 -0800
-+++ b/flow2.s	2026-12-03 09:05:11.812128345 -0800
+--- a/flow2.s	2026-12-08 18:49:10.659510896 -0800
++++ b/flow2.s	2026-12-08 18:49:10.678993067 -0800
 @@ -3,7 +3,15 @@
  ; "RUN" COMMAND
  ; ----------------------------------------------------------------------------
@@ -33,8 +45,8 @@ diff --color -ru a/flow2.s b/flow2.s
  L27CF:
          jsr     CLEARC
 diff --color -ru a/header.s b/header.s
---- a/header.s	2026-12-03 09:05:02.302129162 -0800
-+++ b/header.s	2026-12-03 09:05:02.302129162 -0800
+--- a/header.s	2026-12-08 18:49:10.659510896 -0800
++++ b/header.s	2026-12-08 18:49:10.678993067 -0800
 @@ -1,4 +1,9 @@
  		.segment "HEADER"
 +.ifdef MIRAGE
@@ -46,9 +58,19 @@ diff --color -ru a/header.s b/header.s
  ; Disable emulation mode (is left on from the monitor)
  .setcpu "65816"
 diff --color -ru a/init.s b/init.s
---- a/init.s	2026-12-03 09:05:02.302129162 -0800
-+++ b/init.s	2026-12-03 09:05:11.812128345 -0800
-@@ -203,7 +203,7 @@
+--- a/init.s	2026-12-08 18:49:10.659510896 -0800
++++ b/init.s	2026-12-08 18:49:19.478378660 -0800
+@@ -20,6 +20,9 @@
+   .endif
+ .endif
+ COLD_START:
++.ifdef MIRAGE
++        jsr     XHOOK_INIT      ; extensions: off until one installs itself
++.endif
+ .ifdef SYM1
+         jsr     ACCESS
+ .endif
+@@ -203,7 +206,7 @@
    .endif
          ldx     #TEMPST
          stx     TEMPPT
@@ -57,7 +79,7 @@ diff --color -ru a/init.s b/init.s
          lda     #<QT_MEMORY_SIZE
          ldy     #>QT_MEMORY_SIZE
          jsr     STROUT
-@@ -259,6 +259,12 @@
+@@ -259,6 +262,12 @@
          cmp     #$A0
          beq     L40FA
  .endif
@@ -70,7 +92,7 @@ diff --color -ru a/init.s b/init.s
  L40DD:
  .ifdef CONFIG_2
          lda     #$55 ; 01010101 / 10101010
-@@ -298,7 +304,7 @@
+@@ -298,7 +307,7 @@
          sty     FRETOP+1
  .endif
  L4106:
@@ -79,7 +101,7 @@ diff --color -ru a/init.s b/init.s
    .ifdef APPLE
          lda     #$FF
          jmp     L2829
-@@ -398,7 +404,7 @@
+@@ -398,7 +407,7 @@
          lda     TXTTAB
          ldy     TXTTAB+1
          jsr     REASON
@@ -88,7 +110,7 @@ diff --color -ru a/init.s b/init.s
          lda     #<QT_BASIC
          ldy     #>QT_BASIC
          jsr     STROUT
-@@ -481,10 +487,15 @@
+@@ -481,10 +490,15 @@
          .byte   CR,0
    .elseif .def(APPLE)
          .byte   0
@@ -105,8 +127,8 @@ diff --color -ru a/init.s b/init.s
          .byte   "OSI 6502 BASIC VERSION 1.0 REV 3.2"
    .endif
 diff --color -ru a/inline.s b/inline.s
---- a/inline.s	2026-12-03 09:05:02.302129162 -0800
-+++ b/inline.s	2026-12-03 09:05:11.812128345 -0800
+--- a/inline.s	2026-12-08 18:49:10.659510896 -0800
++++ b/inline.s	2026-12-08 18:49:10.678993067 -0800
 @@ -1,5 +1,26 @@
  .segment "CODE"
  
@@ -140,8 +162,8 @@ diff --color -ru a/inline.s b/inline.s
  .endif
 +.endif ; MIRAGE
 diff --color -ru a/iscntc.s b/iscntc.s
---- a/iscntc.s	2026-12-03 09:05:02.302129162 -0800
-+++ b/iscntc.s	2026-12-03 09:05:02.302129162 -0800
+--- a/iscntc.s	2026-12-08 18:49:10.669251769 -0800
++++ b/iscntc.s	2026-12-08 18:49:10.678993067 -0800
 @@ -29,4 +29,7 @@
  .ifdef W65C816SXB
  .include "w65c816sxb_iscntc.s"
@@ -151,8 +173,8 @@ diff --color -ru a/iscntc.s b/iscntc.s
 +.endif
  ;!!! runs into "STOP"
 diff --color -ru a/message.s b/message.s
---- a/message.s	2026-12-03 09:05:02.302129162 -0800
-+++ b/message.s	2026-12-03 09:05:02.302129162 -0800
+--- a/message.s	2026-12-08 18:49:10.669251769 -0800
++++ b/message.s	2026-12-08 18:49:10.678993067 -0800
 @@ -32,7 +32,7 @@
  .else
   .ifndef AIM65
@@ -162,10 +184,39 @@ diff --color -ru a/message.s b/message.s
  		.byte   CR,LF,"READY.",CR,LF
    .else
      .ifdef APPLE
+diff --color -ru a/program.s b/program.s
+--- a/program.s	2026-12-08 18:49:10.669251769 -0800
++++ b/program.s	2026-12-08 18:49:19.478378660 -0800
+@@ -432,8 +432,12 @@
+         bpl     L24DB
+         lda     TOKEN_NAME_TABLE,y
+         bne     L2498
++.ifdef MIRAGE
++        jmp     XTOKEN          ; no keyword of ours: maybe an extension's (mirage_extra.s)
++.else
+         lda     INPUTBUFFERX,x
+         bpl     L24AA
++.endif
+ ; ---END OF LINE------------------
+ L24EA:
+         sta     INPUTBUFFER-3,y
+@@ -783,6 +787,12 @@
+         jmp     RESTART
+ L25E8:
+         bpl     L25CE
++.ifdef MIRAGE
++        cmp     #TOKEN_ESC      ; an extension's keyword: it lists its own name
++        bne     @rom
++        jmp     XLIST
++@rom:
++.endif
+ .ifdef CONFIG_DATAFLG
+         cmp     #$FF
+         beq     L25CE
 diff --color -ru a/token.s b/token.s
---- a/token.s	2026-12-03 09:05:02.302129162 -0800
-+++ b/token.s	2026-12-03 09:08:28.912089805 -0800
-@@ -74,10 +74,20 @@
+--- a/token.s	2026-12-08 18:49:10.669251769 -0800
++++ b/token.s	2026-12-08 18:49:19.468637358 -0800
+@@ -74,10 +74,28 @@
  .ifndef CONFIG_SMALL
  		keyword_rts "GET", GET
  .endif
@@ -182,6 +233,14 @@ diff --color -ru a/token.s b/token.s
 +		keyword_rts "MKDIR", BX_MKDIR
 +		keyword_rts "DEL", BX_DEL
 +		keyword_rts "REN", BX_REN
++; Phase 16: the escape for keywords from outside (an extension such as the graphics
++; BASIC): its name is the byte $FF ($7F + the end mark), which nothing typed can
++; match. An extension keyword is stored as this token, then its number.
++        .segment "VECTORS"
++		.word	XSTMT-1
++        .segment "KEYWORDS"
++		.byte	$FF
++		define_token TOKEN_ESC
 +.endif
  
  		count_tokens

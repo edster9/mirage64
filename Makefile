@@ -227,7 +227,7 @@ APP_PRGS    := $(patsubst sw/apps/%.s,$(APPS_BUILD)/%.prg,$(wildcard sw/apps/*.s
 GAMES_BUILD := $(BUILD)/games
 GAME_PRGS   := $(patsubst sw/games/%.s,$(GAMES_BUILD)/%.prg,$(wildcard sw/games/*.s))
 ENGINE_BUILD := $(BUILD)/engine
-ENGINE_PRGS := $(ENGINE_BUILD)/engine.prg $(ENGINE_BUILD)/engine_drive.prg
+ENGINE_PRGS := $(ENGINE_BUILD)/engine.prg $(ENGINE_BUILD)/engine_drive.prg $(ENGINE_BUILD)/gbasic.prg
 DEMOS_BUILD := $(BUILD)/demos
 DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg $(DEMOS_BUILD)/spin3dm.prg $(DEMOS_BUILD)/maze3d.prg
 ZORK_PRG    := $(BUILD)/zmachine/zork.prg
@@ -263,6 +263,15 @@ $(ENGINE_BUILD)/engine.prg: sw/engine/engine.s sw/engine/engine.cfg sw/include/m
 	@mkdir -p $(ENGINE_BUILD)
 	ca65 -g -I sw/include -l $(ENGINE_BUILD)/engine.lst -o $(ENGINE_BUILD)/engine.o $<
 	ld65 -C sw/engine/engine.cfg -Ln $(ENGINE_BUILD)/engine.lbl -o $@ $(ENGINE_BUILD)/engine.o
+# The graphics BASIC: the engine + the BASIC extension, at $7FFD. Its view of BASIC's
+# routines and variables comes from the ROM's label file (always the ROM it runs on).
+$(ENGINE_BUILD)/basic_syms.inc: $(SW_BUILD)/rom.hex sw/tools/basic_syms.py
+	@mkdir -p $(ENGINE_BUILD)
+	python3 sw/tools/basic_syms.py $(SW_BUILD)/rom.lbl $@
+$(ENGINE_BUILD)/gbasic.prg: sw/engine/gbasic.s sw/engine/engine.s sw/engine/gbasic.cfg $(ENGINE_BUILD)/basic_syms.inc sw/include/mirage64.inc
+	ca65 -g -I sw/include -I sw/engine -I $(ENGINE_BUILD) -l $(ENGINE_BUILD)/gbasic.lst -o $(ENGINE_BUILD)/gbasic.o $<
+	ld65 -C sw/engine/gbasic.cfg -Ln $(ENGINE_BUILD)/gbasic.lbl -o $@ $(ENGINE_BUILD)/gbasic.o
+
 $(ENGINE_BUILD)/engine_drive.prg: sw/engine/engine_drive.s sw/examples/prg.cfg
 	@mkdir -p $(ENGINE_BUILD)
 	ca65 -o $(ENGINE_BUILD)/engine_drive.o $<
@@ -452,6 +461,7 @@ EM_APP      = $(foreach f,$(wildcard sw/examples/*.bas),--embed-file $(f)@/examp
               $(foreach f,$(APP_PRGS),--embed-file $(f)@/apps/$(notdir $(f))) \
               $(foreach f,$(GAME_PRGS),--embed-file $(f)@/games/$(notdir $(f))) \
               $(foreach f,$(DEMO_PRGS),--embed-file $(f)@/demos/$(notdir $(f))) \
+              --embed-file $(ENGINE_BUILD)/gbasic.prg@/engine/gbasic.prg \
               --embed-file $(ZORK_PRG)@/zork/zork.prg \
               $(foreach n,1 2 3,--embed-file third_party/zork/zork$(n).z3@/zork/zork$(n).z3) \
               $(foreach f,$(MUSIC_SIDS),--embed-file $(f)@/music/$(notdir $(f))) \
@@ -464,10 +474,10 @@ web: check-env check-emcc rom examples $(SCH_H) $(WEB)/vobj/Vsystem_top.h
 	cp sim/web/index.html sim/web/serve.py $(WEB)/
 	@echo "Built: $(WEB)/index.html   (run: make serve)"
 
-$(WEB)/mirage64-st.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(DEMO_PRGS) $(ZORK_PRG)
+$(WEB)/mirage64-st.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(DEMO_PRGS) $(ENGINE_PRGS) $(ZORK_PRG)
 	em++ $(EM_FLAGS) $(EM_APP) $(WEB_SRC) -o $@
 
-$(WEB)/mirage64-mt.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(DEMO_PRGS) $(ZORK_PRG)
+$(WEB)/mirage64-mt.js: $(WEB)/vobj/Vsystem_top.h $(SCH_H) sim/web/main.cpp $(wildcard sim/common/*.cpp sim/common/*.h) $(EX_PRGS) $(APP_PRGS) $(MUSIC_SIDS) $(GAME_PRGS) $(DEMO_PRGS) $(ENGINE_PRGS) $(ZORK_PRG)
 	em++ $(EM_FLAGS) $(EM_THREADS) $(EM_APP) $(WEB_SRC) -o $@
 
 web-bench: check-env check-emcc rom $(WEB)/vobj/Vsystem_top.h

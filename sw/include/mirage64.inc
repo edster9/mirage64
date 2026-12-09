@@ -264,6 +264,14 @@ ERR_NOTEMPTY = 9    ; the directory isn't empty
 ERR_NOTOPEN  = 10   ; no file open (for reading/writing)
 ERR_NOROOM   = 11   ; it doesn't fit in memory there
 
+; ---- BASIC extensions (Phase 16): four RAM vectors (see sw/basic/mirage_extra.s) ----
+; An extension (the graphics BASIC) points them at its own routines; BASIC's cold
+; start puts the defaults back. Between the kernel's variables and ZP_SAVE.
+XVEC_TOKEN = $02D8  ; typing a line: is this word one of yours?
+XVEC_LIST  = $02DA  ; LIST: print your keyword
+XVEC_STMT  = $02DC  ; run your statement
+XVEC_FUNC  = $02DE  ; your function in an expression
+
 ; ---- BASIC ROM entry points ($A000) -------------------------------------
 BASIC_COLD = $A000  ; start BASIC fresh (erases the program)
 BASIC_WARM = $A003  ; back to BASIC's READY. (keeps the program). Monitor: A003R

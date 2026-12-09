@@ -221,6 +221,70 @@ int main(int argc, char** argv) {
                                    " random calls (on, across and far off the screen), every pixel as the model");
     }
     Check(m.Peek(0x8000) == 0x4C, "the entry table is still there (nothing drew into memory)");
+
+    // ---- The graphics BASIC: the engine's first client --------------------------------
+    std::printf("The graphics BASIC (GBASIC.PRG: installed with SYS 32765)\n");
+    LoadPrg(m, "build/engine/gbasic.prg");
+    std::string said;
+    auto type = [&](const std::string& line, int ms = 60) {
+        m.Serial().Send(line + "\r");
+        m.Run(kMs * uint64_t(ms));
+        said += m.Serial().TakeReceived();
+    };
+    said.clear();
+    type("SYS 32765", 300);
+    Check(said.find("GRAPHICS BASIC V1") != std::string::npos, "SYS 32765 installs it: \"GRAPHICS BASIC V1\"");
+    // a program of random drawing statements (many reaching off the screen), and BASIC's own
+    // variables and strings, which must survive hundreds of engine calls (zero page put aside)
+    std::vector<std::string> prog = {"10 GRAPHICS 1:A$=\"MIRAGE\":B=1234.5", "20 CLS"};
+    std::memset(g_pix, 0, sizeof g_pix);
+    int gc = 1;
+    for (int i = 0; i < 40; ++i) {
+        const int k = R(0, 4), c = R(1, 255);
+        const int x0 = coord(W), y0 = coord(H), x1 = coord(W), y1 = coord(H), r = R(0, 120);
+        char line[160];
+        const int n = 30 + i * 10;
+        switch (k) {
+        case 0: std::snprintf(line, sizeof line, "%d PLOT %d,%d,%d", n, x0, y0, c); Pset(int16_t(x0), int16_t(y0), c); break;
+        case 1: std::snprintf(line, sizeof line, "%d LINE %d,%d,%d,%d,%d", n, x0, y0, x1, y1, c);
+                Clip(int16_t(x0), int16_t(y0), int16_t(x1), int16_t(y1), c, 0); break;
+        case 2: std::snprintf(line, sizeof line, "%d COLOR %d:BOX %d,%d,%d,%d", n, c, x0, y0, x1, y1);
+                gc = c; Box(x0, y0, x1, y1, gc); break;
+        case 3: std::snprintf(line, sizeof line, "%d FILL %d,%d,%d,%d", n, x0, y0, x0 + R(-50, 50), y0 + R(-40, 40));
+                { int fx1, fy1; std::sscanf(std::strrchr(line, ' ') + 1, "%*d,%*d,%d,%d", &fx1, &fy1);
+                  Fill(x0, y0, fx1, fy1, gc); } break;
+        default: std::snprintf(line, sizeof line, "%d CIRCLE %d,%d,%d,%d", n, R(-100, W + 100), R(-100, H + 100), r, c);
+                { int cx, cy; std::sscanf(std::strchr(line, 'E') + 2, "%d,%d", &cx, &cy); Circle(cx, cy, r, c); } break;
+        }
+        prog.push_back(line);
+    }
+    prog.push_back("990 FOR I=1 TO 100:PLOT I,0,9:NEXT:PRINT \"OK \";A$;B;LEN(A$+\"64\")");
+    for (int i = 1; i <= 100; ++i) Pset(i, 0, 9);
+    for (const std::string& l : prog) type(l, 40);
+    said.clear();
+    type("LIST", 1500);
+    bool listed = true;
+    for (const std::string& l : prog)
+        if (said.find(" " + l + "\r") == std::string::npos && said.find(" " + l + "\n") == std::string::npos) {
+            std::printf("    not listed back: %s\n", l.c_str());
+            listed = false;
+            break;
+        }
+    Check(listed, "LIST gives back all " + std::to_string(prog.size()) + " lines exactly as typed (the new keywords too)");
+    said.clear();
+    type("RUN", 3000);
+    Check(said.find("OK MIRAGE 1234.5  8") != std::string::npos,
+          "RUN: BASIC's variables and strings intact after the engine calls (\"OK MIRAGE 1234.5  8\")");
+    Check(Compare(m, "BASIC") == 0, "RUN: every pixel as the model (40 random statements, CLS, COLOR, a loop)");
+    said.clear();
+    type("PRINT PAD(1):CIRCLE 1,2,3:PLOT 70000,1", 300);
+    Check(said.find("?ILLEGAL QUANTITY ERROR") != std::string::npos && said.find(" 0 ") != std::string::npos,
+          "PAD(1) gives 0 (no button); a coordinate of 70000: ?ILLEGAL QUANTITY ERROR");
+    said.clear();
+    type("NEW", 200);
+    type("10 PRINT \"PLAIN\":LINE 1,1,2,2", 60);
+    type("RUN", 500);
+    Check(said.find("PLAIN") != std::string::npos, "NEW keeps it installed (only a cold start removes it)");
     std::printf(g_failures ? "FAILED: %d\n" : "All engine checks passed.\n", g_failures);
     if (argc > 1) {                                  // a picture of the result
         FILE* f = std::fopen(argv[1], "wb");

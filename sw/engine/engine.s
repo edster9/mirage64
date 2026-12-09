@@ -11,8 +11,10 @@
 ;     new routines are only ever added at the end
 ;   - the parameter block right after it ($8030): inputs and outputs, at fixed
 ;     addresses (so BASIC can POKE them, assembly STA them)
-;   - zero page $80-$9F is the engine's (free while BASIC runs: BASIC uses
-;     $00-$77, the kernel $E0-$FE); every routine may change A, X, Y
+;   - zero page $80-$9F is the engine's; every routine may change A, X, Y.
+;     A program that took over the machine just lets it; under BASIC (whose
+;     variables fill the zero page up to $DF) the caller saves $80-$9F first and
+;     puts it back after (the graphics BASIC does: sw/engine/gbasic.s)
 ;
 ; Graphics (version 1): one bitmap, 320 x 240, 256 colors (a byte a pixel), at
 ; video address $02000 (layer 0, behind the text). Coordinates are SIGNED 16-bit:
@@ -62,9 +64,11 @@ cerr    = $9C                   ; (2)
 depth   = $9E                   ; clipping: how deep the halving goes
 cnt     = $9F
 
+.ifndef GBASIC                 ; (the graphics BASIC puts its own 3 bytes before it)
 .segment "LOADADDR"
         .word $8000
 .segment "CODE"
+.endif
 
 ; ---- The entry table ($8000) ---------------------------------------------------
         jmp e_init
