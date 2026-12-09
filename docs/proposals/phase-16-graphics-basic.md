@@ -29,6 +29,12 @@ special about the Mirage 64.
 **Recommendation: start with A**, and design the hooks so that the code's location doesn't matter: once the extension
 outgrows 6.7 KB, move the rarely used parts into banks (C). Measure the speed of code running from the SDRAM first.
 
+**Decided 2026-12-08: A.** (Assembly programs are not affected: they take over the machine as today. BASIC keeps
+~31.7 KB while the extension is loaded, all 38.6 KB without it.) Also decided with the long-term plan (ROADMAP,
+"Later", item 4): the drawing, sprite, scroll and sound routines are written as an **engine library with a jump
+table**, so assembly programs (and later compiled languages and a game VM) can call them too; the BASIC commands are
+its first users.
+
 ## Decision 2: the first commands
 
 Graphics (a bitmap on layer 0: 320 x 240, 16 or 256 colors):

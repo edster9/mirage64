@@ -589,6 +589,22 @@ the mouse and a desktop later.
   (4) the debugger; (5) a game construction kit (in the spirit of *Shoot-'Em-Up Construction Kit*), once sprites,
   maps and the graphics BASIC exist. The graphics BASIC could be one of its first languages.
 
+**4. A new way to make games (the user's long-term vision, 2026-12-08: "make game development easy for people to
+harness pure assembly power, but yet be able to code in a visual way").** BASIC goes a long way but isn't the final
+answer; assembly is the real power. Wanted: something descriptive enough to build games of the size of the C64's
+big RPGs, tested in the simulator and pushed to the board instantly. My feedback and the agreed direction, in layers:
+- The 1980s answer to "too little code space": a small fast ENGINE in assembly + the game as DATA and SCRIPTS
+  (bytecode is several times denser than 6502 code): Infocom's ZIL + Z-machine (we run it), SCUMM, Sierra's AGI,
+  construction kits (Shoot-'Em-Up Construction Kit). The Mirage 64 suits it: 2 MB banked RAM + SD card hold the whole
+  game; 25 MHz affords an interpreter.
+- Existing work to build on, not reinvent: Prog8 (a language for the C64 and Commander X16), llvm-mos (C/C++ for the
+  6502), Oscar64; NESmaker (visual NES games); 8bitworkshop (browser IDE + emulators).
+- Layers: (1) the graphics BASIC's routines written as an engine library with a jump table, callable from assembly;
+  (2) a real compiler (llvm-mos or Prog8) + the VS Code extension (build, simulate, push to the board); (3) a game VM
+  + descriptive language for ONE genre first (top-down tile adventure/RPG), with visual editors for maps, characters,
+  dialogue, events; (4) AI on top ("describe it, get the script", checked in the simulator). Genre kits succeeded
+  historically; "one visual language for every game" mostly didn't.
+
 ---
 
 ## Folder layout (planned)
