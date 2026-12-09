@@ -277,7 +277,7 @@ int main(int argc, char** argv) {
                         ++n_avi; ++avi_this;
                         unsigned sum = h[0] + h[1] + h[2];
                         for (int i = 0; i < 7; ++i) sum += sbytes[0][i] + sbytes[1][i];
-                        if ((sum & 255) || h[1] != 2 || h[2] != 13 || sbytes[0][4] != 1) ++avi_bad;
+                        if ((sum & 255) || h[1] != 2 || h[2] != 13 || sbytes[0][4] != 1 || sbytes[0][2] != 0x18) ++avi_bad;   // VIC 1, 4:3
                         break;
                     }
                     case 0x84: {
@@ -315,7 +315,7 @@ int main(int argc, char** argv) {
     Check(short_ctrl == 0, "control periods at least 12 pixels long");
     Check(terc_bad == 0, "every data island word is a TERC4 word");
     Check(bch_bad == 0, "every header and subpacket passes its BCH check");
-    Check(n_other == 0 && avi_bad == 0 && aif_bad == 0, "InfoFrames: type, version, length, checksum, VIC 1, 2 channels");
+    Check(n_other == 0 && avi_bad == 0 && aif_bad == 0, "InfoFrames: type, version, length, checksum, VIC 1 (4:3), 2 channels");
     Check(avi_per_frame_bad == 0 && aif_per_frame_bad == 0, "one AVI and one audio InfoFrame every frame");
     Check(n_acr > 300 && acr_bad == 0, "audio clock regeneration: N 6144, CTS 25175");
     bool order_ok = got.size() + 8 >= sent.size() && !got.empty();

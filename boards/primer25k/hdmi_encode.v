@@ -129,7 +129,10 @@ module hdmi_encode #(
                        + pb[39:32] + pb[47:40] + pb[55:48]);
     endfunction
     localparam [23:0] AVI_H = 24'h0D_02_82;                 // type 0x82, version 2, 13 bytes
-    localparam [55:0] AVI_B = 56'h00_00_00_01_80_08_00;    // PB1 RGB, PB2 aspect = as coded, PB3 IT content, PB4 VIC 1 (640x480)
+    // PB1 RGB; PB2 $18: the picture is 4:3 (M = 01), the active area all of it (R = 1000);
+    // PB3 IT content; PB4 VIC 1 (640x480). (Wide monitors that respect the shape show
+    // black bars at the sides instead of stretching it; many small ones ignore it.)
+    localparam [55:0] AVI_B = 56'h00_00_00_01_80_18_00;
     localparam [23:0] AIF_H = 24'h0A_01_84;                 // type 0x84, version 1, 10 bytes
     localparam [55:0] AIF_B = 56'h00_00_00_00_00_00_01;    // PB1 = 2 channels; the rest "as in the stream"
     wire [55:0] acr_sub = {N_ACR[7:0], N_ACR[15:8], 4'd0, N_ACR[19:16],
