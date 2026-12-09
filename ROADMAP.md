@@ -621,7 +621,24 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
 - **MAZE3DB** (`maze3d.s` with USE_BLIT): 2 fill jobs (ceiling, floor) + one copy job per wall column, handed over right
   after its ray (drawing overlaps the casting). First picture identical to MAZE3D's; **12.0 ms vs 27.1 ms (2.2x)**: 60
   pictures a second possible (the rays are now the work).
-- Board build: +700 logic cells (64%), BSRAM 51/56 unchanged (main RAM SP -> DPB), 36.7 MHz. NOT yet on the board.
+- Board build: +700 logic cells (64%), BSRAM 51/56 unchanged (main RAM SP -> DPB), 36.7 MHz. **On the board: MAZE3DB
+  60 fps (could do 86-88) vs MAZE3D ~30** (the user: "way faster"); flashed.
+
+### Phase 17 — The blitter, stage 2: lines and spans ✔️ on the board (2026-12-09, Day 8)
+- MODE bits 3-2: RECT / LINE / SPANS. LINE: Bresenham exactly as SPIN3D's 6502 lines (e -= EMIN; below 0: e += EMAJ and
+  a step DROW; DSTEP along); new registers ERR, EMIN, EMAJ. SPANS: a filled shape, each row's left/right ends read from
+  four tables in main RAM (one page apart: SPIN3D's own XLL/XLH/XRL/XRH), DST = the first row's start, DROW apart.
+- **SPIN3DB** (spin3d.s with USE_MATH + USE_BLIT): lines (also the erase in black) = LINE jobs; solid faces: the CPU
+  still computes the edges, into two table sets used in turn (the blitter reads one face's while the next one's are
+  made: a GO returns only when the previous job is fully handed out), one SPANS job a face; wiped boxes = FILL jobs.
+- make test-blit: random lines and spans in the model batches; SPIN3DM vs SPIN3DB first pictures identical (a wireframe
+  and a solid test): 7.35 -> 5.48 ms, 15.22 -> 9.57 ms in the simulator.
+- **On the board: every SPIN3D test at 60 fps.** 16 wire cubes 60 (could do 77; SPIN3D: 30/45), 4 wire ships could do
+  118 (76), **4 solid ships 60 (could do 75; SPIN3D: 30/46)**, 5 solids 98. Logic 65% (+200 cells), 37.4 MHz.
+- Bugs found on the way: SPANS stepped its table row by SSTEP for every byte (the random test always had SSTEP 0: now
+  random); SPIN3DB's first table pointers sat on the dashboard's zero page. And the "open issue" from the test rework:
+  vram.v dropped the reads it owed when a test switched STRESS off (simulation only).
+
 
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,

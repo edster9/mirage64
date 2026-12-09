@@ -14,9 +14,11 @@
 // tables in RAM) are in the same random batches.
 //
 // Then MAZE3D against MAZE3DB (the blitter draws it): both start their tour at
-// the same spot, so their first pictures must be identical, byte for byte. And
-// how long each takes for that first picture (casting the rays + drawing).
+// the same spot, so their first pictures must be identical, byte for byte; and
+// SPIN3DM against SPIN3DB, a wireframe test and a solid one, the same way. And
+// how long each takes for that first picture.
 // ============================================================================
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -177,6 +179,8 @@ int main(int argc, char** argv) {
             } else {                                             // spans: tables in RAM
                 j.mode = 2 << 2;
                 j.value = uint8_t(R(0, 255));
+                j.sstep = ssteps[R(0, 9)];                       // (ignored by SPANS: must not matter)
+                j.srow = R(-0x8000, 0x8000);
                 j.height = uint16_t(R(1, 40));
                 j.dstep = 1;
                 j.drow = int16_t(R(0, 2) ? 320 : (R(0, 1) ? 160 : -320));
@@ -324,6 +328,83 @@ int main(int argc, char** argv) {
         std::snprintf(line, sizeof line, "the first picture takes %.2f ms (the CPU draws) vs %.2f ms (the blitter): %.1fx",
                       frame_clocks[0] / 25175.0, frame_clocks[1] / 25175.0, double(frame_clocks[0]) / frame_clocks[1]);
         Check(frame_clocks[1] < frame_clocks[0], line);
+    }
+
+    // ---- SPIN3DM and SPIN3DB: the same first picture, wireframe and solid -------------
+    // (both multiply on the math unit; SPIN3DB's lines, faces and wiped boxes are blitter jobs)
+    std::printf("SPIN3DM (the CPU draws) and SPIN3DB (the blitter draws)\n");
+    for (const int sc : {1, 6}) {                       // 8 wire objects; 5 solid ones
+        std::vector<uint8_t> pics[2];
+        uint64_t clocks[2] = {0, 0};
+        const char* names3[2] = {"spin3dm", "spin3db"};
+        bool ran = true;
+        for (int v = 0; v < 2; ++v) {
+            const std::string base = std::string("build/demos/") + names3[v];
+            const std::vector<uint8_t> prg = ReadFile((base + ".prg").c_str());
+            std::map<std::string, uint16_t> lbl;
+            if (FILE* f = std::fopen((base + ".lbl").c_str(), "r")) {
+                char name[128];
+                unsigned addr;
+                while (std::fscanf(f, "al %x .%127s\n", &addr, name) == 2) lbl[name] = uint16_t(addr);
+                std::fclose(f);
+            }
+            if (prg.size() < 3 || !lbl.count("scene_start") || !lbl.count("frame") || !lbl.count("flip")) {
+                Check(false, "load " + base + ".prg and its labels");
+                ran = false;
+                continue;
+            }
+            m.Reset();
+            m.RunUntilReady();
+            const uint16_t load = uint16_t(prg[0] | prg[1] << 8);
+            for (size_t i = 2; i < prg.size(); ++i) m.Poke(uint16_t(load + i - 2), prg[i]);
+            m.Serial().Send("SYS " + std::to_string(load) + "\r");
+            StopConditions at_scene, at_frame, at_flip;
+            at_scene.breakpoints = {lbl["scene_start"]};
+            at_frame.breakpoints = {lbl["frame"]};
+            at_flip.breakpoints = {lbl["flip"]};
+            const StopEvent e0 = m.RunWithStops(kMs * 3000, at_scene);
+            m.Poke(0x20, uint8_t(sc));                  // (zero page `scene`: start with this test)
+            const StopEvent e1 = m.RunWithStops(kMs * 1000, at_frame);
+            const uint64_t t0 = m.Cycles();
+            const StopEvent e2 = m.RunWithStops(kMs * 1000, at_flip);
+            clocks[v] = m.Cycles() - t0;
+            if (e0.kind != StopEvent::Breakpoint || e1.kind != StopEvent::Breakpoint || e2.kind != StopEvent::Breakpoint) {
+                Check(false, std::string(names3[v]) + ": reaches its first picture");
+                ran = false;
+                continue;
+            }
+            for (uint32_t a = 0x02000; a < 0x02000 + 2 * 56320; ++a) pics[v].push_back(PeekVram(m, a));
+        }
+        if (!ran) continue;
+        int diff = 0;
+        for (size_t i = 0; i < pics[0].size(); ++i) {
+            if (pics[0][i] != pics[1][i] && ++diff <= 6)
+                std::printf("    $%05zX (row %zu, x %zu): %02X vs %02X\n", 0x02000 + i, (i % 56320) / 320, i % 320,
+                            pics[0][i], pics[1][i]);
+        }
+        if (diff && std::getenv("SPIN_DUMP"))
+            for (int v = 0; v < 2; ++v)
+                if (FILE* f = std::fopen((std::string(std::getenv("SPIN_DUMP")) + std::to_string(v)).c_str(), "wb")) {
+                    std::fwrite(pics[v].data(), 1, pics[v].size(), f);
+                    std::fclose(f);
+                }
+        if (diff) {                                      // (where: the differing area's box per picture)
+            for (int pic = 0; pic < 2; ++pic) {
+                int x0 = 999, x1 = -1, y0 = 999, y1 = -1, n = 0;
+                for (size_t i = 0; i < 56320; ++i) {
+                    const size_t k = size_t(pic) * 56320 + i;
+                    if (pics[0][k] == pics[1][k]) continue;
+                    const int x = int(i % 320), y = int(i / 320);
+                    x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); ++n;
+                }
+                if (n) std::printf("    picture %d: %d bytes in x %d..%d, rows %d..%d\n", pic, n, x0, x1, y0, y1);
+            }
+        }
+        char line[200];
+        std::snprintf(line, sizeof line, "test %d (%s): both pictures identical%s; the first takes %.2f ms vs %.2f ms (%.1fx)", sc + 1,
+                      sc < 5 ? "wireframe" : "solid", diff ? (" (" + std::to_string(diff) + " bytes differ)").c_str() : "",
+                      clocks[0] / 25175.0, clocks[1] / 25175.0, double(clocks[0]) / double(clocks[1]));
+        Check(diff == 0, line);
     }
 
     std::printf(g_failures ? "FAILED: %d\n" : "All blitter checks passed.\n", g_failures);

@@ -29,6 +29,12 @@
 ;   - solid faces: each row is one run of the port (STA VID_DATA, 4 cycles a pixel)
 ;   - the old picture is wiped by drawing its lines again in black (wireframe),
 ;     or by clearing the boxes the objects were in (solid)
+;
+; SPIN3DB (USE_BLIT + USE_MATH, Phase 17 stage 2): the blitter ($D800) draws.
+; Each line is one LINE job (the same Bresenham steps as below); each solid face
+; one SPANS job: the CPU still works out the edges into the row tables, and the
+; blitter reads them from RAM and fills the rows, while the CPU goes on to the
+; next face (two sets of tables, used in turn); each wiped box one FILL job.
 ;   - 3D: each object's turn is a 3 x 3 matrix of sines and cosines; every corner
 ;     is multiplied by it (9 multiplications, with a quarter-squares table: the
 ;     6502 has no multiply instruction), moved into place, divided by its depth
@@ -198,6 +204,11 @@ eside   = $0B                   ; edge: 0 into the left table, 1 the right
 ekind   = $0C                   ; which of the 8 edge loops
 erow    = $0D
 evec    = $0E                   ; (2)
+xllp    = $02                   ; (2 each, SPIN3DB) the edge tables in use (lsave's and
+xlhp    = $04                   ;   sp_w's bytes: only the 6502's own long lines and runs
+xrlp    = $06                   ;   use those, and SPIN3DB has the blitter draw them)
+xrhp    = $08
+tset    = $DC                   ; 0: XLL.., 1: XLL2..
 
 ; ---- RAM ($6000-$9AFF: above the program, below the DOS) ------------------------
 SQ1L    = $6000                 ; quarter squares: i*i/4 (512 each, page-aligned)
@@ -262,6 +273,10 @@ r_pe    = $82A4
 r_pm    = $82A6
 r_pd    = $82A8
 pal_save = $8300                ; (512) the palette, put back when we leave
+XLL2    = $8500                 ; (SPIN3DB) the second set of edge tables: the blitter
+XLH2    = $8600                 ;   reads one face's while the next face's are made
+XRL2    = $8700
+XRH2    = $8800
 
 .segment "LOADADDR"
         .word start
@@ -281,6 +296,11 @@ start:  cld
         sta MATH_MODE
         lda #0
         sta MATH_A_HI
+.endif
+.ifdef USE_BLIT
+        lda #0                  ; the first face's edge tables: set 0
+        sta tset
+        jsr set_tabs
 .endif
         jsr save_palette
         jsr set_palette
@@ -1757,7 +1777,14 @@ sort:   ldx #1
 ; ============================================================================
 ; Drawing
 ; ============================================================================
-draw:   lda mode
+.ifdef USE_BLIT
+draw:   jsr draw_any
+        jmp blt_wait            ; the picture is complete when the blitter is done
+draw_any:
+.else
+draw:
+.endif
+        lda mode
         beq @wire
         jmp draw_solid
 @wire:
@@ -1905,8 +1932,9 @@ erase:  ldx back
 
 erase_boxes:
         lda BOXN,x
-        beq @r
-        sta tmp4
+        bne @any
+        rts
+@any:   sta tmp4
         lda #0
         sta BOXN,x
         txa
@@ -1919,6 +1947,59 @@ erase_boxes:
         clc
         adc tmp4
         sta tmp4                ; one past the last
+.ifdef USE_BLIT
+        lda #1                  ; each box: one FILL job of black
+        sta BLT_DSTEP
+        lda #0
+        sta BLT_DSTEP+1
+        sta BLT_VALUE
+        sta BLT_HEIGHT+1
+        lda #BM_FILL
+        sta BLT_MODE
+        lda #<320
+        sta BLT_DROW
+        lda #>320
+        sta BLT_DROW+1
+@bb:    ldx tmp3
+        ldy BY0,x
+        clc
+        lda YLO,y
+        adc BX0L,x
+        sta BLT_DST
+        lda YHI,y
+        adc BX0H,x
+        adc bufhi
+        sta BLT_DST+1
+        lda #0
+        adc #0
+        sta BLT_DST+2
+        sec                     ; width: x1 - x0 + 1
+        lda BX1L,x
+        sbc BX0L,x
+        sta tmp
+        lda BX1H,x
+        sbc BX0H,x
+        sta tmp2
+        inc tmp
+        bne @w1
+        inc tmp2
+@w1:    lda tmp
+        sta BLT_WIDTH
+        lda tmp2
+        sta BLT_WIDTH+1
+        sec                     ; height: y1 - y0 + 1
+        lda BY1,x
+        sbc BY0,x
+        clc
+        adc #1
+        sta BLT_HEIGHT
+        sta BLT_GO
+        inc tmp3
+        lda tmp3
+        cmp tmp4
+        bne @bb
+        rts
+.endif
 @b:     ldx tmp3
         lda BX0L,x
         sta sx0
@@ -1982,6 +2063,158 @@ set_addr:
         rts
 
 ; ---- A line from (lx0, ly0) to (lx1, ly1) in lcol -----------------------------------
+.ifdef USE_BLIT
+; One LINE job for the blitter: the same Bresenham steps as the 6502's lines below
+; (left to right if flat, downwards if steep; the error starts at half the length).
+line:   sec
+        lda lx1
+        sbc lx0
+        sta ddx
+        lda lx1+1
+        sbc lx0+1
+        sta ddx+1
+        bpl @r2                 ; left to right
+        jsr swap_ends
+        jsr neg_ddx
+@r2:    lda #0
+        sta up
+        sec
+        lda ly1
+        sbc ly0
+        bcs @dn
+        eor #$FF
+        adc #1
+        inc up
+@dn:    sta ady
+        lda ddx+1
+        bne @xm
+        lda ddx
+        cmp ady
+        bcs @xm
+        jmp @ym
+        ; flat: along +1, sideways a row down (or up)
+@xm:    ldy ly0
+        jsr blt_at
+        lda #1
+        sta BLT_DSTEP
+        lda #0
+        sta BLT_DSTEP+1
+        ldx #<320
+        ldy #>320
+        lda up
+        beq @xs
+        ldx #<(-320)
+        ldy #>(-320)
+@xs:    stx BLT_DROW
+        sty BLT_DROW+1
+        lda ddx
+        sta BLT_EMAJ
+        lda ddx+1
+        sta BLT_EMAJ+1
+        lsr
+        sta BLT_ERR+1
+        lda ddx
+        ror
+        sta BLT_ERR             ; dx / 2
+        lda ady
+        sta BLT_EMIN
+        lda #0
+        sta BLT_EMIN+1
+        clc
+        lda ddx
+        adc #1
+        sta BLT_WIDTH
+        lda ddx+1
+        adc #0
+        sta BLT_WIDTH+1         ; dx + 1 pixels
+        jmp @go
+        ; steep: downwards (+320), a pixel sideways now and then
+@ym:    lda up
+        beq @down
+        jsr swap_ends           ; make it go down
+        jsr neg_ddx
+@down:  ldx #1                  ; sideways +1 ($0001) ...
+        ldy #0
+        lda ddx+1
+        bpl @p
+        jsr neg_ddx             ; ... or, going left: |dx|, sideways -1 ($FFFF)
+        ldx #$FF
+        ldy #$FF
+@p:     stx BLT_DROW
+        sty BLT_DROW+1
+        ldy ly0
+        jsr blt_at
+        lda #<320
+        sta BLT_DSTEP
+        lda #>320
+        sta BLT_DSTEP+1
+        lda ady
+        sta BLT_EMAJ
+        lsr
+        sta BLT_ERR             ; dy / 2
+        lda ddx
+        sta BLT_EMIN
+        lda #0
+        sta BLT_EMAJ+1
+        sta BLT_ERR+1
+        sta BLT_EMIN+1
+        sta BLT_WIDTH+1
+        ldx ady
+        inx
+        stx BLT_WIDTH           ; dy + 1 pixels
+@go:    lda lcol
+        sta BLT_VALUE
+        lda #BM_LINE
+        sta BLT_MODE
+        sta BLT_GO
+        rts
+neg_ddx:
+        lda #0
+        sec
+        sbc ddx
+        sta ddx
+        lda #0
+        sbc ddx+1
+        sta ddx+1
+        rts
+; BLT_DST = pixel (lx0, row Y) of the picture being drawn
+blt_at: clc
+        lda YLO,y
+        adc lx0
+        sta BLT_DST
+        lda YHI,y
+        adc lx0+1
+        adc bufhi               ; (no carry before: row x 320 + x < 65,536)
+        sta BLT_DST+1
+        lda #0
+        adc #0
+        sta BLT_DST+2
+        rts
+; the edge tables for the next face: set tset (pointers to page 0 of each table)
+set_tabs:
+        lda #0
+        sta xllp
+        sta xlhp
+        sta xrlp
+        sta xrhp
+        ldx tset
+        lda tab_l,x
+        sta xllp+1
+        clc
+        adc #1
+        sta xlhp+1
+        adc #1
+        sta xrlp+1
+        adc #1
+        sta xrhp+1
+        rts
+tab_l:  .byte >XLL, >XLL2
+; wait until the blitter has finished (the picture is complete)
+blt_wait:
+@w:     bit BLT_STATUS
+        bmi @w
+        rts
+.else
 ; Bresenham, with the port walking along the line by itself (step 1 or 320):
 ; only a step sideways needs the address changed.
 line:   sec
@@ -2017,6 +2250,7 @@ line:   sec
         bcs xmajor
         jmp ymajor
 @long:  jmp line_long
+.endif
 
 swap_ends:
         ldx lx0
@@ -2317,6 +2551,54 @@ fill_face:
         inx
         cpx tmp4
         bne @e
+.ifdef USE_BLIT
+        ; the runs: one SPANS job (the blitter reads this face's tables), then the
+        ; other set of tables for the next face
+        lda ftop
+        cmp fbot
+        beq @b1
+        bcs @bn
+@b1:    ldy ftop
+        clc
+        lda YLO,y               ; the first row's start (x = 0)
+        sta BLT_DST
+        lda YHI,y
+        adc bufhi
+        sta BLT_DST+1
+        lda #0
+        adc #0
+        sta BLT_DST+2
+        sta BLT_SRC             ; the tables: row ftop of this set (page-aligned)
+        sty BLT_SRC+1
+        lda xllp+1
+        sta BLT_SRC+2
+        sec
+        lda fbot
+        sbc ftop
+        clc
+        adc #1
+        sta BLT_HEIGHT
+        lda #0
+        sta BLT_HEIGHT+1
+        sta BLT_WIDTH+1
+        sta BLT_DSTEP+1
+        lda #1
+        sta BLT_WIDTH           ; (any but 0)
+        sta BLT_DSTEP
+        lda #<320
+        sta BLT_DROW
+        lda #>320
+        sta BLT_DROW+1
+        lda fcol
+        sta BLT_VALUE
+        lda #BM_SPANS
+        sta BLT_MODE
+        sta BLT_GO
+@bn:    lda tset
+        eor #1
+        sta tset
+        jmp set_tabs
+.else
         ; the runs: one a row, the port pointed at its left end, then a jump
         ; into the row of STAs (where to jump: a table, by the run's width)
         lda ftop
@@ -2358,6 +2640,7 @@ fill_face:
         lda FV2_H,x
         sta fvec+1
         jmp @go
+.endif
 jump_fvec:
         jmp (fvec)
 
@@ -2442,9 +2725,17 @@ ek_h:   .byte >el_sr, >el_sl, >el_gr, >el_gl, >er_sr, >er_sl, >er_gr, >er_gl
 .macro EDGE_LOOP tl, th, general, left
 .local lp, nx
 lp:     lda ex
+  .ifdef USE_BLIT
+        sta (tl),y
+  .else
         sta tl,y
+  .endif
         lda ex+1
+  .ifdef USE_BLIT
+        sta (th),y
+  .else
         sta th,y
+  .endif
   .if general
     .if left
         sec
@@ -2488,6 +2779,16 @@ nx:     tax
         bne lp
         rts
 .endmacro
+.ifdef USE_BLIT
+el_sr:  EDGE_LOOP xllp, xlhp, 0, 0
+el_sl:  EDGE_LOOP xllp, xlhp, 0, 1
+el_gr:  EDGE_LOOP xllp, xlhp, 1, 0
+el_gl:  EDGE_LOOP xllp, xlhp, 1, 1
+er_sr:  EDGE_LOOP xrlp, xrhp, 0, 0
+er_sl:  EDGE_LOOP xrlp, xrhp, 0, 1
+er_gr:  EDGE_LOOP xrlp, xrhp, 1, 0
+er_gl:  EDGE_LOOP xrlp, xrhp, 1, 1
+.else
 el_sr:  EDGE_LOOP XLL, XLH, 0, 0
 el_sl:  EDGE_LOOP XLL, XLH, 0, 1
 el_gr:  EDGE_LOOP XLL, XLH, 1, 0
@@ -2496,6 +2797,7 @@ er_sr:  EDGE_LOOP XRL, XRH, 0, 0
 er_sl:  EDGE_LOOP XRL, XRH, 0, 1
 er_gr:  EDGE_LOOP XRL, XRH, 1, 0
 er_gl:  EDGE_LOOP XRL, XRH, 1, 1
+.endif
 
 ; dvd (16) / dvs (8) -> dvd, remainder in A
 .ifdef USE_MATH
@@ -3303,7 +3605,12 @@ leave:  lda #0
 ; ============================================================================
 ; Text
 ; ============================================================================
-.ifdef USE_MATH
+.ifdef USE_BLIT
+t_banner: .byte 13, 10, "SPIN3DB: THE BLITTER ($D800) DRAWS, THE MATH UNIT MULTIPLIES.", 13, 10
+          .byte "EACH TEST'S AVERAGE: PICTURES A SECOND (FPS),", 13, 10
+          .byte "HOW MANY IT COULD DRAW, AND THE SHARE OF A 60TH OF A SECOND SPENT", 13, 10
+          .byte "WIPING, ON 3D MATH, AND DRAWING.", 13, 10, 0
+.elseif .defined(USE_MATH)
 t_banner: .byte 13, 10, "SPIN3DM: WITH THE MATH UNIT ($D300) FOR MULTIPLY AND DIVIDE.", 13, 10
           .byte "EACH TEST'S AVERAGE: PICTURES A SECOND (FPS),", 13, 10
           .byte "HOW MANY IT COULD DRAW, AND THE SHARE OF A 60TH OF A SECOND SPENT", 13, 10
@@ -3319,7 +3626,9 @@ t_serase: .byte "  ERASE", 0
 t_smath:  .byte "%  MATH", 0
 t_sdraw:  .byte "%  DRAW", 0
 t_bye:    .byte "SPIN3D DONE", 13, 10, 0
-.ifdef USE_MATH
+.ifdef USE_BLIT
+t_title:  .byte "3D BENCHMARK + BLITTER        TEST", 0
+.elseif .defined(USE_MATH)
 t_title:  .byte "3D BENCHMARK + MATH UNIT      TEST", 0
 .else
 t_title:  .byte "MIRAGE 64 3D BENCHMARK        TEST", 0

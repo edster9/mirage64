@@ -228,7 +228,7 @@ GAME_PRGS   := $(patsubst sw/games/%.s,$(GAMES_BUILD)/%.prg,$(wildcard sw/games/
 ENGINE_BUILD := $(BUILD)/engine
 ENGINE_PRGS := $(ENGINE_BUILD)/engine.prg $(ENGINE_BUILD)/engine_drive.prg $(ENGINE_BUILD)/gbasic.prg
 DEMOS_BUILD := $(BUILD)/demos
-DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg $(DEMOS_BUILD)/spin3dm.prg $(DEMOS_BUILD)/maze3d.prg $(DEMOS_BUILD)/maze3db.prg
+DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg $(DEMOS_BUILD)/spin3dm.prg $(DEMOS_BUILD)/maze3d.prg $(DEMOS_BUILD)/maze3db.prg $(DEMOS_BUILD)/spin3db.prg
 ZORK_PRG    := $(BUILD)/zmachine/zork.prg
 MUSIC_BUILD := $(BUILD)/music
 MUSIC_SIDS  := $(patsubst sw/music/%.s,$(MUSIC_BUILD)/%.sid,$(wildcard sw/music/*.s))
@@ -280,6 +280,11 @@ $(ENGINE_BUILD)/engine_drive.prg: sw/engine/engine_drive.s sw/examples/prg.cfg
 $(DEMOS_BUILD)/spin3dm.prg: sw/demos/spin3d.s $(DEMOS_BUILD)/spin3d_data.inc sw/games/game.cfg sw/include/mirage64.inc
 	ca65 -g -D USE_MATH -I sw/include -I $(DEMOS_BUILD) -l $(DEMOS_BUILD)/spin3dm.lst -o $(DEMOS_BUILD)/spin3dm.o $<
 	ld65 -C sw/games/game.cfg -Ln $(DEMOS_BUILD)/spin3dm.lbl -o $@ $(DEMOS_BUILD)/spin3dm.o
+
+# SPIN3DB: the blitter draws (lines, spans, box fills), the math unit multiplies (Phase 17 stage 2)
+$(DEMOS_BUILD)/spin3db.prg: sw/demos/spin3d.s $(DEMOS_BUILD)/spin3d_data.inc sw/games/game.cfg sw/include/mirage64.inc
+	ca65 -g -D USE_MATH -D USE_BLIT -I sw/include -I $(DEMOS_BUILD) -l $(DEMOS_BUILD)/spin3db.lst -o $(DEMOS_BUILD)/spin3db.o $<
+	ld65 -C sw/games/game.cfg -Ln $(DEMOS_BUILD)/spin3db.lbl -o $@ $(DEMOS_BUILD)/spin3db.o
 
 $(DEMOS_BUILD)/maze3d_data.inc: sw/tools/make_maze3d_data.py
 	@mkdir -p $(DEMOS_BUILD)

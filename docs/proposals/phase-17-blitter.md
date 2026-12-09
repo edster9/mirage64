@@ -15,7 +15,7 @@ at 23 cycles a pixel.
 | Stage | Features | Like | Proven by |
 |---|---|---|---|
 | **1 (built)** | rectangles: fill, copy from main RAM, transparent copy; any destination step (across, down a column, backwards); the source stepping in 16.8 fixed point (stretch, shrink, mirror) | Amiga blitter, Atari Lynx scaling | **MAZE3DB**: MAZE3D's walls, ceiling and floor drawn by the blitter |
-| 2 | lines (Bresenham in hardware), horizontal spans / flat triangles | Amiga line mode, early 3D chips | SPIN3D's ships: wireframe and solid (an Elite-style view) |
+| **2 (built)** | lines (Bresenham in hardware), spans: a filled shape's rows from edge tables in RAM | Amiga line mode, early 3D chips | **SPIN3DB**: SPIN3D's ships, wireframe and solid (an Elite-style view) |
 | 3 | copies inside video memory, stretched blocks and sprites from video memory, 4-bit transparency | Lynx sprites, arcade blitters | a top-down game |
 | later | affine textured spans (floors, rotate-and-zoom), a command list in memory | SNES Mode 7, PlayStation GPU | to be decided |
 
@@ -61,3 +61,19 @@ at 23 cycles a pixel.
 - **MAZE3DB**: its first picture is identical to MAZE3D's, byte for byte; it takes **12.0 ms instead of 27.1 ms (2.2x)**.
   The drawing overlaps the ray casting (column x is drawn while ray x+1 is cast): what is left is the rays, on the CPU.
   Under 16.7 ms: 60 pictures a second become possible.
+
+## Stage 2: lines and spans (built)
+
+- MODE bits 3-2 choose the job: **RECT** (stage 1), **LINE**, **SPANS**.
+- **LINE**: WIDTH pixels of VALUE from DST, Bresenham's way as SPIN3D's 6502 lines do it: each pixel, the error loses
+  EMIN; below 0 it gets EMAJ back and the line steps DROW sideways; DSTEP is the step along. New registers `BLT_ERR`,
+  `BLT_EMIN`, `BLT_EMAJ` ($D817-$D81C). The CPU sets the direction; any length.
+- **SPANS**: a filled shape: HEIGHT rows, DROW apart from DST; each row's left and right ends come from four tables in
+  main RAM, one page apart (left low/high, right low/high), one entry a row from SRC's address. That is exactly how
+  SPIN3D's face filler keeps them, so the CPU goes on computing edges (cheap) and the blitter does the pixels.
+- **SPIN3DB** keeps two sets of edge tables and uses them in turn: the blitter reads one face's while the CPU makes the
+  next face's. A GO returns only once the previous job has been handed out completely, so the set two faces back is
+  free again.
+- Results: first pictures identical to SPIN3DM's (wireframe and solid); on the board every test at 60 fps: four solid
+  ships could do 75 (the CPU alone: 46), sixteen wireframe cubes 77 (45). The 3D math is now the biggest share.
+

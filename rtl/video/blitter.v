@@ -264,7 +264,7 @@ module blitter #(
                     d <= d + {{1{j_dstep[15]}}, j_dstep} + (e_side ? {{1{j_drow[15]}}, j_drow} : 17'd0);
                 end else begin
                     d <= d + {{1{j_dstep[15]}}, j_dstep};
-                    s <= s + j_sstep;
+                    if (op == OP_RECT) s <= s + j_sstep;   // (SPANS: s is the table row, not stepped here)
                 end
             end else if (y_left != 16'd1) begin         // the next row
                 y_left <= y_left - 16'd1;
