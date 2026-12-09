@@ -47,7 +47,9 @@ static std::string Type(Machine& m, const std::string& line, int max_ms = 20000)
         const std::string more = m.Serial().TakeReceived();
         heard += more;
         quiet = more.empty() ? quiet + 5 : 0;
-        if (heard.find("READY.") != std::string::npos && quiet >= 30 && !m.Serial().Queued()) break;
+        // (a program line, "10 ...", is stored without a READY.: then quiet is enough)
+        const bool program_line = !line.empty() && line[0] >= '0' && line[0] <= '9';
+        if ((program_line || heard.find("READY.") != std::string::npos) && quiet >= 30 && !m.Serial().Queued()) break;
     }
     g_last += heard;
     if (g_last.size() > 3000) g_last.erase(0, g_last.size() - 3000);
@@ -86,6 +88,8 @@ static void RunCard(const std::string& image, const char* label, int megabytes, 
     m.RunUntilReady();                  // (until BASIC says READY.)
     m.Serial().TakeReceived();
     m.Poke(0xD601, 0);                                          // (plain RAM: no effect on the CPU speed)
+    // quick: the DOS at 25 MHz (8x fewer clocks for the same work); make test-full: at the power-on 3.15 MHz
+    if (!kFull) Type(m, "POKE 54785,3");
 
     // ---- Reading what the PC put there ----------------------------------------------
     std::string out = Type(m, "DIR");
@@ -119,7 +123,7 @@ static void RunCard(const std::string& image, const char* label, int megabytes, 
 
     // ---- A big file: many clusters, across FAT blocks -----------------------------------------
     std::mt19937 rng(64);
-    std::vector<uint8_t> big(0x7800);                            // 30 KB at $1000
+    std::vector<uint8_t> big(kFull ? 0x7800 : 0x2000);           // 30 KB at $1000 (quick: 8 KB, 16 clusters)
     for (auto& b : big) b = uint8_t(rng());
     for (size_t i = 0; i < big.size(); ++i) m.Poke(uint16_t(0x1000 + i), big[i]);
     Type(m, "SAVE \"GAMES/BIG\",4096," + std::to_string(0x1000 + big.size()), 60000);
@@ -131,13 +135,16 @@ static void RunCard(const std::string& image, const char* label, int megabytes, 
         std::vector<uint8_t> f;
         fs.ReadFile("/GAMES/BIG.PRG", f);
         Check(f.size() == big.size() + 2 && f[0] == 0x00 && f[1] == 0x10 && std::equal(big.begin(), big.end(), f.begin() + 2),
-              "SAVE \"GAMES/BIG\",4096,34816: 30 KB, read on the PC side byte for byte");
+              "SAVE \"GAMES/BIG\",4096," + std::to_string(0x1000 + big.size()) + ": " + std::to_string(big.size() / 1024) +
+              " KB, read on the PC side byte for byte");
     }
     for (size_t i = 0; i < big.size(); ++i) m.Poke(uint16_t(0x1000 + i), 0);
     out = Type(m, "LOAD \"GAMES/BIG.PRG\"", 60000);
-    bool same = Has(out, "LOADED $1000-$8800");
+    char loaded[40];
+    std::snprintf(loaded, sizeof loaded, "LOADED $1000-$%04X", unsigned(0x1000 + big.size()));
+    bool same = Has(out, loaded);
     for (size_t i = 0; i < big.size() && same; ++i) same = m.Peek(uint16_t(0x1000 + i)) == big[i];
-    Check(same, "LOAD it back into cleared memory: identical (LOADED $1000-$8800)");
+    Check(same, std::string("LOAD it back into cleared memory: identical (") + loaded + ")");
     {
         FileDevice dev;                                          // the PC writes, the 6502 reads (raw, to an address)
         dev.Open(image);

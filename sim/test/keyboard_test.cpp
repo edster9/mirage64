@@ -26,7 +26,9 @@ enum : uint8_t {
 
 static bool KeyFor(char ch, uint8_t& code, bool& shift) { return AsciiToKey(ch, code, shift); }
 
-static void RunMs(Machine& m, double ms) { m.Run(uint64_t(ms * 25'175)); m.Serial().TakeReceived(); }
+// (what the serial port said since the last Line(): READY. may come while keys are still settling)
+static std::string g_heard;
+static void RunMs(Machine& m, double ms) { m.Run(uint64_t(ms * 25'175)); g_heard += m.Serial().TakeReceived(); }
 
 static void Settle(Machine& m, double ms = 30) {
     for (int i = 0; i < 1000 && m.KeysQueued(); ++i) RunMs(m, 1);
@@ -57,13 +59,10 @@ static void TypeKeys(Machine& m, const std::string& text) {
 
 // Type a line + Enter, then wait for BASIC's READY. (BASIC is slow at 3 MHz).
 static void Line(Machine& m, const std::string& text) {
+    g_heard.clear();
     TypeKeys(m, text + "\n");
     if (!text.empty() && text[0] >= '0' && text[0] <= '9') { RunMs(m, 30); return; }   // a program line: stored, no READY.
-    std::string heard;
-    for (int i = 0; i < 1000 && heard.find("READY.") == std::string::npos; ++i) {
-        m.Run(25'175 * 5);
-        heard += m.Serial().TakeReceived();
-    }
+    for (int i = 0; i < 1000 && g_heard.find("READY.") == std::string::npos; ++i) RunMs(m, 5);
     RunMs(m, 20);
 }
 

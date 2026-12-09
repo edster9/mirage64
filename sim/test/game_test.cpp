@@ -147,6 +147,7 @@ int main(int argc, char** argv) {
             std::printf("\n");
         }
         for (int i = 0; i < 12; ++i) enemies_seen += m.Peek(uint16_t(0x0440 + i)) != 0;
+        if (!kFull && t >= 8 && Bcd(m, 0x20) > 0) break;     // (quick: until the first hit, 2 s at least)
     }
     if (const char* shot = std::getenv("GAME_SHOT")) {      // (a picture of the game, for the lesson)
         if (FILE* f = std::fopen(shot, "wb")) {

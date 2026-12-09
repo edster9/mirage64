@@ -67,11 +67,17 @@ public:
         m_.Serial().SendBreak(uint32_t(kClockHz * 0.010));      // 10 ms
         return true;
     }
-    // What the Mirage 64 printed (outside of packets), after running a while.
-    std::string Output(int ms) {
+    // What the Mirage 64 printed (outside of packets), after running a while (or until
+    // `until` has come, and 20 ms more).
+    std::string Output(int ms, const char* until = nullptr) {
         for (int i = 0; i < ms; ++i) {
             m_.Run(25'175);
             in_ += m_.Serial().TakeReceived();
+            if (until && in_.find(until) != std::string::npos) {
+                m_.Run(25'175 * 20);
+                in_ += m_.Serial().TakeReceived();
+                break;
+            }
         }
         std::string s;
         s.swap(in_);
@@ -218,7 +224,7 @@ int main() {
     t.Output(50);
     {
         const bool typed = link.Type("RUN \"HELLO_MC.PRG\"");
-        const std::string said = t.Output(1500);
+        const std::string said = t.Output(1500, "READY.");
         Check(typed && Has(said, "HELLO FROM MACHINE CODE AT $C000!"), "type RUN \"HELLO_MC.PRG\": it runs");
     }
     link.Type("10 GOTO 10");
@@ -229,9 +235,10 @@ int main() {
     Check(link.Put("BOOT.BAS", {'1', '0', ' ', 'P', 'R', 'I', 'N', 'T', ' ', '"', 'B', 'O', 'O', 'T', 'E', 'D', '"', '\n'}),
           "put BOOT.BAS (10 PRINT \"BOOTED\")");
     m.Reset();                                                   // the reset button: BOOT.BAS runs
-    Check(Has(t.Output(2500), "BOOTED"), "reset button: BOOT.BAS starts by itself");
+    Check(Has(t.Output(2500, "BOOTED"), "BOOTED"), "reset button: BOOT.BAS starts by itself");
     t.Output(100);
-    Check(link.Reset() && !Has(t.Output(1500), "BOOTED"), "reset over the link: BOOT.BAS does NOT start");
+    Check(link.Reset() && !Has(t.Output(1500), "BOOTED"),   // (the full wait: BOOT.BAS would come after READY.)
+          "reset over the link: BOOT.BAS does NOT start");
     Check(link.Delete("BOOT.BAS"), "rm BOOT.BAS");
 
     const std::string report = [&] {

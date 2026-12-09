@@ -276,11 +276,15 @@ static void TestBaudTolerance(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
-    TestBasic(argc, argv);
-    TestPaste(argc, argv);
-    TestMonitor(argc, argv);
-    TestFifo(argc, argv);
-    TestBaudTolerance(argc, argv);
+    // --part N: one section only (make test runs them side by side): 1 BASIC, 2 pasting,
+    // 3 the monitor, 4 the FIFO, 5 baud-rate tolerance; none: all of them
+    int part = 0;
+    for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--part") part = std::atoi(argv[i + 1]);
+    if (part == 0 || part == 1) TestBasic(argc, argv);
+    if (part == 0 || part == 2) TestPaste(argc, argv);
+    if (part == 0 || part == 3) TestMonitor(argc, argv);
+    if (part == 0 || part == 4) TestFifo(argc, argv);
+    if (part == 0 || part == 5) TestBaudTolerance(argc, argv);
     std::printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);
     return g_failures ? 1 : 0;
 }

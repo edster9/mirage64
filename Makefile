@@ -161,7 +161,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run test-web wave schematic lint clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run test-web wave schematic lint clean check-env check-emcc
 
 all: sim
 
@@ -638,11 +638,16 @@ test-cpu: $(TEST)/obj/cpu_test
 # far off the PC's baud rate may be. The normal hardware and ROM, tested through the pins.
 test-serial: $(TBIN)/serial_test rom
 	./$(TBIN)/serial_test
+# (make test runs its 5 sections side by side)
+test-serial1 test-serial2 test-serial3 test-serial4 test-serial5: test-serial%: $(TBIN)/serial_test rom
+	./$(TBIN)/serial_test --part $*
 
 # The video chip: every pixel of the picture at the monitor vs. a reference
 # renderer, after driving the chip from BASIC (ports, palette, font, scroll, 40 col).
-test-video: $(TBIN)/video_test rom
+test-video: test-video-plain test-video-stress
+test-video-plain: $(TBIN)/video_test rom
 	./$(TBIN)/video_test
+test-video-stress: $(TBIN)/video_test rom
 	./$(TBIN)/video_test --stress
 
 # The keyboard controller + kernel keyboard driver + screen editor, typing
@@ -754,10 +759,14 @@ test-board-sys: $(TEST)/board_sys_obj/board_sys_test rom
 # BASIC programs them through the serial port; the test listens at the audio pins.
 test-sound: $(TBIN)/sound_test rom examples
 	./$(TBIN)/sound_test
+# (make test runs its 3 machines side by side: the chips, and SIDPLAY with each tune)
+test-sound1 test-sound2 test-sound3: test-sound%: $(TBIN)/sound_test rom examples
+	./$(TBIN)/sound_test --part $*
 
 # Everything that can say PASS/FAIL: side by side (TEST_JOBS at a time, each test's
 # output kept together), every test run even if one fails; the failed ones listed.
-TESTS := test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound \
+TESTS := test-cpu test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress \
+         test-keyboard test-schematic test-programs test-sd test-link test-sound1 test-sound2 test-sound3 \
          test-irq test-pad test-game test-zork1 test-zork2 test-zork3 test-sdram test-sdram16 test-board-sys test-hdmi \
          test-hdmi-sound test-engine test-math test-blit
 test:

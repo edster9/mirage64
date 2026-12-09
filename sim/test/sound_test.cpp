@@ -124,6 +124,11 @@ static double FractionAboveMean(const std::vector<int16_t>& s) {
 }
 
 int main(int argc, char** argv) {
+    // --part N: only one of the three machines (make test runs them side by side):
+    // 1 the chips, 2 SIDPLAY + DEMO.SID, 3 SIDPLAY + DEMO_IRQ.SID; none: all three
+    int part = 0;
+    for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--part") part = std::atoi(argv[i + 1]);
+    if (part == 0 || part == 1) {
     Machine m(argc, argv);
     m.Reset();
     m.RunUntilReady();                  // (until BASIC says READY.)
@@ -284,11 +289,13 @@ int main(int argc, char** argv) {
     Check(m.Peek(0xC100) == 5 && m.Peek(0xC101) == 250 && m.Peek(0xC102) == 77,
           Fmt("the CPU reads bank 5 through the window: $A000 = %.0f, $BFFF = %.0f; bank 0: 77", m.Peek(0xC100), m.Peek(0xC101)));
 
+    }   // (part 1)
+
     // ---- SIDPLAY with the demo tune, from an SD card -------------------------------------
     // Twice: demo.sid (a PLAY routine, called 50 times a second), and demo_irq.sid, the same
     // tune the way many C64 tunes are made: no PLAY; INIT starts the timer and installs an
     // interrupt handler at $0314 that ends with JMP $EA31. SIDPLAY then acts as the interrupt.
-    const std::string image = "build/test/sound_card.img";
+    const std::string image = "build/test/sound_card" + std::to_string(part) + ".img";   // (one each: side by side)
     {
         std::string err;
         if (!CreateCardImage(image, 64, &err)) Check(false, "make a card: " + err);
@@ -301,9 +308,10 @@ int main(int argc, char** argv) {
         fs.WriteFile("/MUSIC/DEMO.SID", ReadFile("build/music/demo.sid"));
         fs.WriteFile("/MUSIC/DEMO_IRQ.SID", ReadFile("build/music/demo_irq.sid"));
     }
-    struct Tune { const char* file; const char* lbl; const char* title; };
-    for (const Tune& tune : {Tune{"MUSIC/DEMO", "build/music/demo.lbl", "First Light"},
-                             Tune{"MUSIC/DEMO_IRQ", "build/music/demo_irq.lbl", "First Light (interrupt)"}}) {
+    struct Tune { const char* file; const char* lbl; const char* title; int part; };
+    for (const Tune& tune : {Tune{"MUSIC/DEMO", "build/music/demo.lbl", "First Light", 2},
+                             Tune{"MUSIC/DEMO_IRQ", "build/music/demo_irq.lbl", "First Light (interrupt)", 3}}) {
+        if (part != 0 && part != tune.part) continue;
         std::printf("SIDPLAY + %s.SID\n", tune.file);
         char a0[] = "sound_test", a1[] = "--sd";
         std::vector<char> path(image.begin(), image.end());
