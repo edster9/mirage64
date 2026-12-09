@@ -3,7 +3,7 @@
 ; ============================================================================
 ;     RUN "DEMOS/SPIN3D"
 ;     SPACE (or pad RIGHT): next test   B (pad LEFT): back   H (START): hold
-;     Q or ESC (SELECT): back to BASIC
+;     Q or ESC (SELECT): back to BASIC      P: freeze the spin (and again: go on)
 ;
 ; Spinning wireframe and solid shapes, measured as they spin: how fast could
 ; the Mirage 64 run a 3D game like Elite? Nine tests, eight seconds each, round
@@ -190,6 +190,7 @@ lp_x1l  = $D6
 lp_x1h  = $D8
 lp_y1   = $DA
 wW      = $DC                   ; (2) frames this second
+frozen  = $DE                   ; 1: the shapes stand still (P)
 lsave   = $02                   ; (6) a long line's far end, kept while drawing its halves
 sp_w    = $08                   ; (2) span's width
 sa_t    = $0A                   ; set_addr's step
@@ -293,6 +294,7 @@ start:  cld
         sta VID_L0+LR_VSCROLL+1
         sta scene
         sta hold
+        sta frozen
         lda #<(BUF0 >> 9)
         sta VID_L0+LR_TILEBASE
         lda #LM_BITMAP | LD_8BPP | LC_HSCALE | LC_VSCALE
@@ -597,6 +599,14 @@ keys:   jsr K_CHKIN
         beq @quit
         cmp #27
         beq @quit
+        cmp #'P'
+        beq @frz
+        cmp #'p'
+        beq @frz
+        rts
+@frz:   lda frozen
+        eor #1
+        sta frozen
         rts
 @pad:   lda PAD1
         ora PAD2
@@ -773,7 +783,9 @@ scene_start:
 compute:
         ldx #0
 @o:     stx obj
-        ; ---- move: the ring, the turn (dt times)
+        ; ---- move: the ring, the turn (dt times; not while frozen)
+        lda frozen
+        bne @still
         ldy dt
 @m:     lda O_PH,x
         clc
@@ -793,7 +805,7 @@ compute:
         sta O_C,x
         dey
         bne @m
-        jsr place
+@still: jsr place
         jsr matrix
         lda O_SHAPE,x
         jsr load_shape
@@ -2506,10 +2518,12 @@ div16_8:
         sta dvd
         lda MATH_R1
         sta dvd+1
+        lda MATH_R2             ; the remainder: read it BEFORE writing MODE (that clears RESULT)
+        pha
         lda #0                  ; (multiplies again, A's high byte 0)
         sta MATH_MODE
         sta MATH_A_HI
-        lda MATH_R2             ; the remainder
+        pla
         rts
 .else
 div16_8:
@@ -3312,7 +3326,7 @@ t_title:  .byte "MIRAGE 64 3D BENCHMARK        TEST", 0
 .endif
 t_fps:    .byte "FRAMES PER SECOND       COULD DO", 0
 t_shares: .byte "ERASE    %   MATH    %   DRAW    %", 0
-t_keys:   .byte "SPACE NEXT  B BACK  H HOLD  Q QUIT", 0
+t_keys:   .byte "SPACE NEXT B BACK H HOLD P STOP Q QUIT", 0
 t_counts: .byte "     POINTS      LINES      FACES", 0
 t_blank:  .byte "                                  ", 0
 t_auto:   .byte "AUTO", 0

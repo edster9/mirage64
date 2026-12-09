@@ -64,7 +64,8 @@ install:
         sta FRETOP+1
         lda #1
         sta gcol
-        jsr CLEARC              ; (variables cleared: the strings' space moved)
+        ; (not BASIC's CLR: it resets the CPU's stack, which is only safe inside a
+        ;  running statement; called from the monitor it lost its way back)
         lda #<t_hello
         ldy #>t_hello
         jmp STROUT
