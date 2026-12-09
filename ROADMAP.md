@@ -530,6 +530,19 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   55/56 BSRAM, clk 36.7 MHz. To do on the board: flash, picture still fine on both monitors, sound out of the
   extractor; if a TV refuses the audio, suspects: channel 0 bit 3 (we send 1 always, like hdl-util), ACR rate, CTS.
 
+### Phase 16a — The math unit ✔️ (2026-12-08, on the board)
+- `rtl/io/mathu.v` at `$D300`: 16x16 multiply, 32/16 divide (failure flag), signed or not, multiply-accumulate
+  (MODE bit 2; writing MODE clears RESULT). 17 clocks, one bit a clock, ~440-500 LUTs; reading RESULT early holds
+  the CPU (registered rdwait). `make test-math`: exact against C++ at 25 and 3 MHz.
+- Hardware multipliers (`FAST_MUL`, `rtl/io/mul12.v`, 4 x GW5A MULT12X12): nextpnr can't place them yet (and its SA
+  placer crashes); a one-clock multiply in LUTs would cost ~2,000 LUTs. Off for now.
+- Measured with SPIN3DM (SPIN3D with umul8/div16_8 on the unit, rotation as multiply-accumulate), board = simulator:
+  "could do" +5 to +11% (sixteen cubes 45 -> 50, math share 65% -> 53%; four solid ships 46 -> 51). The rotation
+  is twice as fast, but it was a third of the math, and the 6502 still feeds the unit 8 writes a product. Bigger
+  gains would need a unit that does more per access (a point in, the turned point out: a geometry engine, as in
+  the PlayStation): for the next-generation machine. Kept: divides ~300 -> ~40 cycles; for CIRCLE, game math.
+- Board build with the SID, HDMI audio packets and the math unit: 70% LUTs, 55/56 BSRAM, 35.3 MHz; flashed, boots.
+
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,
   **CC BY 4.0** for the blog; third-party licenses checked (all compatible; README "License").
