@@ -65,3 +65,26 @@ the video chip), then a small BASIC game as the milestone (and its blog chapter)
 ## What it costs
 
 About two sessions: the hooks and 5 commands with their tests first (the proof), then the rest, then a small game.
+
+## The hooks, designed (2026-12-08, after reading BASIC's tokenizer, LIST and dispatcher)
+
+BASIC keeps its keywords in one ROM table and stores each as a one-byte token ($80 + its place in the table). New
+keywords from outside get **two bytes**: an escape token, then their number (1..57: never 0, the end of a line, nor
+58, the `:` that separates statements). The escape is one more ROM keyword whose name is the character $7F, which
+can't be typed (the line editor turns Delete into a backspace), so the tokenizer never produces it by itself.
+
+| Where | ROM change (in `sw/basic/mirage.patch`) | Calls, through a RAM vector | Contract |
+|---|---|---|---|
+| Typing a line in | when the keyword table is exhausted for a word | `XTOKEN` | X = the word's first character; return C = 1, A = number, X = its last character (the ROM stores escape + number) or C = 0 (an ordinary character) |
+| LIST | a token equal to the escape | `XLIST` | A = number; print the name except its last character (through BASIC's output routine, so LIST to a file works) and return that last character in A |
+| Running a statement | the escape's handler | `XSTMT` | A = number (BASIC's CHRGET points at it); parse the arguments with BASIC's routines, do it, return |
+| A function in an expression | `FRM_ELEMENT` sees the escape | `XFUNC` | parse "(...)", leave the result in BASIC's floating-point accumulator |
+
+- The four RAM vectors live at `$02D3-$02DA` (free between the kernel's variables and `ZP_SAVE`); at power-on they
+  point at ROM defaults that mean "no extension" (no match / SYNTAX ERROR).
+- An **ABI table** of BASIC's own routines at a fixed ROM address gives the extension what it needs without knowing
+  the ROM's internals: CHRGET, CHRGOT, evaluate a number, get a byte / a 16-bit value, check for a comma / brackets,
+  return an integer as a result, print a character, raise SYNTAX / ILLEGAL QUANTITY.
+- Room: about 120 bytes of ROM, of the 176 free in BASIC's ROM (+107 in the kernel's).
+- Test: a BASIC program typed over serial, LISTed back character for character, RUN, its pictures compared pixel by
+  pixel with the engine model of `make test-engine`.
