@@ -1,8 +1,8 @@
 ; Test driver for the blitter (sim/test/blit_test.cpp): at $C000, runs the jobs
-; listed at $C100 (29 bytes each: the registers $D800-$D81C, but $D816 = GO is
+; listed at $C100 (32 bytes each: the registers $D800-$D81F, but $D816 = GO is
 ; skipped), as many as $C0FE says, writing GO after each one at once (a GO while
 ; the last job still runs makes the CPU wait: that is tested too). Then waits
-; until the blitter is idle and copies its 29 registers to $C0E0 (reading them back).
+; until the blitter is idle and copies its 32 registers to $C0C0 (reading them back).
 .setcpu "6502"
 .include "mirage64.inc"
 lp = $A0
@@ -20,12 +20,12 @@ lp = $A0
         lda (lp),y
         sta BLT_DST,y
 @s:     iny
-        cpy #29
+        cpy #32
         bne @r
         sta BLT_GO
         clc
         lda lp
-        adc #29
+        adc #32
         sta lp
         bcc @n
         inc lp+1
@@ -35,8 +35,8 @@ lp = $A0
         bmi @w
         ldy #0
 @b:     lda BLT_DST,y
-        sta $C0E0,y
+        sta $C0C0,y
         iny
-        cpy #29
+        cpy #32
         bne @b
         rts

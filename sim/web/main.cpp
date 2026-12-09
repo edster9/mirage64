@@ -228,7 +228,7 @@ int main(int argc, char** argv) {
                      {"/BALLS.PRG", "/examples/balls.prg"},
                      {"/GAMES/PATROL.PRG", "/games/patrol.prg"},
                      {"/GBASIC.PRG", "/engine/gbasic.prg"},   // RUN "GBASIC": the graphics BASIC
-                     {"/DEMOS/SPIN3D.PRG", "/demos/spin3d.prg"}, {"/DEMOS/MAZE3D.PRG", "/demos/maze3d.prg"}, {"/DEMOS/MAZE3DB.PRG", "/demos/maze3db.prg"}, {"/DEMOS/SPIN3DB.PRG", "/demos/spin3db.prg"},   // RUN "DEMOS/SPIN3D", "DEMOS/MAZE3D"
+                     {"/DEMOS/SPIN3D.PRG", "/demos/spin3d.prg"}, {"/DEMOS/MAZE3D.PRG", "/demos/maze3d.prg"}, {"/DEMOS/MAZE3DB.PRG", "/demos/maze3db.prg"}, {"/DEMOS/SPIN3DB.PRG", "/demos/spin3db.prg"}, {"/DEMOS/ARENA.PRG", "/demos/arena.prg"},   // RUN "DEMOS/SPIN3D", "DEMOS/MAZE3D"
                      {"/ZORK.PRG", "/zork/zork.prg"},
                      {"/ZORK/ZORK1.Z3", "/zork/zork1.z3"},
                      {"/ZORK/ZORK2.Z3", "/zork/zork2.z3"},

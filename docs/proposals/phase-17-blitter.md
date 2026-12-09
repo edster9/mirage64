@@ -16,7 +16,7 @@ at 23 cycles a pixel.
 |---|---|---|---|
 | **1 (built)** | rectangles: fill, copy from main RAM, transparent copy; any destination step (across, down a column, backwards); the source stepping in 16.8 fixed point (stretch, shrink, mirror) | Amiga blitter, Atari Lynx scaling | **MAZE3DB**: MAZE3D's walls, ceiling and floor drawn by the blitter |
 | **2 (built)** | lines (Bresenham in hardware), spans: a filled shape's rows from edge tables in RAM | Amiga line mode, early 3D chips | **SPIN3DB**: SPIN3D's ships, wireframe and solid (an Elite-style view) |
-| 3 | copies inside video memory, stretched blocks and sprites from video memory, 4-bit transparency | Lynx sprites, arcade blitters | a top-down game |
+| **3 (built)** | copies inside video memory, stretched blocks and BOBs from video memory, 4-bit transparency, mirroring | Amiga BOBs, Lynx sprites, arcade blitters | **ARENA**: a top-down mini game |
 | later | affine textured spans (floors, rotate-and-zoom), a command list in memory | SNES Mode 7, PlayStation GPU | to be decided |
 
 ## Stage 1: the decisions
@@ -76,4 +76,22 @@ at 23 cycles a pixel.
   free again.
 - Results: first pictures identical to SPIN3DM's (wireframe and solid); on the board every test at 60 fps: four solid
   ships could do 75 (the CPU alone: 46), sixteen wireframe cubes 77 (45). The 3D math is now the biggest share.
+
+## Stage 3: from video memory, 4-bit BOBs, stretched blocks (built)
+
+- **SRCV** (MODE bit 4): the source is video memory (17 bits: `BLT_SRCB` holds bit 16). Images, tiles and a clean
+  background live there; restoring a box behind a moving object is one copy.
+- **TRANS4** (bit 5): with two pixels a byte, a byte can't simply be skipped: a source pixel equal to VALUE's low 4
+  bits is see-through, so the blitter reads the destination byte and writes it back with only the other pixel
+  changed (read-modify-write). **SWAP4** (bit 6) swaps the two pixels of each source byte: with a negative SSTEP a
+  4-bit image comes out mirrored.
+- **SRFRAC / SRSTRIDE**: stretching onto a different height needs the source to step a fraction of a ROW per
+  destination row. A 16.8 address can't (a fraction of a row lands in the middle of the next one), so the blitter
+  adds SRFRAC up and, each time it passes a whole row, moves SRSTRIDE bytes more; SROW carries the whole rows.
+- **The pipeline**: per destination byte an entry notes where it goes and waits for its source byte (main RAM: the
+  next clock; video memory: whenever it answers) and, with TRANS4, the destination byte. Video memory answers in the
+  order asked, so a small queue of "answer targets" sends each answer to its entry. Finished bytes go to the write
+  queue; writes go before reads, so nothing can wait for itself. A job that reads video memory starts only after
+  every earlier write: it sees what the jobs before it drew.
+- **ARENA** draws everything this way: 23 objects use 7% of a frame on the board, 103 objects 40%, at 60 fps.
 

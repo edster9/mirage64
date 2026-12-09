@@ -26,7 +26,7 @@ second, far beyond a C64: the next goals are about **games**.
 | Phase 14 | **First publication**: the license (MIT; blog CC BY 4.0, done 2026-12-08), the blog's first journey (Days 1-8) | to share with everybody |
 | Phase 15 | **MAZE3D**: a minimal Wolfenstein-style raycaster (textured walls, walk a simple maze) | prove that a first-person maze is feasible on a 6502 |
 | Phase 16 | **Graphics BASIC "cartridge"** + BASIC enhancements; character graphics (a graphics key, LIST quote mode, `FONT`) | games in plain BASIC (25x a C64) |
-| Phase 17 | **The blitter** ($D800), in stages, each proven by a mini game: 1 fills/copies/stretched columns (MAZE3DB, built), 2 lines + spans (SPIN3D: an Elite-style view), 3 copies in video memory + stretched blocks (a top-down game) | the last big chip: drawing without the CPU (decided with the user, Day 8) |
+| Phase 17 | **The blitter** ($D800), in stages, each proven by a mini game: 1 fills/copies/stretched columns (MAZE3DB), 2 lines + spans (SPIN3DB), 3 video-memory sources, 4-bit BOBs, stretched blocks (ARENA): **all three built and on the board** | the last big chip: drawing without the CPU (decided with the user, Day 8) |
 | Phase 18 | **Game tools**: the VS Code extension, asset editors, later a game construction kit | making games easy |
 | Then | **Games**: our own takes on the classic arcade genres (maze chase, rock blasting, invaders, ...), then bigger ones: an Elite-style space trading game | the original goal of the machine |
 | Later | mouse + desktop, hardware helpers (a multiplier, if a game needs it), the debug module, Windows build | see "Later" |
@@ -639,6 +639,26 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   random); SPIN3DB's first table pointers sat on the dashboard's zero page. And the "open issue" from the test rework:
   vram.v dropped the reads it owed when a test switched STRESS off (simulation only).
 
+
+### Phase 17 — The blitter, stage 3: from video memory, 4-bit BOBs, stretched blocks ✔️ on the board (2026-12-09, Day 8)
+- **SRCV** (MODE bit 4): the source in video memory (bit 16: SRCB $D81D). **TRANS4** (bit 5): a 4-bit pixel equal to
+  VALUE's low nibble is see-through: the blitter reads the destination byte and merges (read-modify-write).
+  **SWAP4** (bit 6): the two pixels of a byte change places (mirrored 4-bit images, with a negative SSTEP).
+  **SRFRAC / SRSTRIDE** ($D81E-$D81F): a row accumulator, so a source of R rows stretches exactly onto any height
+  (a 16.8 address alone can only step whole bytes: a fraction of a row landed mid-row: the first stretched gem
+  came out as stripes).
+- A new pipeline in blitter.v: per byte an entry (8 deep), the reads it needs queued (8) and their answers matched
+  in order (the video chip's owner queue has a new owner, the blitter), finished bytes into the write queue (4);
+  writes before reads (no deadlock). A job that reads video memory starts only when every earlier write is done.
+- make test-blit: the random batches add video-memory sources, TRANS4, SWAP4, row accumulators (330 jobs, model
+  byte-exact, instant and STRESS memory); plus an ARENA check (it keeps drawing; the player and creatures on screen).
+- **ARENA** (`sw/demos/arena.s`, data `sw/tools/make_arena_data.py`): a top-down mini game, 4-bit 320 x 176, double
+  buffered + a clean background, everything drawn by the blitter: the arena from 16 x 16 tiles (copies inside video
+  memory), each frame the objects' old boxes restored from the background and the objects drawn as BOBs
+  (see-through, mirrored when facing left, gems stretched as they are taken and come back). Pad/arrows move, SPACE
+  adds 8 creatures, B removes 8.
+- **On the board: 23 objects 60 fps, 7% busy; 103 objects 60 fps, 40% busy** (~250 BOBs at 60 fps: four times the 64
+  hardware sprites). Logic 69% (+830 cells), BSRAM 51/56, 34.0 MHz.
 
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,

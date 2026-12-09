@@ -228,7 +228,7 @@ GAME_PRGS   := $(patsubst sw/games/%.s,$(GAMES_BUILD)/%.prg,$(wildcard sw/games/
 ENGINE_BUILD := $(BUILD)/engine
 ENGINE_PRGS := $(ENGINE_BUILD)/engine.prg $(ENGINE_BUILD)/engine_drive.prg $(ENGINE_BUILD)/gbasic.prg
 DEMOS_BUILD := $(BUILD)/demos
-DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg $(DEMOS_BUILD)/spin3dm.prg $(DEMOS_BUILD)/maze3d.prg $(DEMOS_BUILD)/maze3db.prg $(DEMOS_BUILD)/spin3db.prg
+DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg $(DEMOS_BUILD)/spin3dm.prg $(DEMOS_BUILD)/maze3d.prg $(DEMOS_BUILD)/maze3db.prg $(DEMOS_BUILD)/spin3db.prg $(DEMOS_BUILD)/arena.prg
 ZORK_PRG    := $(BUILD)/zmachine/zork.prg
 MUSIC_BUILD := $(BUILD)/music
 MUSIC_SIDS  := $(patsubst sw/music/%.s,$(MUSIC_BUILD)/%.sid,$(wildcard sw/music/*.s))
@@ -285,6 +285,14 @@ $(DEMOS_BUILD)/spin3dm.prg: sw/demos/spin3d.s $(DEMOS_BUILD)/spin3d_data.inc sw/
 $(DEMOS_BUILD)/spin3db.prg: sw/demos/spin3d.s $(DEMOS_BUILD)/spin3d_data.inc sw/games/game.cfg sw/include/mirage64.inc
 	ca65 -g -D USE_MATH -D USE_BLIT -I sw/include -I $(DEMOS_BUILD) -l $(DEMOS_BUILD)/spin3db.lst -o $(DEMOS_BUILD)/spin3db.o $<
 	ld65 -C sw/games/game.cfg -Ln $(DEMOS_BUILD)/spin3db.lbl -o $@ $(DEMOS_BUILD)/spin3db.o
+
+# ARENA: a top-down mini game drawn by the blitter (Phase 17 stage 3: 4-bit BOBs from video memory)
+$(DEMOS_BUILD)/arena_data.inc: sw/tools/make_arena_data.py
+	@mkdir -p $(DEMOS_BUILD)
+	python3 $< $@
+$(DEMOS_BUILD)/arena.prg: sw/demos/arena.s $(DEMOS_BUILD)/arena_data.inc sw/games/game.cfg sw/include/mirage64.inc
+	ca65 -g -I sw/include -I $(DEMOS_BUILD) -l $(DEMOS_BUILD)/arena.lst -o $(DEMOS_BUILD)/arena.o $<
+	ld65 -C sw/games/game.cfg -Ln $(DEMOS_BUILD)/arena.lbl -o $@ $(DEMOS_BUILD)/arena.o
 
 $(DEMOS_BUILD)/maze3d_data.inc: sw/tools/make_maze3d_data.py
 	@mkdir -p $(DEMOS_BUILD)

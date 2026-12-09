@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <random>
 #include <string>
 #include <vector>
@@ -44,6 +45,8 @@ struct Job {
     uint16_t width, height;
     uint8_t value, mode;                                // mode bits 3-2: 0 RECT, 1 LINE, 2 SPANS
     uint16_t err, emin, emaj;                           // LINE
+    uint8_t srcb;                                       // bit 16 of a video memory source (mode bit 4)
+    uint8_t srfrac, srstride;                           // RECT: the rows' fraction, the row length
 };
 static int Op(const Job& j) { return (j.mode >> 2) & 3; }
 
@@ -102,17 +105,21 @@ template <typename F> static bool Walk(const Job& j, const std::vector<uint8_t>&
         }
         return true;
     }
-    uint32_t drow = j.dst, srow = j.src;                // RECT
+    // RECT: the source is 17.8 (25 bits; main RAM uses 16 of the address bits)
+    const uint32_t smask = 0x1FFFFFF, amask = (j.mode & 0x10) ? 0x1FFFF : 0xFFFF;
+    uint32_t drow = j.dst, srow = (uint32_t(j.srcb & 1) << 24 | j.src) & smask;
+    unsigned racc = 0;
     for (int y = 0; y < j.height; ++y) {
         uint32_t d = drow, s = srow;
         for (int x = 0; x < j.width; ++x) {
-            if (!f(d & 0x1FFFF, (j.mode & 1) ? int((s >> 8) & 0xFFFF) : -1)) return false;
+            if (!f(d & 0x1FFFF, (j.mode & 1) ? int((s >> 8) & amask) : -1)) return false;
             d += uint32_t(int32_t(j.dstep));
-            s += uint32_t(j.sstep);
-            s &= 0xFFFFFF;
+            s = (s + uint32_t(j.sstep)) & smask;        // (sstep: a signed 24-bit number)
         }
         drow += uint32_t(int32_t(j.drow));
-        srow = (srow + uint32_t(j.srow)) & 0xFFFFFF;
+        racc += j.srfrac;                               // past a whole row: one row length more
+        srow = (srow + uint32_t(j.srow) + (racc >= 256 ? uint32_t(j.srstride) << 8 : 0)) & smask;
+        racc &= 255;
     }
     return true;
 }
@@ -142,9 +149,22 @@ int main(int argc, char** argv) {
     // in 6 blocks of 4 pages from $8000: block b, rows from tab_next
     int tab_block = 0, tab_next = 0;
     auto inside = [&](const Job& j) {
-        return Walk(j, ram, [&](uint32_t dd, int ss) {
-            return dd >= kVramLo && dd < kVramEnd && (ss < 0 || (ss >= kSrcLo && ss <= kSrcHi));
+        const bool srcv = (j.mode & 0x10) && Op(j) == 0 && (j.mode & 1);
+        std::set<uint32_t> dsts, srcs;
+        const bool ok = Walk(j, ram, [&](uint32_t dd, int ss) {
+            if (!(dd >= kVramLo && dd < kVramEnd)) return false;
+            if (!dsts.insert(dd).second && Op(j) == 0 && (j.mode & 0x20)) return false;   // (TRANS4: each byte once)
+            if (ss >= 0) {
+                if (srcv) {
+                    if (!(uint32_t(ss) >= kVramLo && uint32_t(ss) < kVramEnd)) return false;
+                    srcs.insert(uint32_t(ss));
+                } else if (!(ss >= kSrcLo && ss <= kSrcHi)) return false;
+            }
+            return true;
         });
+        if (!ok) return false;
+        for (uint32_t a : srcs) if (dsts.count(a)) return false;   // (no overlap inside a job)
+        return true;
     };
     auto random_job = [&]() {
         for (;;) {
@@ -163,6 +183,17 @@ int main(int argc, char** argv) {
                 j.sstep = ssteps[R(0, 9)];
                 j.srow = R(0, 2) == 0 ? R(-0x8000, 0x8000) : int32_t(R(1, 2)) * 0x4000;
                 j.src = uint32_t(R(kSrcLo, kSrcHi)) << 8 | uint32_t(R(0, 255));
+                if (j.mode & 1) {                                // stage 3: copies from video memory,
+                    if (R(0, 1)) {                               //   4-bit see-through, swapped pixels
+                        const uint32_t va = uint32_t(R(kVramLo, kVramEnd - 1));
+                        j.mode |= 0x10;
+                        j.srcb = uint8_t(va >> 16);
+                        j.src = (va & 0xFFFF) << 8 | uint32_t(R(0, 255));
+                    }
+                    if (R(0, 2) == 0) { j.mode = uint8_t((j.mode & ~2) | 0x20); j.value = uint8_t(R(0, 255)); }
+                    if (R(0, 2) == 0) j.mode |= 0x40;
+                }
+                if (R(0, 1)) { j.srfrac = uint8_t(R(0, 255)); j.srstride = uint8_t(R(0, 64)); }
             } else if (kind <= 7) {                              // a line: flat or steep, any direction
                 j.mode = 1 << 2;
                 j.value = uint8_t(R(0, 255));
@@ -208,11 +239,11 @@ int main(int argc, char** argv) {
     for (int pass = 0; pass < 2; ++pass) {
         const bool stress = pass == 1;
         m.SetVramStress(stress);
-        int jobs = 0, fills = 0, copies = 0, trans = 0, lines = 0, spans = 0;
+        int jobs = 0, fills = 0, copies = 0, trans = 0, lines = 0, spans = 0, vsrc = 0, t4 = 0, sw4 = 0;
         long bytes = 0;
         bool all_ok = true;
         for (int batch = 0; batch < 3; ++batch) {
-            const int n = 120;
+            const int n = 110;                            // (32 bytes each: $C100-$CEBF)
             uint16_t at = 0xC100;
             tab_block = 0;
             tab_next = 0;
@@ -220,7 +251,7 @@ int main(int argc, char** argv) {
             for (int k = 0; k < n; ++k) {
                 const Job j = random_job();
                 batch_jobs.push_back(j);
-                const uint8_t rec[29] = {
+                const uint8_t rec[32] = {
                     uint8_t(j.dst), uint8_t(j.dst >> 8), uint8_t(j.dst >> 16),
                     uint8_t(j.dstep), uint8_t(uint16_t(j.dstep) >> 8), uint8_t(j.drow), uint8_t(uint16_t(j.drow) >> 8),
                     uint8_t(j.src), uint8_t(j.src >> 8), uint8_t(j.src >> 16),
@@ -228,21 +259,32 @@ int main(int argc, char** argv) {
                     uint8_t(j.srow), uint8_t(j.srow >> 8), uint8_t(j.srow >> 16),
                     uint8_t(j.width), uint8_t(j.width >> 8), uint8_t(j.height), uint8_t(j.height >> 8),
                     j.value, j.mode, 0,
-                    uint8_t(j.err), uint8_t(j.err >> 8), uint8_t(j.emin), uint8_t(j.emin >> 8), uint8_t(j.emaj), uint8_t(j.emaj >> 8)};
+                    uint8_t(j.err), uint8_t(j.err >> 8), uint8_t(j.emin), uint8_t(j.emin >> 8), uint8_t(j.emaj), uint8_t(j.emaj >> 8),
+                    j.srcb, j.srfrac, j.srstride};
                 for (uint8_t v : rec) m.Poke(at++, v);
                 ++jobs;
+                if (Op(j) == 0 && (j.mode & 1)) { vsrc += !!(j.mode & 0x10); t4 += !!(j.mode & 0x20); sw4 += !!(j.mode & 0x40); }
                 if (Op(j) == 1) ++lines;
                 else if (Op(j) == 2) ++spans;
                 else (j.mode == 0 ? fills : (j.mode == 1 ? copies : trans))++;
             }
             // the model, with RAM as the blitter will see it (all of the batch's tables written)
-            for (const Job& j : batch_jobs)
+            for (const Job& j : batch_jobs) {
+                const bool rect_copy = Op(j) == 0 && (j.mode & 1);
                 Walk(j, ram, [&](uint32_t dd, int ss) {
-                    const uint8_t b = ss >= 0 ? ram[size_t(ss)] : j.value;
-                    if (!((j.mode & 2) && Op(j) == 0 && b == j.value)) vram[dd] = b;
+                    uint8_t b = ss < 0 ? j.value : (rect_copy && (j.mode & 0x10)) ? vram[size_t(ss)] : ram[size_t(ss)];
+                    if (rect_copy && (j.mode & 0x40)) b = uint8_t(b << 4 | b >> 4);
                     ++bytes;
+                    if (rect_copy && (j.mode & 2) && b == j.value) return true;
+                    if (rect_copy && (j.mode & 0x20)) {
+                        const bool hi = (b >> 4) == (j.value & 15), lo = (b & 15) == (j.value & 15);
+                        if (hi && lo) return true;
+                        b = uint8_t((hi ? vram[dd] & 0xF0 : b & 0xF0) | (lo ? vram[dd] & 0x0F : b & 0x0F));
+                    }
+                    vram[dd] = b;
                     return true;
                 });
+            }
             m.Poke(0xC0FE, uint8_t(n));
             if (!Run(m, "SYS 49152")) { Check(false, "the driver runs"); all_ok = false; break; }
             int bad = 0;
@@ -257,24 +299,25 @@ int main(int argc, char** argv) {
             if (changed) { all_ok = false; std::printf("    batch %d: %d source bytes changed\n", batch, changed); }
             // the registers read back as the last job wrote them (GO: idle, nothing waiting)
             const Job& last = batch_jobs.back();
-            const uint8_t want_regs[29] = {
+            const uint8_t want_regs[32] = {
                 uint8_t(last.dst), uint8_t(last.dst >> 8), uint8_t((last.dst >> 16) & 1),
                 uint8_t(last.dstep), uint8_t(uint16_t(last.dstep) >> 8), uint8_t(last.drow), uint8_t(uint16_t(last.drow) >> 8),
                 uint8_t(last.src), uint8_t(last.src >> 8), uint8_t(last.src >> 16),
                 uint8_t(last.sstep), uint8_t(last.sstep >> 8), uint8_t(last.sstep >> 16),
                 uint8_t(last.srow), uint8_t(last.srow >> 8), uint8_t(last.srow >> 16),
                 uint8_t(last.width), uint8_t(last.width >> 8), uint8_t(last.height), uint8_t(last.height >> 8),
-                last.value, uint8_t(last.mode & 0x0F), 0,
+                last.value, uint8_t(last.mode & 0x7F), 0,
                 uint8_t(last.err), uint8_t(last.err >> 8), uint8_t(last.emin), uint8_t(last.emin >> 8),
-                uint8_t(last.emaj), uint8_t(last.emaj >> 8)};
+                uint8_t(last.emaj), uint8_t(last.emaj >> 8), uint8_t(last.srcb & 1), last.srfrac, last.srstride};
             int rb = 0;
-            for (int r = 0; r < 29; ++r) rb += m.Peek(uint16_t(0xC0E0 + r)) != want_regs[r];
+            for (int r = 0; r < 32; ++r) rb += m.Peek(uint16_t(0xC0C0 + r)) != want_regs[r];
             if (rb) { all_ok = false; std::printf("    batch %d: %d registers read back wrong\n", batch, rb); }
         }
         Check(all_ok, std::string(stress ? "slow, busy video memory: " : "instant video memory: ") +
                           std::to_string(jobs) + " jobs (" + std::to_string(fills) + " fills, " +
                           std::to_string(copies) + " copies, " + std::to_string(trans) + " transparent, " +
-                          std::to_string(lines) + " lines, " + std::to_string(spans) + " spans), " +
+                          std::to_string(lines) + " lines, " + std::to_string(spans) + " spans; " + std::to_string(vsrc) +
+                          " from video memory, " + std::to_string(t4) + " 4-bit see-through, " + std::to_string(sw4) + " swapped), " +
                           std::to_string(bytes) + " bytes: video memory exactly as the model's, registers read back");
     }
 
@@ -405,6 +448,36 @@ int main(int argc, char** argv) {
                       sc < 5 ? "wireframe" : "solid", diff ? (" (" + std::to_string(diff) + " bytes differ)").c_str() : "",
                       clocks[0] / 25175.0, clocks[1] / 25175.0, double(clocks[0]) / double(clocks[1]));
         Check(diff == 0, line);
+    }
+
+    // ---- ARENA: the stage 3 mini game runs (its picture is random: it must keep drawing) --
+    std::printf("ARENA (4-bit BOBs from video memory: see-through, mirrored, stretched)\n");
+    {
+        const std::vector<uint8_t> prg = ReadFile("build/demos/arena.prg");
+        if (prg.size() < 3) {
+            Check(false, "load build/demos/arena.prg");
+        } else {
+            m.Reset();
+            m.RunUntilReady();
+            for (size_t i = 2; i < prg.size(); ++i) m.Poke(uint16_t(0x1000 + i - 2), prg[i]);
+            m.Serial().Send("SYS 4096\r");
+            m.Run(kMs * 800);
+            const uint8_t f0 = m.Peek(0x35);                    // (zero page `frames`: pictures this second)
+            m.Run(kMs * 300);
+            const uint8_t f1 = m.Peek(0x35);
+            // the picture on the screen (layer 0's TILEBASE): the player's color (7) and the creatures' (9)?
+            const uint32_t shown = uint32_t(m.Root()->system_top__DOT__video__DOT__l_tilebase[0]) << 9;
+            int player = 0, creatures = 0;
+            for (uint32_t a = shown; a < shown + 160 * 176; ++a) {
+                const uint8_t b = PeekVram(m, a);
+                player += (b >> 4) == 7 || (b & 15) == 7;
+                creatures += (b >> 4) == 9 || (b & 15) == 9;
+            }
+            const std::string said = m.Serial().TakeReceived();
+            Check(said.find("ARENA: THE BLITTER DRAWS") != std::string::npos && f1 != f0 && player > 20 && creatures > 300,
+                  "it runs: pictures keep coming (" + std::to_string(f0) + " -> " + std::to_string(f1) + " this second), the player (" +
+                      std::to_string(player) + " pixels) and the creatures (" + std::to_string(creatures) + ") on the screen");
+        }
     }
 
     std::printf(g_failures ? "FAILED: %d\n" : "All blitter checks passed.\n", g_failures);

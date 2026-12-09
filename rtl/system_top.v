@@ -258,11 +258,15 @@ module system_top #(
     // ---- Each chip's data output, gathered by the data selector at the end
     wire [7:0] ram_dout, rom_dout, basic_dout, sysctl_dout, uart_dout, video_dout, kbd_dout, spi_dout,
                sid_dout, timer_dout, pad_dout, banked_dout, math_dout, blit_dout;
-    // The blitter's ways: main RAM's second port, and its writes into video memory
+    // The video memory bus (the video chip <-> its memory; the blitter reads the answers too)
+    wire        vram_req, vram_ready, vram_we, vram_rvalid;
+    wire [16:0] vram_addr;
+    wire [7:0]  vram_wdata, vram_rdata;
+    // The blitter's ways: main RAM's second port, and its requests to video memory
     wire        blit_ram_en;
     wire [15:0] blit_ram_addr;
     wire [7:0]  blit_ram_data;
-    wire        blit_vreq, blit_vgrant;
+    wire        blit_vreq, blit_vwe, blit_vgrant, blit_vrvalid;
     wire [16:0] blit_vaddr;
     wire [7:0]  blit_vdata;
 
@@ -443,9 +447,12 @@ module system_top #(
         .ram_addr (blit_ram_addr),
         .ram_data (blit_ram_data),
         .vreq     (blit_vreq),
+        .vwe      (blit_vwe),
         .vaddr    (blit_vaddr),
         .vdata    (blit_vdata),
-        .vgrant   (blit_vgrant)
+        .vgrant   (blit_vgrant),
+        .vrvalid  (blit_vrvalid),
+        .vrdata   (vram_rdata)
     );
 
     // Gamepads at $D700: two PS2 pads, asked for their buttons ~90 times a second
@@ -465,10 +472,7 @@ module system_top #(
     // ========================================================================
     // Video: the video chip at $D000 and its own memory
     // ========================================================================
-    wire        vram_req, vram_ready, vram_we, vram_rvalid;
-    wire [16:0] vram_addr;
-    wire [7:0]  vram_wdata, vram_rdata;
-
+    // (the video memory bus, vram_*: declared with the blitter's wires, above)
     video #(
         .HAS_SPRITES (HAS_SPRITES),
         .HAS_LAYER0  (HAS_LAYER0),
@@ -496,9 +500,11 @@ module system_top #(
         .vram_rdata  (vram_rdata),
         .vram_rvalid (vram_rvalid),
         .blt_vreq    (blit_vreq),
+        .blt_vwe     (blit_vwe),
         .blt_vaddr   (blit_vaddr),
         .blt_vdata   (blit_vdata),
         .blt_vgrant  (blit_vgrant),
+        .blt_vrvalid (blit_vrvalid),
         .hsync_n     (vga_hsync),
         .vsync_n     (vga_vsync),
         .de          (vga_de),

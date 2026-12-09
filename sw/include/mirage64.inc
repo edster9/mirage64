@@ -224,6 +224,12 @@ BM_LINE    = %00000100  ; WIDTH pixels of VALUE from DST: DSTEP along, DROW side
 BM_SPANS   = %00001000  ; HEIGHT rows from DST (x = 0), DROW apart: VALUE from left to right;
                         ;   the ends: 4 tables in RAM from SRC's address, a page apart (left lo,
                         ;   left hi, right lo, right hi), one entry a row
+BM_SRCV    = %00010000  ; COPY: the source is video memory (bit 16 of its address: BLT_SRCB)
+BM_TRANS4  = %00100000  ; COPY: a 4-bit source pixel equal to VALUE's low 4 bits is see-through
+BM_SWAP4   = %01000000  ; COPY: the two 4-bit pixels of each source byte change places (mirroring)
+BLT_SRCB   = $D81D      ; bit 0: bit 16 of the source address (BM_SRCV)
+BLT_SRFRAC = $D81E      ; RECT: a fraction of a source row added up each destination row (/256) ...
+BLT_SRSTRIDE = $D81F    ; ... past a whole row: the source moves this many more bytes (the row length)
 
 ; ---- Timer ($DC00): the C64 CIA's timer A (Phase 9) ---------------------------------
 TIMER_LO  = $DC04   ; W latch / R counter, low byte  (counts the C64 clock: 985,248 Hz)

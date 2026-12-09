@@ -125,11 +125,13 @@ module video #(
     input  wire [7:0]  vram_rdata,
     input  wire        vram_rvalid,
 
-    // ---- The blitter (blitter.v, $D800): its writes into video memory, asked last
+    // ---- The blitter (blitter.v, $D800): its writes and reads of video memory, asked last
     input  wire        blt_vreq,
+    input  wire        blt_vwe,             // 1 a write, 0 a read (answered on blt_vrvalid, with vram_rdata)
     input  wire [16:0] blt_vaddr,
     input  wire [7:0]  blt_vdata,
     output wire        blt_vgrant,
+    output wire        blt_vrvalid,
 
     // ---- The monitor connector
     output reg        hsync_n,
@@ -334,19 +336,19 @@ module video #(
     wire        l1_pick   = free & l1_vreq & ((rot == 2'd0) | ((rot == 2'd1) & ~l0_vreq & ~spr_vreq) | ((rot == 2'd2) & ~spr_vreq));
     wire        l0_pick   = free & l0_vreq & ((rot == 2'd1) | ((rot == 2'd2) & ~spr_vreq & ~l1_vreq) | ((rot == 2'd0) & ~l1_vreq));
     wire        spr_pick  = free & spr_vreq & ~l1_pick & ~l0_pick;
-    wire        blt_pick  = ~cpu_vram & blt_vreq & ~l1_pick & ~l0_pick & ~spr_pick;   // (a write: no queue room needed)
+    wire        blt_pick  = ~cpu_vram & blt_vreq & (blt_vwe | oq_space) & ~l1_pick & ~l0_pick & ~spr_pick;   // (a write needs no queue room)
     wire        l1_vgrant = l1_pick & mem_ok;
     wire        l0_vgrant = l0_pick & mem_ok;
     wire        spr_vgrant = spr_pick & mem_ok;
     assign      blt_vgrant = blt_pick & mem_ok;
     assign      vram_req   = ((cpu_vram & (op_we | oq_space)) | l1_pick | l0_pick | spr_pick | blt_pick) & ~reset;
-    assign      vram_we    = (cpu_vram & op_we) | blt_pick;
+    assign      vram_we    = (cpu_vram & op_we) | (blt_pick & blt_vwe);
     assign      vram_addr  = cpu_vram ? op_addr : l1_pick ? l1_vaddr : l0_pick ? l0_vaddr : spr_pick ? spr_vaddr : blt_vaddr;
     assign      vram_wdata = cpu_vram ? op_wdata : blt_vdata;
 
     // Who asked: every read video memory takes goes into this queue; the answers
     // come back in the same order, so the front of the queue says whose byte it is.
-    localparam [2:0] OWN_L0 = 3'd0, OWN_L1 = 3'd1, OWN_SPR = 3'd2, OWN_P0 = 3'd3, OWN_P1 = 3'd4;
+    localparam [2:0] OWN_L0 = 3'd0, OWN_L1 = 3'd1, OWN_SPR = 3'd2, OWN_P0 = 3'd3, OWN_P1 = 3'd4, OWN_BLT = 3'd5;
     // The queue is NOT cleared by a reset: video memory still answers what it took
     // before. A reset notes how many answers are due (oq_drop) and drops them as
     // they come; the readers start afresh.
@@ -356,7 +358,8 @@ module video #(
     initial begin oq_wp = 5'd0; oq_rp = 5'd0; oq_cnt = 6'd0; oq_drop = 6'd0; end
     assign     oq_space = (oq_cnt < 6'd31);
     wire       rd_taken = vram_req & vram_ready & ~vram_we;
-    wire [2:0] owner_in = cpu_vram ? (p1_want ? OWN_P1 : OWN_P0) : l1_pick ? OWN_L1 : l0_pick ? OWN_L0 : OWN_SPR;
+    wire [2:0] owner_in = cpu_vram ? (p1_want ? OWN_P1 : OWN_P0) : l1_pick ? OWN_L1 : l0_pick ? OWN_L0 :
+                          spr_pick ? OWN_SPR : OWN_BLT;
     wire [2:0] owner    = oq[oq_rp];
     always @(posedge clk) begin
         if (rd_taken) begin
@@ -372,6 +375,7 @@ module video #(
     wire l0_vvalid  = ans & (owner == OWN_L0);
     wire l1_vvalid  = ans & (owner == OWN_L1);
     wire spr_vvalid = ans & (owner == OWN_SPR);
+    assign blt_vrvalid = ans & (owner == OWN_BLT);
 
     // (The memory itself, vram.v, sits next to this chip on the motherboard.)
 
