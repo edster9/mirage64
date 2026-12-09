@@ -20,8 +20,8 @@
 //                         $A000-$BFFF shows: 0 = the ordinary RAM there, 1..255 =
 //                         the banked RAM (Phase 11). Reads see it with the BASIC
 //                         ROM off; writes always go to it. Reset: 0.
-//   $D606  BUILD     R    what built this machine: 0 = the simulator, 1 = the board
-//                         (open-source tools), 2 = the board (Gowin's tools)
+//   $D606  BUILD     R    what built this machine: 0 = the simulator, 2 = the board
+//                         (Gowin's tools; 1 = the board, open-source tools: until Day 8)
 //   $D607  CLOCK     R    the master clock in units of 100 kHz: 252 = 25.2 MHz (the
 //                         simulator's 25.175, rounded), 250 = 25.0 (the board)
 //                         (both: Day 8, so a program, or a person, can tell builds apart)

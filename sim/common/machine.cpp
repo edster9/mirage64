@@ -361,7 +361,7 @@ uint8_t PeekVram(const Machine& m, uint32_t addr) {
     if ((addr & 0x1FE00) == 0x1F800)                 // sprite attributes (inside the chip)
         return uint8_t(r->system_top__DOT__video__DOT__sprites__DOT__attr[(addr >> 2) & 127] >> (8 * (addr & 3)));
     if ((addr & 0x1FE00) == 0x1F000)
-        return (addr & 1) ? uint8_t(r->system_top__DOT__video__DOT__pal[(addr >> 1) & 0xFF] >> 9)
+        return (addr & 1) ? uint8_t(r->system_top__DOT__video__DOT__pal[(addr >> 1) & 0xFF] >> 8)
                           : uint8_t(r->system_top__DOT__video__DOT__pal[(addr >> 1) & 0xFF]);
     return r->system_top__DOT__vram__DOT__mem[addr];
 }

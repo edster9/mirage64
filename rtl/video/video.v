@@ -369,17 +369,18 @@ module video #(
     // Font and palette: small memories INSIDE the chip (block RAM), because the
     // picture needs them on every pixel. Two ports each: the picture reads one,
     // the CPU ports read/write the other.
-    // The palette is ONE memory: RRRR 0 GGGGBBBB. The CPU writes the GGGGBBBB byte
-    // and the RRRR nibble separately, which a block RAM does with its two 9-bit
-    // "byte lanes" (bits 0-8, 9-17): red starts at bit 9, so each part has its own
-    // lane. (It used to be two memories: two block RAMs instead of one.)
+    // The palette is ONE memory: 0000RRRR GGGGBBBB. The CPU writes the GGGGBBBB byte
+    // and the RRRR nibble separately, which a block RAM does with its "byte lanes".
+    // (It used to be two memories: two block RAMs instead of one. Until Day 8 red
+    // started at bit 9, for the open-source tools' 9-bit lanes; Gowin's tools
+    // mis-built that layout, and they build the board now.)
     // no_rw_check: the CPU's port reads and writes the same address, and in Verilog
     // a read during a write sees the OLD value. This chip's dual-port block RAMs
     // can't do that, so the tools would build a second copy for it. We never use
     // the read result of a write: "don't care" saves the copy.
     // ========================================================================
     (* no_rw_check *) reg [7:0]  font_mem [0:4095];
-    (* no_rw_check *) reg [12:0] pal      [0:255];  // RRRR 0 GGGGBBBB (the CPU sees GGGGBBBB, then 0000RRRR)
+    (* no_rw_check *) reg [15:0] pal      [0:255];  // 0000RRRR GGGGBBBB (the CPU sees GGGGBBBB, then 0000RRRR)
 
     initial begin
         $readmemh(FONT_FILE, font_mem);
@@ -389,7 +390,7 @@ module video #(
     wire       int_go = op_valid & op_internal;
     reg  [7:0]  font_cpu_q, font_q;
     /* verilator lint_off UNUSEDSIGNAL */
-    reg  [12:0] pal_cpu_q;           // (bit 8: the gap between the palette's two lanes)
+    reg  [15:0] pal_cpu_q;           // (bits 15..12 are always 0)
     /* verilator lint_on UNUSEDSIGNAL */
     reg        int_rd_valid;     // an internal read finishes this clock ...
     reg        int_rd_p1;        // ... for port 1 (else port 0)
@@ -406,7 +407,7 @@ module video #(
     always @(posedge clk) font_q <= font_mem[l1_fgrant ? l1_faddr : l0_faddr];
     always @(posedge clk) begin
         if (int_go & op_we & op_pal & ~op_addr[0]) pal[op_addr[8:1]][7:0]  <= op_wdata;
-        if (int_go & op_we & op_pal &  op_addr[0]) pal[op_addr[8:1]][12:9] <= op_wdata[3:0];
+        if (int_go & op_we & op_pal &  op_addr[0]) pal[op_addr[8:1]][15:8] <= {4'd0, op_wdata[3:0]};
         if (!(int_go & op_we & op_pal)) pal_cpu_q <= pal[op_addr[8:1]];   // (no read on a write: see ram.v)
     end
     always @(posedge clk) begin
@@ -418,7 +419,7 @@ module video #(
 
     wire [7:0] int_value = (int_kind == 3'd0) ? font_cpu_q :
                            (int_kind == 3'd1) ? pal_cpu_q[7:0] :
-                           (int_kind == 3'd2) ? {4'd0, pal_cpu_q[12:9]} :
+                           (int_kind == 3'd2) ? {4'd0, pal_cpu_q[11:8]} :
                            (int_kind == 3'd4) ? spr_cpu_q : 8'd0;
     assign rd_value = int_rd_valid ? int_value : vram_rdata;
     assign p0_done  = (int_rd_valid & ~int_rd_p1) | (ans & owner == OWN_P0);
@@ -588,7 +589,7 @@ module video #(
     reg        s2_act, s2_hs, s2_vs;
     reg [11:0] s2_pat;
     always @(posedge clk) begin
-        {s2_r, s2_gb} <= {pal[color_idx][12:9], pal[color_idx][7:0]};
+        {s2_r, s2_gb} <= {pal[color_idx][11:8], pal[color_idx][7:0]};
         s2_act <= s1_act;
         s2_hs  <= s1_hs;
         s2_vs  <= s1_vs;

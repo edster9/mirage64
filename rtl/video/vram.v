@@ -44,7 +44,7 @@ module vram #(
     reg [7:0] mem [0:(1 << ADDR_BITS) - 1];
     wire [ADDR_BITS-1:0] a = addr[ADDR_BITS-1:0];
 
-`ifdef SYNTHESIS
+`ifndef VERILATOR
     // ---- On an FPGA: the ideal memory only ----------------------------------------
     assign ready = 1'b1;
     always @(posedge clk) begin

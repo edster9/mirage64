@@ -18,7 +18,7 @@
 #   make wave         record EVERY signal to build/wave/capture.fst (open with gtkwave)
 #   make schematic MODULE=sysctl   draw a module's circuit (build/schematics/*.svg)
 #   make lint         strict Verilog check with Verilator (-Wall)
-#   make synth        would this build on an FPGA? Yosys synthesis for Gowin + stats
+#   make board        the real board's bitstream, by Gowin's tools (then make prog / make flash)
 #   make clean        delete everything generated (the build/ folder)
 #
 # The pipeline:
@@ -161,9 +161,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
-
-.PHONY: board-gowin prog-gowin
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math zref board prog flash term board-run test-web wave schematic lint clean check-env check-emcc
 
 all: sim
 
@@ -832,80 +830,35 @@ lint: check-env
 	@echo "Lint clean."
 
 # Name clash: Arlet's 6502 core has a module called `ALU`, and Gowin's FPGA cell
-# library has a built-in primitive with the same name. We rename Arlet's module
-# right after reading it, and point the `cpu` module's instance at the new name
-# (instead of editing third-party code).
-synth: check-env rom
-	@mkdir -p $(BUILD)/synth
-	yosys -q -l $(BUILD)/synth/yosys.log \
-	      -p "read_verilog $(RTL); rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 13 $(TOP); synth_gowin -family gw5a -top $(TOP); tee -o $(BUILD)/synth/stat.txt stat"
-	@cat $(BUILD)/synth/stat.txt
+# library has a built-in primitive with the same name. Yosys (the schematic) and
+# the board build rename Arlet's module right after reading it, and point the
+# `cpu` module's instance at the new name (instead of editing third-party code).
 
-# Place and route for the real board (Phase 11.5): the Tang Primer 25K (Gowin GW5A-25).
-# Does the computer FIT the chip, and does it meet its 25.2 MHz clock? Synthesis
-# (yosys) -> place and route + timing (nextpnr) -> bitstream (gowin_pack). Video
-# memory and banked RAM are small stand-ins (they live in the SDRAM module on the
-# board); pins not wired yet have stand-ins (boards/primer25k/primer25k.cst).
-#   make pnr        -> build/pnr/mirage64.fs, summary in build/pnr/summary.txt
-PNR        := $(BUILD)/pnr
-PNR_DEVICE := GW5A-LV25MG121NC1/I0
-PNR_FAMILY := GW5A-25A
-BOARD      := boards/primer25k
-pnr: check-env rom
-	@mkdir -p $(PNR)
-	yosys -q -l $(PNR)/yosys.log \
-	      -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/sdram.v $(BOARD)/top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; chparam -set VRAM_BITS 11 $(TOP); synth_gowin -family gw5a -nolutram -top primer25k_top -json $(PNR)/mirage64.json"
-	nextpnr-himbaechel --json $(PNR)/mirage64.json --write $(PNR)/routed.json --device $(PNR_DEVICE) \
-	      --vopt family=$(PNR_FAMILY) --vopt cst=$(BOARD)/primer25k.cst --freq 25.2 \
-	      --report $(PNR)/report.json -l $(PNR)/nextpnr.log --quiet \
-	  || { grep -E "ERROR" $(PNR)/nextpnr.log; grep -A14 "Device utilisation" $(PNR)/nextpnr.log | grep -E "LUT4|BSRAM|DFF|ALU"; exit 1; }
-	gowin_pack -d $(PNR_FAMILY) -o $(PNR)/mirage64.fs $(PNR)/routed.json
-	@{ grep -A40 "Device utilisation" $(PNR)/nextpnr.log | grep -E "LUT4|ALU|DFF|BSRAM|IOB|PLLA" | sed 's/^Info: *//'; \
-	   grep -E "Max frequency for clock" $(PNR)/nextpnr.log | tail -2 | sed 's/^Info: *//'; } | tee $(PNR)/summary.txt
-
-# The real board (Phase 11.5): bitstreams for the Primer 25K + dock, and loading
-# them over the dock's USB-C port.
-#   make board            -> build/board/blink0.fs (LED, 50 MHz), blink1.fs (LED via our PLL),
-#                            serial.fs (the Mirage 64 with its modules: HDMI picture, SD card,
-#                            gamepads, USB keyboard, SDRAM banked RAM; BASIC also over USB-C serial;
-#                            no sound, sprites or layer 0 yet)
-#   make prog BIT=serial  -> load build/board/serial.fs into the FPGA (until power-off)
-#   make flash BIT=serial -> write it into the board's flash: it starts by itself at power-up
-#   make term             -> a terminal on the board's serial port (~. quits; sw/tools/board_term.py)
+# The real board: the Tang Primer 25K + dock, built by Gowin's own tools (Day 8:
+# they fit the design in 59% of the chip's logic, the open-source flow needed 85%
+# and can't place the DSP multipliers). Needs Gowin EDA on Windows (the free
+# Education edition, licensed): boards/primer25k/gowin/build.sh.
+#   make board   -> build/board/serial.fs: the Mirage 64 with its modules (HDMI picture
+#                   and sound, SD card, gamepads, USB keyboard, SDRAM video memory and
+#                   banked RAM; BASIC also over the USB-C serial port)
+#   make prog    -> load it into the FPGA (until power-off)
+#   make flash   -> write it into the board's flash: it starts by itself at power-up
+#   make term    -> a terminal on the board's serial port (~. quits; sw/tools/board_term.py)
 # WSL: attach the board first (Windows terminal, admin once for `usbipd bind`):
 #   usbipd attach --wsl --busid <id> --auto-attach
+BOARD       := boards/primer25k
 BOARD_BUILD := $(BUILD)/board
-# nand2mario's USB HID host (Apache-2.0); its ROM module comes from usb_keyboard.v
-USB_HOST    := third_party/usb_hid_host/usb_hid_host.v
-BIT         ?= serial
-PNR_BOARD = nextpnr-himbaechel --device $(PNR_DEVICE) --vopt family=$(PNR_FAMILY) --quiet
-board: $(BOARD_BUILD)/blink0.fs $(BOARD_BUILD)/blink1.fs $(BOARD_BUILD)/serial.fs
-$(BOARD_BUILD)/blink%.fs: $(BOARD)/blink.v $(BOARD)/dock.cst | check-env
-	@mkdir -p $(BOARD_BUILD)
-	yosys -q -l $(BOARD_BUILD)/blink$*.yosys.log -p "read_verilog $(BOARD)/blink.v; chparam -set USE_PLL $* blink; synth_gowin -family gw5a -nolutram -top blink -json $(BOARD_BUILD)/blink$*.json"
-	$(PNR_BOARD) --json $(BOARD_BUILD)/blink$*.json --write $(BOARD_BUILD)/blink$*.routed.json --vopt cst=$(BOARD)/dock.cst --freq 50 -l $(BOARD_BUILD)/blink$*.pnr.log
-	gowin_pack -d $(PNR_FAMILY) -o $@ $(BOARD_BUILD)/blink$*.routed.json 2>/dev/null
-$(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi_encode.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/async_fifo.v $(BOARD)/sdram16.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
-	@mkdir -p $(BOARD_BUILD)
-	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi_encode.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/async_fifo.v $(BOARD)/sdram16.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
-	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --vopt i2c_as_gpio --freq 25.0 -l $(BOARD_BUILD)/serial.pnr.log
-	gowin_pack -d $(PNR_FAMILY) --i2c_as_gpio -o $@ $(BOARD_BUILD)/serial.routed.json 2>/dev/null
-	@grep -E "LUT4:|BSRAM:" $(BOARD_BUILD)/serial.pnr.log | sed 's/^Info: *//'; grep "Max frequency" $(BOARD_BUILD)/serial.pnr.log | tail -1 | sed 's/^Info: *//'
+board: rom
+	boards/primer25k/gowin/build.sh
 prog: check-env
-	openFPGALoader -b tangprimer25k $(BOARD_BUILD)/$(BIT).fs
+	openFPGALoader -b tangprimer25k $(BOARD_BUILD)/serial.fs
 # Into the board's flash: the FPGA loads it by itself at every power-up, no PC
 # needed (power from any USB-C charger). `make prog` still loads a build into the
 # FPGA's RAM for a quick try; the flash copy comes back at the next power-up.
 # (A bitstream using the I2C config pins B2/C2 together with HDMI's ODDRs did not
 # boot from flash, though it loaded fine into RAM: the board build avoids B2/C2.)
-# The same board, built by Gowin's own tools (Windows, licensed: boards/primer25k/gowin/build.sh)
-board-gowin: rom
-	boards/primer25k/gowin/build.sh
-prog-gowin: check-env
-	openFPGALoader -b tangprimer25k build/board/gowin/serial.fs
-
 flash: check-env
-	openFPGALoader -b tangprimer25k -f $(BOARD_BUILD)/$(BIT).fs
+	openFPGALoader -b tangprimer25k -f $(BOARD_BUILD)/serial.fs
 # The serial port without a kernel driver: WSL's kernel has no ftdi_sio module, so
 # no /dev/ttyUSB* appears. pyftdi talks to the dock's FTDI-style bridge (channel B)
 # straight over USB instead, in a private Python environment (build/pyenv).

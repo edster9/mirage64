@@ -142,7 +142,7 @@ BANK      = $D604   ; R/W  bit 0 = BASIC ROM off (RAM at $A000), bit 1 = kernel 
 RAMBANK   = $D605   ; R/W  which 8 KB of banked RAM the window $A000-$BFFF shows: 0 = the ordinary
                     ;      RAM there, 1..255 = banked RAM (2 MB). Reads see it with BASIC off
                     ;      (BANK bit 0); writes always go to it. (Phase 11)
-BUILD     = $D606   ; R    what built it: 0 = the simulator, 1 = board, open-source tools, 2 = board, Gowin's
+BUILD     = $D606   ; R    what built it: 0 = the simulator, 2 = the board (Gowin; 1 = open-source tools, retired)
 CLOCK     = $D607   ; R    the master clock in 100 kHz: 252 = 25.2 MHz (simulator), 250 = 25.0 MHz (board)
 BANK_WINDOW = $A000 ; the banked RAM's window (8 KB)
 BANK_BASIC_OFF = %00000001

@@ -137,10 +137,8 @@ module usb_hid_host_rom (clk, adr, data);
     input [13:0] adr;
     output [3:0] data;
     reg [3:0] data;
-    // (536 x 4 bits in a whole 18 Kbit block RAM. Built from logic instead, the
-    // open-source placer can't place the design (its wide multiplexers, Day 8);
-    // Gowin's tools can: the Gowin build adds syn_romstyle = "logic" here.)
-    reg [3:0] mem [0:535];
+    // (536 x 4 bits: built from logic, not a whole 18 Kbit block RAM)
+    (* syn_romstyle = "logic" *) reg [3:0] mem [0:535];
     initial $readmemh("third_party/usb_hid_host/usb_hid_host_rom.hex", mem);
     always @(posedge clk) data <= mem[adr];
 endmodule

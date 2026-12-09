@@ -18,7 +18,7 @@ story, day by day, is a blog: [How I Used Claude to Build a Retro 64K Computer](
 | **CPU** | NMOS 6502, cycle-exact (Arlet Ottens' Verilog core), 3.15 MHz at power-on, switchable up to 25 MHz |
 | **Memory** | 64 KB RAM; 8 KB BASIC ROM at `$A000`, 8 KB kernel ROM at `$E000` (with RAM underneath, C64-style); 2 MB banked RAM through an 8 KB window |
 | **Video chip** | VERA-style (like the Commander X16), at `$D000`: its own 128 KB of video memory reached through two data ports, 80×30 or 40×30 text, two layers of tiles or bitmaps (1-8 bits a pixel, 320×240 or 640×480, smooth scrolling), 64 hardware sprites, raster interrupts, 256 colours from 4096; VGA in the simulator, HDMI on the board |
-| **Serial port** | UART at `$D100`: 115200 baud, 256-byte buffers, RTS/CTS flow control; a BREAK on the line resets the board |
+| **Serial port** | UART at `$D100`: 115200 baud, a 256-byte receive and a 16-byte send buffer, RTS/CTS flow control; a BREAK on the line resets the board |
 | **Mirage Link** | the PC drives a running Mirage 64 over the serial cable: `m64 put/get/ls/run/reset` (a ~300-byte server in the kernel) |
 | **Keyboard** | controller at `$D200` for a USB keyboard: key-event queue, typematic repeat, "key held" bits for games |
 | **Sound chip** | **SID-compatible** (the Commodore 64's) at `$D400`: 3 voices, triangle/saw/pulse/noise, ring mod, sync, ADSR, a resonant filter; on the C64's exact clock, so C64 music plays at the right pitch and tempo. 48 kHz 16-bit out (HDMI audio on the board) |
@@ -129,9 +129,7 @@ make speed                             # simulation speed: BASIC idle, printing,
 make prof WORKLOAD=game                # where the simulation's time goes, by chip and signal
 make test-web                          # the browser version in headless Chromium (needs Playwright)
 make lint                              # strict Verilog check
-make synth                             # does it build for the Gowin FPGA? (size report)
-make pnr                               # place and route + timing for the Tang Primer 25K, and a bitstream
-make board && make prog / make flash   # the board's build, into the FPGA (or its flash: boots at power-on)
+make board && make prog / make flash   # the board's build (Gowin's tools), into the FPGA (or its flash: boots at power-on)
 make board-run PRG=x.prg [SAVE=DIR/X.PRG]   # a program onto the real board over serial (and onto its card)
 make wave                              # record every signal -> build/wave/capture.fst (GTKWave)
 make schematic MODULE=sysctl           # draw one module's gates -> build/schematics/*.svg
@@ -256,7 +254,8 @@ Mirage 64 stands on the work of others:
   (`third_party/usb_hid_host/`, unmodified, Apache-2.0).
 - **Font:** u_vga16 by Dmitry Bolkhovityanov (`third_party/fonts/`, MIT-style license).
 - **GUI:** [Dear ImGui](https://github.com/ocornut/imgui) by Omar Cornut (MIT), [SDL2](https://libsdl.org) (zlib).
-- **Tools:** Verilator, Yosys, nextpnr, Apicula, openFPGALoader, cc65, Emscripten.
+- **Tools:** Verilator, Yosys (the live schematic), openFPGALoader, cc65, Emscripten; the board's bitstream: Gowin EDA
+  (Education edition). Until Day 8 the board was built with nextpnr and Apicula.
 - **Inspiration:** the Commodore 64, the Commander X16 and its VERA video chip, Ben Eater's 6502 computer.
 
 ## License

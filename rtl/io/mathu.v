@@ -36,19 +36,16 @@
 // ones make one 16 x 16, in a single clock. A multiply then takes 2 clocks: the
 // result is there before the CPU's next instruction can ask for it. (In the
 // simulator the same is a Verilog `*`; for the FPGA, mul12.v names the Gowin
-// block MULT12X12 itself: the open-source tools don't pick it on their own.)
-// Tried 2026-12-08: Yosys keeps the four blocks, but nextpnr can't place them on
-// the GW5A ("unable to find legal placement"; its other placer crashes): FAST_MUL
-// stays off until the tools can, or for another board.
+// block MULT12X12 itself.) The open-source placer (nextpnr) couldn't place them
+// on the GW5A; Gowin's tools can, and since Day 8 they build the board: ON.
 // ============================================================================
 
 `default_nettype none
 
 module mathu #(
     parameter ENABLE   = 1,             // 0: left out (reads $FF, never holds the CPU)
-    parameter FAST_MUL = 0              // 1: multiply on the hardware multipliers (2 clocks).
-                                        //    OFF: the open-source tools can't place the GW5A's
-                                        //    multiplier blocks yet (nextpnr, 2026-12-08)
+    parameter FAST_MUL = 1              // 1: multiply on the hardware multipliers (2 clocks);
+                                        // 0: the 17-step multiply (no DSP blocks needed)
 ) (
     input  wire       clk,
     input  wire       reset,

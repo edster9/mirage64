@@ -30,7 +30,8 @@
 module primer25k_serial #(
     parameter PLL_25_2 = 0,                                     // 1 = the old 25.2 MHz clock (clock.v)
     parameter integer CLK_HZ = PLL_25_2 ? 25_200_000 : 25_000_000,
-    parameter [7:0] BUILD = 8'd1                                // the BUILD register: 1 = open-source tools
+    parameter [7:0] BUILD = 8'd2                                // the BUILD register: 2 = Gowin's tools
+                                                                //   (1 = the open-source tools, until Day 8)
 ) (
     input  wire clk50,
     input  wire btn_reset,

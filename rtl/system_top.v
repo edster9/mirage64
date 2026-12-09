@@ -50,7 +50,7 @@ module system_top #(
     parameter ROM_FILE = "build/sw/rom.hex",  // 8 KB kernel ROM image at $E000 (made by `make rom`)
     parameter BASIC_FILE = "build/sw/basic.hex", // 8 KB BASIC ROM image at $A000
     parameter FONT_FILE   = "build/video/font.hex",       // video chip: power-on font
-    parameter PAL_FILE    = "build/video/palette.hex",    // ... and palette (RRRR 0 GGGGBBBB)
+    parameter PAL_FILE    = "build/video/palette.hex",    // ... and palette (0000RRRR GGGGBBBB)
     parameter integer VRAM_BITS = 17,                     // video memory: 17 = 128 KB (SDRAM on the board)
     parameter         VRAM_EXTERNAL = 0,                  // 1: the video memory is on the memory module (vm_*)
     parameter RAM_FILE = "",                  // optional RAM contents at power-on (test builds)
@@ -61,7 +61,7 @@ module system_top #(
     // make 25.175 or 25.2 within spec from its 50 MHz crystal: boards/primer25k/clock.v).
     parameter integer CLK_HZ = 25_175_000,
     // What built this machine (sysctl's BUILD register, $D606): 0 = the simulator,
-    // 1 = the board, open-source tools (Yosys + nextpnr), 2 = the board, Gowin's tools
+    // 2 = the board, Gowin's tools (1 = the board, open-source tools: until Day 8)
     parameter [7:0] BUILD = 8'd0,
     // Build profiles (simulation speed): chips that aren't essential can be left
     // out of a simulation build (`make run PROFILE=lean`, or NO="sound sprites").

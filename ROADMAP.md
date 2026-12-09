@@ -60,11 +60,12 @@ sim-only.) That keeps every part of the computer real and portable to an FPGA. T
 | Purpose | Tool |
 |---|---|
 | Simulation | **Verilator** (Verilog → C++) |
+| The board's bitstream | **Gowin EDA** (Education edition), headless from WSL (since Day 8) |
 | Native front-end | **SDL2** (already installed) + **Dear ImGui** |
 | Browser front-end | **Emscripten** (emsdk) — same C++ harness compiled to WASM |
 | Waveforms | GTKWave or **Surfer** (also runs in the browser) |
 | 6502 software | **cc65** suite (ca65 assembler, ld65 linker, cc65 C compiler) |
-| Synthesis checks / FPGA later | **OSS CAD Suite** (yosys, nextpnr-himbaechel/Gowin, openFPGALoader; also includes Verilator, Icarus and GTKWave) |
+| Schematic, loading the board | **OSS CAD Suite** (yosys for the live schematic, openFPGALoader; also includes Verilator, Icarus and GTKWave) |
 | Build | GNU make |
 
 The big toolchains are **shared** and live outside this project in `~/projects/electronics/` (`oss-cad-suite/`, `cc65/`,
@@ -599,8 +600,14 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   14,028 (61%), 51 BSRAM, 36.8 MHz, no negative slack. Feeding Yosys' netlist to Gowin's placer failed (its
   netlist reader rejects Yosys' DPX9B pins): only whole flows compared.
 - **Blitter room:** ~1,500-2,500 logic cells + 1-3 BSRAM. Open source: ~3,600 slots free (would reach 92-96%:
-  likely unplaceable). Gowin: ~9,000 free. Decision pending (the user): Gowin for the board?
-- make test: all suites pass. NOT yet on the board.
+  likely unplaceable). Gowin: ~9,000 free.
+- **Decision (the user, Day 8): Gowin's tools build the board, permanently; the open-source board flow is retired**
+  (no double maintenance; the simulator, tests, web version stay fully open source; Gowin's Education edition is
+  free). `make board` = Gowin -> build/board/serial.fs; `make prog` / `make flash`. The script's patches moved into
+  the sources: DSP guard `ifdef VERILATOR / elsif YOSYS` (Yosys still draws the live schematic), FAST_MUL = 1 (math
+  multiply in 2 clocks), the palette as 0000RRRR GGGGBBBB, the USB ROM in logic, BUILD = 2. Removed: make pnr,
+  make synth, blink.v, top.v, primer25k.cst, dock.cst. Board build: 61% logic, 51/56 BSRAM, 7 DSP, 36.8 MHz.
+  docs/GETTING_STARTED.md section 6: the real board. make test: all suites pass. NOT yet on the board.
 
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,

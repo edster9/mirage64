@@ -12,6 +12,7 @@ or as a native Windows program.
 | **Windows**, and you also want a double-clickable `.exe` | Section 2, then [Section 3](#3-a-native-windows-exe) | `mirage64.exe` (built from WSL with MSYS2) |
 | **Windows without WSL** | not yet: [Section 4](#4-windows-without-wsl-planned) | planned |
 | just a **browser** | someone runs `make dist` and shares the folder: [Section 5](#5-the-browser-version) | the Mirage 64 in a web page |
+| the **real board** (optional) | Section 2, then [Section 6](#6-the-real-board-optional) | the Mirage 64 on a Tang Primer 25K, on your TV |
 
 Why WSL on Windows? WSL 2 runs Linux programs directly on your processor (hardware virtualization, not emulation), so
 the simulator is as fast as on Linux. It was measured ~25% faster than the native Windows build (see
@@ -170,7 +171,32 @@ The browser test (`make test-web`) drives headless Chromium with Playwright:
 /usr/bin/python3 -m playwright install --with-deps chromium
 ```
 
-## 6. Choices and troubleshooting
+## 6. The real board (optional)
+
+Everything above needs no hardware. To run the Mirage 64 on a real FPGA:
+
+- **Hardware:** a Sipeed **Tang Primer 25K** with its dock; the Sipeed SDRAM module (on the 40-pin header); from Sipeed's
+  PMOD kit the DVI/HDMI module and the TF-card module; optionally the Sipeed game module (two PS2-style pads). A USB
+  keyboard goes into the dock's USB-A port, the PC into its USB-C port.
+- **Gowin EDA** (Windows): the board's bitstream is built by Gowin's own tools. The **Education edition** is free and
+  supports the Primer 25K's chip: download it from gowinsemi.com, and ask Gowin for an education license (it arrives by
+  email at once; check the spam folder). The build runs it from WSL, headless; it expects it in
+  `C:\Gowin\Gowin_V1.9.12.04_x64` (or set `GW_SH=/mnt/c/.../IDE/bin/gw_sh.exe`).
+- **openFPGALoader** loads the bitstream: it comes with the OSS CAD Suite (2.3).
+- **WSL:** the board's USB port must be handed to WSL with [usbipd-win](https://github.com/dorssel/usbipd-win): once,
+  in an administrator terminal, `usbipd bind --busid <id>`; then `usbipd attach --wsl --busid <id> --auto-attach`.
+
+```sh
+make board          # build/board/serial.fs (about 5 minutes; reports in build/board/)
+make prog           # load it into the FPGA (until power-off)
+make flash          # or write it into the board's flash: it starts by itself at every power-up
+make term           # a terminal on the board's serial port (~. quits)
+```
+
+At the BASIC prompt, `PRINT PEEK(54790);PEEK(54791)` answers `2  250` on the board (built by Gowin's tools, 25.0 MHz)
+and `0  252` in the simulator.
+
+## 7. Choices and troubleshooting
 
 | | |
 |---|---|
@@ -184,12 +210,13 @@ The browser test (`make test-web`) drives headless Chromium with Playwright:
 | the SD card | the lab bench's card is `~/.local/share/mirage64/sdcard.img` (Windows: `%APPDATA%\mirage64`), made on the first run; `--sd FILE` / `--no-sd`; *Tools > SD card*; `make m64` builds the PC tool (`build/tools/m64 img ls card.img`) |
 | start over | `make clean` (removes `build/`; your SD card image stays) |
 
-## 7. Tested with
+## 8. Tested with
 
 | | Version |
 |---|---|
 | OS | Ubuntu 24.04 (WSL 2 on Windows 11), Intel Core Ultra 9 185H, NVIDIA RTX 4050 |
 | Verilator / Yosys | 5.055 / 0.71 (OSS CAD Suite) |
+| Gowin EDA | 1.9.12.04, Education license (the board) |
 | cc65 | 2.19 (built from git) |
 | Compilers | gcc 13.3, clang 18.1 (Linux); MinGW-w64 gcc 15.2 (Windows, MSYS2) |
 | SDL2 | 2.30 (Ubuntu), 2.32 (MSYS2) |
