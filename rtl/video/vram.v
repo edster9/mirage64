@@ -72,10 +72,15 @@ module vram #(
     reg [31:0] last_when;
     initial begin q_wp = 4'd0; q_rp = 4'd0; q_cnt = 5'd0; now = 32'd0; last_when = 32'd0; end
 
-    assign ready = !stress || (q_cnt < 5'd15 && lfsr[2:0] != 3'd0);   // "not now" 1 time in 8
+    // Switched back to ideal with reads still on their way (a test turning STRESS off):
+    // those are answered first, at once, in order; new reads queue behind them. (Day 8:
+    // they used to be dropped, and every later answer went to the wrong reader.)
+    wire draining = !stress && (q_cnt != 5'd0);
+    wire queued   = stress || draining;
+    assign ready = !queued || (q_cnt < 5'd15 && (draining || lfsr[2:0] != 3'd0));   // "not now" 1 time in 8
 
     wire        take_rd = req & ready & ~we;
-    wire        head_due = (q_cnt != 5'd0) && (now >= q_when[q_rp]);
+    wire        head_due = (q_cnt != 5'd0) && (draining || now >= q_when[q_rp]);
     // 1 to 16 clocks from now, but never before the read in front of it
     wire [31:0] when_raw = now + 32'd1 + {28'd0, lfsr[7:4]};
     wire [31:0] when_v   = (when_raw <= last_when) ? last_when + 32'd1 : when_raw;
@@ -83,7 +88,7 @@ module vram #(
     always @(posedge clk) begin
         now <= now + 32'd1;
         if (req & ready & we) mem[a] <= wdata;
-        if (!stress) begin
+        if (!queued) begin
             rvalid <= take_rd;
             if (take_rd) rdata <= mem[a];
         end else begin
@@ -94,8 +99,8 @@ module vram #(
             end
             if (take_rd) begin
                 q_data[q_wp] <= mem[a];
-                q_when[q_wp] <= when_v;
-                last_when    <= when_v;
+                q_when[q_wp] <= draining ? now : when_v;
+                last_when    <= draining ? now : when_v;
                 q_wp <= q_wp + 4'd1;
             end
             q_cnt <= q_cnt + {4'd0, take_rd} - {4'd0, head_due};

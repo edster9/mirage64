@@ -10,6 +10,9 @@
 // memory, and with a slow, busy one (STRESS, as the SDRAM on the board).
 // Also: the registers read back as written, and a GO while busy loses nothing.
 //
+// Stage 2's lines (Bresenham, any direction) and spans (a shape's rows from four
+// tables in RAM) are in the same random batches.
+//
 // Then MAZE3D against MAZE3DB (the blitter draws it): both start their tour at
 // the same spot, so their first pictures must be identical, byte for byte. And
 // how long each takes for that first picture (casting the rays + drawing).
@@ -37,8 +40,10 @@ struct Job {
     uint32_t dst;  int16_t dstep, drow;
     uint32_t src;  int32_t sstep, srow;                 // 16.8 (signed)
     uint16_t width, height;
-    uint8_t value, mode;
+    uint8_t value, mode;                                // mode bits 3-2: 0 RECT, 1 LINE, 2 SPANS
+    uint16_t err, emin, emaj;                           // LINE
 };
+static int Op(const Job& j) { return (j.mode >> 2) & 3; }
 
 static std::vector<uint8_t> ReadFile(const char* path) {
     std::vector<uint8_t> d;
@@ -61,13 +66,45 @@ static bool Run(Machine& m, const std::string& line) {
     return got.find("READY.") != std::string::npos;
 }
 
-// Walk a job's bytes as the blitter does: f(destination, source address); false = stop
-template <typename F> static bool Walk(const Job& j, F f) {
-    uint32_t drow = j.dst, srow = j.src;
+// Walk a job's bytes as the blitter does: f(destination, source address, or -1: VALUE);
+// false = stop. SPANS read their tables from `ram`.
+template <typename F> static bool Walk(const Job& j, const std::vector<uint8_t>& ram, F f) {
+    if (Op(j) == 1) {                                   // LINE
+        uint32_t d = j.dst;
+        uint16_t e = j.err;
+        for (int i = 0; i < j.width; ++i) {
+            if (!f(d & 0x1FFFF, -1)) return false;
+            const uint16_t es = uint16_t(e - j.emin);
+            const bool side = es & 0x8000;
+            e = side ? uint16_t(es + j.emaj) : es;
+            d += uint32_t(int32_t(j.dstep)) + (side ? uint32_t(int32_t(j.drow)) : 0);
+        }
+        return true;
+    }
+    if (Op(j) == 2) {                                   // SPANS
+        const uint32_t t = (j.src >> 8) & 0xFFFF;
+        uint32_t row = j.dst;
+        for (int y = 0; y < j.height; ++y) {
+            const uint32_t a = (t + uint32_t(y)) & 0xFFFF;
+            const uint16_t left = uint16_t(ram[a] | ram[(a + 256) & 0xFFFF] << 8);
+            const uint16_t right = uint16_t(ram[(a + 512) & 0xFFFF] | ram[(a + 768) & 0xFFFF] << 8);
+            const uint16_t w1 = uint16_t(right - left);
+            if (!(w1 & 0x8000)) {
+                uint32_t d = row + left;
+                for (int x = 0; x <= w1; ++x) {
+                    if (!f(d & 0x1FFFF, -1)) return false;
+                    d += uint32_t(int32_t(j.dstep));
+                }
+            }
+            row += uint32_t(int32_t(j.drow));
+        }
+        return true;
+    }
+    uint32_t drow = j.dst, srow = j.src;                // RECT
     for (int y = 0; y < j.height; ++y) {
         uint32_t d = drow, s = srow;
         for (int x = 0; x < j.width; ++x) {
-            if (!f(d & 0x1FFFF, (s >> 8) & 0xFFFF)) return false;
+            if (!f(d & 0x1FFFF, (j.mode & 1) ? int((s >> 8) & 0xFFFF) : -1)) return false;
             d += uint32_t(int32_t(j.dstep));
             s += uint32_t(j.sstep);
             s &= 0xFFFFFF;
@@ -81,7 +118,7 @@ template <typename F> static bool Walk(const Job& j, F f) {
 int main(int argc, char** argv) {
     Machine m(argc, argv);
     m.Reset();
-    m.Run(kMs * 1500);                  // (NOT RunUntilReady: with it, the MAZE part below came up with ?SYNTAX ERROR after its reset: open issue, Day 8)
+    m.RunUntilReady();                  // (until BASIC says READY.)
     const std::vector<uint8_t> d = ReadFile("build/test/blit_drive.prg");
     if (d.size() < 3) { std::printf("missing build/test/blit_drive.prg\n"); return 1; }
     for (size_t i = 2; i < d.size(); ++i) m.Poke(uint16_t(0xC000 + i - 2), d[i]);
@@ -98,26 +135,68 @@ int main(int argc, char** argv) {
 
     const int16_t dsteps[] = {1, 1, -1, 160, -160, 320, 2, 7};
     const int32_t ssteps[] = {0x100, 0x100, 0x80, 0x180, 0x55, 0x2A0, -0x100, -0x90, 0, 0x3F};
+    // SPANS tables: written into the source data, each job of a batch its own rows (a later
+    // job's tables must not change an earlier one's: the model reads them after the batch)
+    // in 6 blocks of 4 pages from $8000: block b, rows from tab_next
+    int tab_block = 0, tab_next = 0;
+    auto inside = [&](const Job& j) {
+        return Walk(j, ram, [&](uint32_t dd, int ss) {
+            return dd >= kVramLo && dd < kVramEnd && (ss < 0 || (ss >= kSrcLo && ss <= kSrcHi));
+        });
+    };
     auto random_job = [&]() {
         for (;;) {
             Job j{};
-            j.mode = uint8_t(R(0, 2));                           // 0 fill, 1 copy, 2 = 3: copy + trans
-            if (j.mode == 2) j.mode = 3;
-            j.value = uint8_t(j.mode == 3 ? 0x5A : R(0, 255));
-            j.width = uint16_t(R(1, 40));
-            j.height = uint16_t(R(1, 10));
-            if (R(0, 15) == 0) { j.width = uint16_t(R(100, 300)); j.height = uint16_t(R(20, 60)); }
-            j.dstep = dsteps[R(0, 7)];
-            j.drow = int16_t(R(0, 3) == 0 ? R(-400, 400) : (j.dstep == 1 ? 160 : (j.dstep == 160 ? 1 : 320)));
-            j.dst = uint32_t(R(kVramLo, kVramEnd - 1));
-            j.sstep = ssteps[R(0, 9)];
-            j.srow = R(0, 2) == 0 ? R(-0x8000, 0x8000) : int32_t(R(1, 2)) * 0x4000;
-            j.src = uint32_t(R(kSrcLo, kSrcHi)) << 8 | uint32_t(R(0, 255));
-            const bool inside = Walk(j, [&](uint32_t dd, uint32_t ss) {
-                return dd >= kVramLo && dd < kVramEnd && (j.mode == 0 || (ss >= kSrcLo && ss <= kSrcHi));
-            });
-            // (the destination must not wrap round 17 bits: the model would too, but keep it plain)
-            if (inside) return j;
+            const int kind = R(0, 9);                            // 0-5 RECT, 6-7 LINE, 8-9 SPANS
+            if (kind <= 5) {
+                j.mode = uint8_t(R(0, 2));                       // 0 fill, 1 copy, 2 = 3: copy + trans
+                if (j.mode == 2) j.mode = 3;
+                j.value = uint8_t(j.mode == 3 ? 0x5A : R(0, 255));
+                j.width = uint16_t(R(1, 40));
+                j.height = uint16_t(R(1, 10));
+                if (R(0, 15) == 0) { j.width = uint16_t(R(100, 300)); j.height = uint16_t(R(20, 60)); }
+                j.dstep = dsteps[R(0, 7)];
+                j.drow = int16_t(R(0, 3) == 0 ? R(-400, 400) : (j.dstep == 1 ? 160 : (j.dstep == 160 ? 1 : 320)));
+                j.dst = uint32_t(R(kVramLo, kVramEnd - 1));
+                j.sstep = ssteps[R(0, 9)];
+                j.srow = R(0, 2) == 0 ? R(-0x8000, 0x8000) : int32_t(R(1, 2)) * 0x4000;
+                j.src = uint32_t(R(kSrcLo, kSrcHi)) << 8 | uint32_t(R(0, 255));
+            } else if (kind <= 7) {                              // a line: flat or steep, any direction
+                j.mode = 1 << 2;
+                j.value = uint8_t(R(0, 255));
+                const bool steep = R(0, 1);
+                const int16_t along = int16_t(R(0, 1) ? 1 : -1), side = int16_t(R(0, 1) ? 320 : -320);
+                j.dstep = steep ? side : along;
+                j.drow = steep ? along : side;
+                j.emaj = uint16_t(R(0, 300));
+                j.emin = uint16_t(R(0, j.emaj));
+                j.err = uint16_t(j.emaj / 2);
+                j.width = uint16_t(j.emaj + 1);
+                j.height = 1;
+                j.dst = uint32_t(R(kVramLo, kVramEnd - 1));
+            } else {                                             // spans: tables in RAM
+                j.mode = 2 << 2;
+                j.value = uint8_t(R(0, 255));
+                j.height = uint16_t(R(1, 40));
+                j.dstep = 1;
+                j.drow = int16_t(R(0, 2) ? 320 : (R(0, 1) ? 160 : -320));
+                if (tab_next + j.height > 256) { ++tab_block; tab_next = 0; }
+                if (tab_block >= 6) continue;                    // (the batch's table room is used up)
+                const uint16_t t = uint16_t(0x8000 + tab_block * 0x400 + tab_next);
+                tab_next += j.height;
+                j.src = uint32_t(t) << 8;
+                for (int y = 0; y < j.height; ++y) {
+                    const int left = R(0, 280), right = left + R(-6, 120);   // (some rows empty)
+                    const uint8_t v[4] = {uint8_t(left), uint8_t(left >> 8), uint8_t(right), uint8_t(uint16_t(right) >> 8)};
+                    for (int k = 0; k < 4; ++k) {
+                        ram[t + y + 256 * k] = v[k];
+                        m.Poke(uint16_t(t + y + 256 * k), v[k]);
+                    }
+                }
+                j.dst = uint32_t(R(kVramLo, kVramEnd - 1));
+                j.width = 1;
+            }
+            if (inside(j)) return j;
         }
     };
 
@@ -125,35 +204,41 @@ int main(int argc, char** argv) {
     for (int pass = 0; pass < 2; ++pass) {
         const bool stress = pass == 1;
         m.SetVramStress(stress);
-        int jobs = 0, fills = 0, copies = 0, trans = 0;
+        int jobs = 0, fills = 0, copies = 0, trans = 0, lines = 0, spans = 0;
         long bytes = 0;
         bool all_ok = true;
         for (int batch = 0; batch < 3; ++batch) {
-            const int n = 150;
+            const int n = 120;
             uint16_t at = 0xC100;
-            Job last{};
+            tab_block = 0;
+            tab_next = 0;
+            std::vector<Job> batch_jobs;
             for (int k = 0; k < n; ++k) {
                 const Job j = random_job();
-                last = j;
-                const uint8_t rec[22] = {
+                batch_jobs.push_back(j);
+                const uint8_t rec[29] = {
                     uint8_t(j.dst), uint8_t(j.dst >> 8), uint8_t(j.dst >> 16),
                     uint8_t(j.dstep), uint8_t(uint16_t(j.dstep) >> 8), uint8_t(j.drow), uint8_t(uint16_t(j.drow) >> 8),
                     uint8_t(j.src), uint8_t(j.src >> 8), uint8_t(j.src >> 16),
                     uint8_t(j.sstep), uint8_t(j.sstep >> 8), uint8_t(j.sstep >> 16),
                     uint8_t(j.srow), uint8_t(j.srow >> 8), uint8_t(j.srow >> 16),
                     uint8_t(j.width), uint8_t(j.width >> 8), uint8_t(j.height), uint8_t(j.height >> 8),
-                    j.value, j.mode};
+                    j.value, j.mode, 0,
+                    uint8_t(j.err), uint8_t(j.err >> 8), uint8_t(j.emin), uint8_t(j.emin >> 8), uint8_t(j.emaj), uint8_t(j.emaj >> 8)};
                 for (uint8_t v : rec) m.Poke(at++, v);
-                // the model
-                Walk(j, [&](uint32_t dd, uint32_t ss) {
-                    const uint8_t b = (j.mode & 1) ? ram[ss] : j.value;
-                    if (!((j.mode & 2) && b == j.value)) vram[dd] = b;
+                ++jobs;
+                if (Op(j) == 1) ++lines;
+                else if (Op(j) == 2) ++spans;
+                else (j.mode == 0 ? fills : (j.mode == 1 ? copies : trans))++;
+            }
+            // the model, with RAM as the blitter will see it (all of the batch's tables written)
+            for (const Job& j : batch_jobs)
+                Walk(j, ram, [&](uint32_t dd, int ss) {
+                    const uint8_t b = ss >= 0 ? ram[size_t(ss)] : j.value;
+                    if (!((j.mode & 2) && Op(j) == 0 && b == j.value)) vram[dd] = b;
                     ++bytes;
                     return true;
                 });
-                ++jobs;
-                (j.mode == 0 ? fills : (j.mode == 1 ? copies : trans))++;
-            }
             m.Poke(0xC0FE, uint8_t(n));
             if (!Run(m, "SYS 49152")) { Check(false, "the driver runs"); all_ok = false; break; }
             int bad = 0;
@@ -167,21 +252,25 @@ int main(int argc, char** argv) {
             for (int a = kSrcLo; a <= kSrcHi; ++a) changed += m.Peek(uint16_t(a)) != ram[a];
             if (changed) { all_ok = false; std::printf("    batch %d: %d source bytes changed\n", batch, changed); }
             // the registers read back as the last job wrote them (GO: idle, nothing waiting)
-            const uint8_t want_regs[23] = {
+            const Job& last = batch_jobs.back();
+            const uint8_t want_regs[29] = {
                 uint8_t(last.dst), uint8_t(last.dst >> 8), uint8_t((last.dst >> 16) & 1),
                 uint8_t(last.dstep), uint8_t(uint16_t(last.dstep) >> 8), uint8_t(last.drow), uint8_t(uint16_t(last.drow) >> 8),
                 uint8_t(last.src), uint8_t(last.src >> 8), uint8_t(last.src >> 16),
                 uint8_t(last.sstep), uint8_t(last.sstep >> 8), uint8_t(last.sstep >> 16),
                 uint8_t(last.srow), uint8_t(last.srow >> 8), uint8_t(last.srow >> 16),
                 uint8_t(last.width), uint8_t(last.width >> 8), uint8_t(last.height), uint8_t(last.height >> 8),
-                last.value, last.mode, 0};
+                last.value, uint8_t(last.mode & 0x0F), 0,
+                uint8_t(last.err), uint8_t(last.err >> 8), uint8_t(last.emin), uint8_t(last.emin >> 8),
+                uint8_t(last.emaj), uint8_t(last.emaj >> 8)};
             int rb = 0;
-            for (int r = 0; r < 23; ++r) rb += m.Peek(uint16_t(0xC0E0 + r)) != want_regs[r];
+            for (int r = 0; r < 29; ++r) rb += m.Peek(uint16_t(0xC0E0 + r)) != want_regs[r];
             if (rb) { all_ok = false; std::printf("    batch %d: %d registers read back wrong\n", batch, rb); }
         }
         Check(all_ok, std::string(stress ? "slow, busy video memory: " : "instant video memory: ") +
                           std::to_string(jobs) + " jobs (" + std::to_string(fills) + " fills, " +
-                          std::to_string(copies) + " copies, " + std::to_string(trans) + " transparent), " +
+                          std::to_string(copies) + " copies, " + std::to_string(trans) + " transparent, " +
+                          std::to_string(lines) + " lines, " + std::to_string(spans) + " spans), " +
                           std::to_string(bytes) + " bytes: video memory exactly as the model's, registers read back");
     }
 

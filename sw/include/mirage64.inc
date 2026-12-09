@@ -213,9 +213,17 @@ BLT_VALUE  = $D814  ; FILL: the byte; COPY + TRANS: the byte NOT copied (transpa
 BLT_MODE   = $D815  ; bit 0 COPY (else FILL), bit 1 TRANS
 BLT_GO     = $D816  ; W: start the job
 BLT_STATUS = $D816  ; R: bit 7 busy, bit 6 a GO is waiting
+BLT_ERR    = $D817  ; (2) LINE: the error at the start (signed; usually the big extent / 2)
+BLT_EMIN   = $D819  ; (2) LINE: taken from the error each pixel (the small extent)
+BLT_EMAJ   = $D81B  ; (2) LINE: added back when it goes below 0 (the big extent): a step DROW
 BM_FILL    = %00000000
 BM_COPY    = %00000001
 BM_TRANS   = %00000010
+BM_RECT    = %00000000  ; (bits 3-2: what kind of job)
+BM_LINE    = %00000100  ; WIDTH pixels of VALUE from DST: DSTEP along, DROW sideways (Bresenham)
+BM_SPANS   = %00001000  ; HEIGHT rows from DST (x = 0), DROW apart: VALUE from left to right;
+                        ;   the ends: 4 tables in RAM from SRC's address, a page apart (left lo,
+                        ;   left hi, right lo, right hi), one entry a row
 
 ; ---- Timer ($DC00): the C64 CIA's timer A (Phase 9) ---------------------------------
 TIMER_LO  = $DC04   ; W latch / R counter, low byte  (counts the C64 clock: 985,248 Hz)
