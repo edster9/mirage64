@@ -292,7 +292,8 @@ int main(int argc, char** argv) {
         Check(m.Peek(0xCC00) != x0 || m.Peek(0xCC40) != y0, "the balls move (VSYNC interrupt)");
         Check(PeekVram(m, 0x1F802) == m.Peek(0xCC00) && PeekVram(m, 0x1F802) != sx0,
               "... by writing X and Y into the sprites' attributes ($1F800)");
-        m.Run(kClocksPerFrame * 240);                        // 4 seconds: balls touch
+        for (int f = 0; f < 240 && m.Leds() == 0; f += 10)  // up to 4 seconds: until balls touch
+            m.Run(kClocksPerFrame * 10);
         Check(m.Leds() > 0, Fmt("collisions (SPRCOL) counted on the LEDs: %ld", m.Leds()));
         Check(Type(m, "PRINT 6*7").find("42") != std::string::npos, "BASIC works on, balls and all");
         Type(m, "RUN \"BALLS\"");

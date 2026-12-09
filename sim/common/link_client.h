@@ -52,7 +52,7 @@ public:
     const std::string& Error() const { return error_; }
 
     // Is a Mirage 64 listening? (Reads the ID register, a few tries.)
-    bool Hello(int tries = 3);
+    bool Hello(int tries = 3, int first_ms = 5000);   // (first_ms: how long the first try waits)
     // Reset the Mirage 64 (a BREAK), then wait for it to listen again.
     bool Reset();
 

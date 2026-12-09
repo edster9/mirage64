@@ -230,7 +230,7 @@ int main() {
     link.Type("10 GOTO 10");
     link.Type("RUN");                                            // (typed after the first line is taken)
     t.Output(300);
-    Check(!link.Hello(1), "a program that never asks for input: no answer");
+    Check(!link.Hello(1, 500), "a program that never asks for input: no answer (in half a second)");
     Check(link.Reset(), "reset (a BREAK): listening again");
     Check(link.Put("BOOT.BAS", {'1', '0', ' ', 'P', 'R', 'I', 'N', 'T', ' ', '"', 'B', 'O', 'O', 'T', 'E', 'D', '"', '\n'}),
           "put BOOT.BAS (10 PRINT \"BOOTED\")");

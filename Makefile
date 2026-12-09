@@ -161,7 +161,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run test-web wave schematic lint clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run test-web wave schematic lint clean check-env check-emcc
 
 all: sim
 
@@ -738,6 +738,9 @@ test-math: $(TBIN)/math_test $(TEST)/math_drive.prg rom examples
 # The blitter at $D800 against a model, byte by byte (sim/test/blit_test.cpp + blit_drive.s)
 test-blit: $(TBIN)/blit_test $(TEST)/blit_drive.prg rom examples
 	./$(TBIN)/blit_test
+# (make test runs its 5 parts side by side)
+test-blit1 test-blit2 test-blit3 test-blit4 test-blit5: test-blit%: $(TBIN)/blit_test $(TEST)/blit_drive.prg rom examples
+	./$(TBIN)/blit_test --part $*
 
 # The core engine's graphics against a model, pixel by pixel (sim/test/engine_test.cpp)
 test-engine: $(TBIN)/engine_test rom examples
@@ -781,7 +784,7 @@ test-sound1 test-sound2 test-sound3: test-sound%: $(TBIN)/sound_test rom example
 TESTS := test-cpu test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress \
          test-keyboard test-schematic test-programs test-sd test-link test-sound1 test-sound2 test-sound3 \
          test-irq test-pad test-game test-zork1 test-zork2 test-zork3 test-sdram test-sdram16 test-board-sys test-hdmi \
-         test-hdmi-sound test-engine test-math test-blit
+         test-hdmi-sound test-engine test-math test-blit1 test-blit2 test-blit3 test-blit4 test-blit5
 test:
 	@start=$$(date +%s); \
 	if $(MAKE) --no-print-directory -k -j$(TEST_JOBS) -O $(TESTS); then \

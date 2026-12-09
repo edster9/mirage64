@@ -125,6 +125,10 @@ template <typename F> static bool Walk(const Job& j, const std::vector<uint8_t>&
 }
 
 int main(int argc, char** argv) {
+    // --part N: one part only (make test runs them side by side): 1 random jobs, instant
+    // memory; 2 the same, STRESS; 3 MAZE3D/MAZE3DB; 4 SPIN3DM/SPIN3DB; 5 ARENA. None: all.
+    int part = 0;
+    for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--part") part = std::atoi(argv[i + 1]);
     Machine m(argc, argv);
     m.Reset();
     m.RunUntilReady();                  // (until BASIC says READY.)
@@ -237,6 +241,7 @@ int main(int argc, char** argv) {
 
     std::printf("The blitter at $D800\n");
     for (int pass = 0; pass < 2; ++pass) {
+        if (part != 0 && part != pass + 1) continue;
         const bool stress = pass == 1;
         m.SetVramStress(stress);
         int jobs = 0, fills = 0, copies = 0, trans = 0, lines = 0, spans = 0, vsrc = 0, t4 = 0, sw4 = 0;
@@ -321,6 +326,7 @@ int main(int argc, char** argv) {
                           std::to_string(bytes) + " bytes: video memory exactly as the model's, registers read back");
     }
 
+    if (part == 0 || part == 3) {
     // ---- MAZE3D and MAZE3DB: the same first picture --------------------------------
     std::printf("MAZE3D (the CPU draws) and MAZE3DB (the blitter draws)\n");
     m.SetVramStress(false);
@@ -373,6 +379,9 @@ int main(int argc, char** argv) {
         Check(frame_clocks[1] < frame_clocks[0], line);
     }
 
+    }   // (part 3)
+
+    if (part == 0 || part == 4) {
     // ---- SPIN3DM and SPIN3DB: the same first picture, wireframe and solid -------------
     // (both multiply on the math unit; SPIN3DB's lines, faces and wiped boxes are blitter jobs)
     std::printf("SPIN3DM (the CPU draws) and SPIN3DB (the blitter draws)\n");
@@ -450,9 +459,11 @@ int main(int argc, char** argv) {
         Check(diff == 0, line);
     }
 
+    }   // (part 4)
+
     // ---- ARENA: the stage 3 mini game runs (its picture is random: it must keep drawing) --
+    if (part == 0 || part == 5) {
     std::printf("ARENA (4-bit BOBs from video memory: see-through, mirrored, stretched)\n");
-    {
         const std::vector<uint8_t> prg = ReadFile("build/demos/arena.prg");
         if (prg.size() < 3) {
             Check(false, "load build/demos/arena.prg");

@@ -226,10 +226,22 @@ int main(int argc, char** argv) {
     std::printf("The graphics BASIC (GBASIC.PRG: installed with SYS 32765)\n");
     LoadPrg(m, "build/engine/gbasic.prg");
     std::string said;
+    // type a line; run until BASIC says READY. (a program line: until its echo has gone
+    // quiet), at most `ms`
     auto type = [&](const std::string& line, int ms = 60) {
         m.Serial().Send(line + "\r");
-        m.Run(kMs * uint64_t(ms));
-        said += m.Serial().TakeReceived();
+        const bool program_line = !line.empty() && line[0] >= '0' && line[0] <= '9';
+        std::string here;
+        int quiet = 0;
+        for (int t = 0; t < ms; t += 5) {
+            m.Run(kMs * 5);
+            const std::string more = m.Serial().TakeReceived();
+            here += more;
+            quiet = more.empty() ? quiet + 5 : 0;
+            if (quiet >= 15 && !m.Serial().Queued() &&
+                (here.find("READY.") != std::string::npos || (program_line && here.size() > line.size()))) break;
+        }
+        said += here;
     };
     said.clear();
     type("SYS 32765", 300);

@@ -174,8 +174,13 @@ int main(int argc, char** argv) {
     // ---- Back to BASIC ---------------------------------------------------------------------
     std::printf("SELECT: back to BASIC\n");
     Hold(m, SELECT, 100);
-    Hold(m, 0, 1500);
-    const std::string heard = m.Serial().TakeReceived();
+    std::string heard;
+    for (int t = 0; t < 1500 && heard.find("READY.") == std::string::npos; t += 50) {   // (until READY.)
+        Hold(m, 0, 50);
+        heard += m.Serial().TakeReceived();
+    }
+    Hold(m, 0, 50);
+    heard += m.Serial().TakeReceived();
     Check(heard.find("READY.") != std::string::npos && r->system_top__DOT__video__DOT__spr_ctrl == 0 &&
               r->system_top__DOT__video__DOT__l_config[0] == 0 && r->system_top__DOT__video__DOT__ien == 0 &&
               (m.Peek(0x0314) | m.Peek(0x0315) << 8) == cinv0 && m.Peek(0xD418) == 0,

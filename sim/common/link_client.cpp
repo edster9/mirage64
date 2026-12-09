@@ -143,12 +143,12 @@ bool LinkClient::Call(uint16_t addr, uint8_t a, uint8_t x, uint8_t y, Regs* out)
     return Fail("the call didn't go through (status " + std::to_string(status) + ")");
 }
 
-bool LinkClient::Hello(int tries) {
+bool LinkClient::Hello(int tries, int first_ms) {
     for (int i = 0; i < tries; ++i) {
         if (i) { ++retries; Drain(t_); }
         std::vector<uint8_t> answer;
         uint8_t status = 0;
-        if (Transact('R', mlink::kSysId, {1}, &answer, &status, nullptr, nullptr, 0, i == 0 ? 5000 : 2000) &&
+        if (Transact('R', mlink::kSysId, {1}, &answer, &status, nullptr, nullptr, 0, i == 0 ? first_ms : 2000) &&
             status == 0 && answer.size() == 1) {
             if (answer[0] == 0x64) { error_.clear(); return true; }
             return Fail("that isn't a Mirage 64 (ID $" + std::to_string(answer[0]) + ")");
