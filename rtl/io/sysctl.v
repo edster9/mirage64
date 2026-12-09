@@ -20,13 +20,20 @@
 //                         $A000-$BFFF shows: 0 = the ordinary RAM there, 1..255 =
 //                         the banked RAM (Phase 11). Reads see it with the BASIC
 //                         ROM off; writes always go to it. Reset: 0.
+//   $D606  BUILD     R    what built this machine: 0 = the simulator, 1 = the board
+//                         (open-source tools), 2 = the board (Gowin's tools)
+//   $D607  CLOCK     R    the master clock in units of 100 kHz: 252 = 25.2 MHz (the
+//                         simulator's 25.175, rounded), 250 = 25.0 (the board)
+//                         (both: Day 8, so a program, or a person, can tell builds apart)
 // (The rest of the page mirrors these registers: only addr[2:0] is decoded.)
 // ============================================================================
 
 `default_nettype none
 
 module sysctl #(
-    parameter [1:0] RESET_SPEED = 2'd0     // SPEED after reset
+    parameter [1:0] RESET_SPEED = 2'd0,    // SPEED after reset
+    parameter [7:0] BUILD = 8'd0,          // the BUILD register's value (system_top.v)
+    parameter integer CLK_HZ = 25_175_000  // the master clock: the CLOCK register
 ) (
     input  wire       clk,
     input  wire       reset,
@@ -55,11 +62,12 @@ module sysctl #(
                 3'd1: speed <= din[1:0];
                 3'd4: bank  <= {din[7], 5'd0, din[1:0]};
                 3'd5: ram_bank <= din;
-                default: ;                    // switches and ID are read-only
+                default: ;                    // switches, ID, BUILD and CLOCK are read-only
             endcase
         end
     end
 
+    localparam integer CLOCK_100K = (CLK_HZ + 50_000) / 100_000;
     always @(posedge clk) begin
         if (en) case (addr)
             3'd0: dout <= leds;
@@ -68,7 +76,8 @@ module sysctl #(
             3'd3: dout <= 8'h64;
             3'd4: dout <= bank;
             3'd5: dout <= ram_bank;
-            default: dout <= 8'h00;
+            3'd6: dout <= BUILD;
+            default: dout <= CLOCK_100K[7:0];
         endcase
     end
 

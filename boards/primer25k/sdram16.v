@@ -9,7 +9,7 @@
 //                      the answers come back in order, any number of clocks later)
 //   the banked RAM    (xm_*: 2 MB; one access at a time, the CPU waits for xm_ack)
 //
-// The computer runs at 25.2 MHz; this controller at 50.4 MHz (2x, from the same
+// The computer runs at 25.0 MHz; this controller at 50.0 MHz (2x, from the same
 // PLL), so it can serve two requests per computer clock. Between the two clocks:
 // queues (async_fifo.v): requests in, answers out, IN ORDER.
 //
@@ -25,7 +25,7 @@
 //   video memory: words 8M .. 8M+64K  (vm_addr / 2)
 // A byte write writes its half of the word only: DQM masks the other byte.
 //
-// Timings (W9825G6KH-6) at 50.4 MHz = 19.84 ns a clock: tRCD, tRP 1 clock;
+// Timings (W9825G6KH-6) at 50.0 MHz = 20 ns a clock: tRCD, tRP 1 clock;
 // tRAS 3; tRC 4; tWR 2; tRFC 4; tMRD 2. CAS latency 2, bursts of 1.
 // sdram_clk is our clock INVERTED: the chip reads each command half a clock
 // after we change it (a safe margin both ways), and its data comes 2 clocks
@@ -44,8 +44,8 @@ module sdram16 #(
     parameter integer CAPTURE        = 3,      // clocks from READ to taking the data
     parameter         INVERT_CLK     = 1       // 1: sdram_clk = ~clk2 (see above)
 ) (
-    input  wire        clk,                    // the computer: 25.2 MHz
-    input  wire        clk2,                   // this controller: 50.4 MHz
+    input  wire        clk,                    // the computer: 25.0 MHz
+    input  wire        clk2,                   // this controller: 50.0 MHz
     input  wire        reset,                  // (on clk)
 
     // the video memory (on clk)

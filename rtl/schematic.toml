@@ -203,7 +203,7 @@ top    = ["rx", "tx", "rts_n"]
 left   = ["clk", "reset", "en", "we", "re", "re_addr"]
 activity = "src:3"
 click = "window:Serial terminal"
-info = """UART: 115200 baud, 8N1, 256-byte receive and transmit buffers,
+info = """UART: 115200 baud, 8N1, a 256-byte receive and a 16-byte transmit buffer,
 RTS flow control, and a Ctrl+C flag. The console of the monitor and BASIC."""
 
 [chip.keyboard]
@@ -233,7 +233,8 @@ left   = ["clk", "reset", "en", "we"]
 right  = ["speed", "bank", "ram_bank"]
 activity = "src:2"
 info = """System registers: the 8 LEDs, the CPU speed, the board switches, a machine ID,
-and BANK ($D604): switch the BASIC / kernel ROM off (RAM instead), PAL/NTSC C64 clock."""
+BANK ($D604): switch the BASIC / kernel ROM off (RAM instead), PAL/NTSC C64 clock,
+RAMBANK ($D605), and what built this machine: BUILD ($D606) and its CLOCK ($D607, 100 kHz units)."""
 
 [chip.spi]
 title    = "SPI (SD CARD)"
@@ -348,7 +349,7 @@ subtitle = "25.175 MHz · reset button"
 at = [-46, 8]
 w  = 16
 right = ["clk", "reset"]
-info = """The master clock (the VGA pixel clock, 25.175 MHz) and the reset button."""
+info = """The master clock (the VGA pixel clock, 25.175 MHz; the real board runs 25.0) and the reset button."""
 
 [connector.serial]
 title    = "SERIAL"

@@ -83,6 +83,12 @@ static void TestBasic(int argc, char** argv) {
            "TAB() (needs CONFIG_NULL: it resets BASIC's column counter at each line end)");
     Expect(Type(m, "print \"Lower\"; len(\"abc\")"), "PRINT \"Lower\"; LEN(\"abc\")\nLower 3 \n\nREADY.\n",
            "lowercase: uppercased, except inside quotes");
+    // The machine says who built it and its clock (sysctl $D603 ID, $D606 BUILD, $D607 CLOCK):
+    // the simulator: ID $64 = 100, BUILD 0, CLOCK 252 (25.175 MHz in units of 100 kHz)
+    // (three PEEKs take BASIC longer than Type's 20 ms of quiet at the power-on speed)
+    m.Serial().Send("PRINT PEEK(54787);PEEK(54790);PEEK(54791)\r");
+    Expect(RunUntilQuiet(m, 200), "PRINT PEEK(54787);PEEK(54790);PEEK(54791)\n 100  0  252 \n\nREADY.\n",
+           "ID, BUILD and CLOCK registers");
 
     Type(m, "10 FOR I=1 TO 3");
     Type(m, "20 PRINT I;I*I");

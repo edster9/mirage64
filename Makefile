@@ -888,7 +888,7 @@ $(BOARD_BUILD)/blink%.fs: $(BOARD)/blink.v $(BOARD)/dock.cst | check-env
 $(BOARD_BUILD)/serial.fs: $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi_encode.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/async_fifo.v $(BOARD)/sdram16.v $(BOARD)/serial_top.v $(BOARD)/serial.cst $(SW_BUILD)/rom.hex | check-env
 	@mkdir -p $(BOARD_BUILD)
 	yosys -q -l $(BOARD_BUILD)/serial.yosys.log -p "read_verilog $(RTL) $(BOARD)/clock.v $(BOARD)/hdmi_encode.v $(BOARD)/hdmi.v $(BOARD)/usb_keyboard.v $(USB_HOST) $(BOARD)/async_fifo.v $(BOARD)/sdram16.v $(BOARD)/serial_top.v; rename ALU cpu6502_alu; chtype -map ALU cpu6502_alu cpu; synth_gowin -family gw5a -nolutram -top primer25k_serial -json $(BOARD_BUILD)/serial.json"
-	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --vopt i2c_as_gpio --freq 25.2 -l $(BOARD_BUILD)/serial.pnr.log
+	$(PNR_BOARD) --json $(BOARD_BUILD)/serial.json --write $(BOARD_BUILD)/serial.routed.json --vopt cst=$(BOARD)/serial.cst --vopt i2c_as_gpio --freq 25.0 -l $(BOARD_BUILD)/serial.pnr.log
 	gowin_pack -d $(PNR_FAMILY) --i2c_as_gpio -o $@ $(BOARD_BUILD)/serial.routed.json 2>/dev/null
 	@grep -E "LUT4:|BSRAM:" $(BOARD_BUILD)/serial.pnr.log | sed 's/^Info: *//'; grep "Max frequency" $(BOARD_BUILD)/serial.pnr.log | tail -1 | sed 's/^Info: *//'
 prog: check-env

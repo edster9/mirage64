@@ -359,8 +359,7 @@ uint8_t PeekVram(const Machine& m, uint32_t addr) {
     addr &= 0x1FFFF;
     if ((addr & 0x1F000) == 0x1E000) return r->system_top__DOT__video__DOT__font_mem[addr & 0xFFF];
     if ((addr & 0x1FE00) == 0x1F800)                 // sprite attributes (inside the chip)
-        return (addr & 4) ? uint8_t(r->system_top__DOT__video__DOT__sprites__DOT__attr_hi[(addr >> 3) & 63] >> (8 * (addr & 3)))
-                          : uint8_t(r->system_top__DOT__video__DOT__sprites__DOT__attr_lo[(addr >> 3) & 63] >> (8 * (addr & 3)));
+        return uint8_t(r->system_top__DOT__video__DOT__sprites__DOT__attr[(addr >> 2) & 127] >> (8 * (addr & 3)));
     if ((addr & 0x1FE00) == 0x1F000)
         return (addr & 1) ? uint8_t(r->system_top__DOT__video__DOT__pal[(addr >> 1) & 0xFF] >> 9)
                           : uint8_t(r->system_top__DOT__video__DOT__pal[(addr >> 1) & 0xFF]);
@@ -428,8 +427,8 @@ UartView ReadUart(const Machine& m) {
                    tw = r->system_top__DOT__uart__DOT__tx_fifo__DOT__wptr,
                    tr = r->system_top__DOT__uart__DOT__tx_fifo__DOT__rptr;
     u.rx_waiting = int((rw - rr) & 0x1FF);
-    u.tx_waiting = int((tw - tr) & 0x1FF);
-    u.rx_front = u.rx_waiting ? r->system_top__DOT__uart__DOT__rx_fifo__DOT__mem[rr & 0xFF]
+    u.tx_waiting = int((tw - tr) & 0x1F);              // (a 16-byte FIFO: 5-bit pointers)
+    u.rx_front = u.rx_waiting ? r->system_top__DOT__uart__DOT__rx_fifo__DOT__g_block__DOT__mem[rr & 0xFF]
                               : r->system_top__DOT__uart__DOT__rx_fifo__DOT__dout;
     return u;
 }

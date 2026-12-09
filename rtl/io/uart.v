@@ -22,8 +22,8 @@
 // unmodified). This wrapper adds what a computer needs around them:
 //
 //   - CPU registers, so the 6502 can read and write bytes
-//   - two 256-byte FIFOs, so bytes can arrive while the CPU is busy, and the
-//     CPU can queue text faster than the wire sends it
+//   - FIFOs, so bytes can arrive while the CPU is busy (256 bytes), and the
+//     CPU can queue text faster than the wire sends it (16 bytes)
 //   - an input synchronizer (see below)
 //   - a clean idle-high TX line, even in reset
 //   - hardware flow control (RTS), added in Phase 4: see "rts_n" below
@@ -63,7 +63,9 @@
 
 module uart #(
     parameter integer CLKS_PER_BIT = 219,   // 25.175 MHz / 115200 baud = 218.5
-    parameter integer FIFO_BITS    = 8      // 256-byte FIFOs
+    parameter integer FIFO_BITS    = 8,     // 256-byte receive FIFO (catches a pasted program) ...
+    parameter integer TX_FIFO_BITS = 4      // ... 16-byte transmit FIFO: the wire is the limit anyway
+                                            //     (flip-flops, not an 18 Kbit block RAM: Day 8)
 ) (
     input  wire       clk,
     input  wire       reset,
@@ -168,7 +170,7 @@ module uart #(
     wire       tx_done;           // one-clock pulse: stop bit finished
     wire       tx_serial;
     /* verilator lint_off UNUSEDSIGNAL */
-    wire [FIFO_BITS:0] tx_count;  // not needed on the transmit side
+    wire [TX_FIFO_BITS:0] tx_count;  // not needed on the transmit side
     /* verilator lint_on UNUSEDSIGNAL */
 
     // A tiny state machine feeds the transmitter from the FIFO:
@@ -188,7 +190,7 @@ module uart #(
         endcase
     end
 
-    fifo #(.ADDR_BITS(FIFO_BITS)) tx_fifo (
+    fifo #(.ADDR_BITS(TX_FIFO_BITS)) tx_fifo (
         .clk   (clk),
         .reset (reset),
         .wr    (we & (addr == 1'b0)),

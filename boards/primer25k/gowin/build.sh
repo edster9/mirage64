@@ -15,6 +15,7 @@
 #   - Arlet's ALU module is renamed cpu6502_alu (ALU is a Gowin primitive's name;
 #     the open-source flow renames it too)
 #   - `SYNTHESIS is defined where the sources test it (vram.v, mul12.v)
+#   - the BUILD register ($D606) says 2: built by Gowin's tools
 #   - the ROM, font, palette and USB-host images are copied next to them (same
 #     paths)
 #   - the palette is laid out the plain way (see below)
@@ -23,7 +24,8 @@
 set -euo pipefail
 GW_SH=${GW_SH:-/mnt/c/Gowin/Gowin_V1.9.12.04_x64/IDE/bin/gw_sh.exe}
 WIN_DIR=${WIN_DIR:-/mnt/c/temp/mirage64-gowin}
-FAST_MUL=${FAST_MUL:-0}
+FAST_MUL=${FAST_MUL:-0}          # 1: the math unit multiplies on the DSP blocks (Gowin can place them)
+# USB_ROM_LOGIC=0: the USB ROM in a block RAM, as in the open-source build (for comparisons)
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 
@@ -42,17 +44,18 @@ for f in "${FILES[@]}"; do
     case "$n" in
         vram.v|mul12.v) sed -i '1i `define SYNTHESIS' "$WIN_DIR/src/$n";;
         mathu.v) sed -i "s/parameter FAST_MUL = 0/parameter FAST_MUL = $FAST_MUL/" "$WIN_DIR/src/$n";;
-        usb_keyboard.v) sed -i 's/^\(\s*\)reg \[3:0\] mem \[0:535\];/\1(* syn_romstyle = "distributed_rom" *) reg [3:0] mem [0:535];/' "$WIN_DIR/src/$n"
-                        grep -q syn_romstyle "$WIN_DIR/src/$n" || { echo "the USB ROM attribute wasn't added"; exit 1; };;
-                        # (the USB host's tiny ROM, 536 x 4 bits: in logic, not the 57th block RAM)
+        usb_keyboard.v) [ "${USB_ROM_LOGIC:-1}" = 1 ] && sed -i 's/^\(\s*\)reg \[3:0\] mem \[0:535\];/\1(* syn_romstyle = "logic" *) reg [3:0] mem [0:535];/' "$WIN_DIR/src/$n"
+                        [ "${USB_ROM_LOGIC:-1}" = 0 ] || grep -q syn_romstyle "$WIN_DIR/src/$n" || { echo "the USB ROM attribute wasn't added"; exit 1; };;
+                        # (the USB host's tiny ROM, 536 x 4 bits: in logic, not a whole block RAM;
+                        #  the open-source placer can't do this one, Gowin's can)
         video.v) sed -i -e 's/reg \[12:0\] pal/reg [15:0] pal/' \
                         -e 's/pal\[op_addr\[8:1\]\]\[12:9\] <= op_wdata\[3:0\]/pal[op_addr[8:1]][15:8] <= {4'"'"'d0, op_wdata[3:0]}/' \
                         -e 's/\[12:9\]/[11:8]/g' "$WIN_DIR/src/$n"     # (the palette's layout: see below)
                  grep -q "reg \[15:0\] pal " "$WIN_DIR/src/$n" && ! grep -q "12:9" "$WIN_DIR/src/$n" \
                      || { echo "the palette layout in video.v wasn't changed"; exit 1; };;
-        clock.v) if [ "${PLL25:-0}" = 1 ]; then      # (experiment: an in-spec PLL, 25.0 MHz)
-                     sed -i -e 's/IDIV_SEL(5)/IDIV_SEL(1)/' -e 's/MDIV_SEL(126)/MDIV_SEL(25)/' \
-                            -e 's/ODIV2_SEL(105)/ODIV2_SEL(104)/' "$WIN_DIR/src/$n"; fi;;
+        serial_top.v) sed -i "s/parameter \[7:0\] BUILD = 8'd1/parameter [7:0] BUILD = 8'd2/" "$WIN_DIR/src/$n"
+                      grep -q "BUILD = 8'd2" "$WIN_DIR/src/$n" || { echo "the BUILD register wasn't set"; exit 1; };;
+                      # (the BUILD register, $D606: 2 = built by Gowin's tools)
     esac
     TCL_FILES+="add_file -type verilog src/$n"$'\n'
 done
@@ -74,7 +77,14 @@ mkdir -p "$WIN_DIR/third_party/usb_hid_host"
 cp third_party/usb_hid_host/usb_hid_host_rom.hex "$WIN_DIR/third_party/usb_hid_host/"   # (the USB host's microcode)
 cat > "$WIN_DIR/src/serial.sdc" <<'EOF'
 create_clock -name clk50 -period 20 [get_ports {clk50}]
+create_generated_clock -name clk     -source [get_ports {clk50}] -master_clock clk50 -divide_by 2                  [get_pins {clocks/pll/CLKOUT0}]
+create_generated_clock -name clk_5x  -source [get_ports {clk50}] -master_clock clk50 -multiply_by 5 -divide_by 2  [get_pins {clocks/pll/CLKOUT1}]
+create_generated_clock -name clk_usb -source [get_ports {clk50}] -master_clock clk50 -multiply_by 25 -divide_by 104 [get_pins {clocks/pll/CLKOUT2}]
+create_generated_clock -name clk_2x  -source [get_ports {clk50}] -master_clock clk50 -multiply_by 1                [get_pins {clocks/pll/CLKOUT3}]
+set_clock_groups -asynchronous -group [get_clocks {clk_usb}] -group [get_clocks {clk clk_5x clk_2x}]
 EOF
+# (the USB keyboard's 12 MHz clock is unrelated to the others: its signals cross
+#  through synchronizers, so the timing check must not compare the two)
 
 cat > "$WIN_DIR/build.tcl" <<EOF
 set_device -name GW5A-25A GW5A-LV25MG121NC1/I0

@@ -28,8 +28,8 @@
 // Z). Where two sprites' pixels overlap and their collision masks share a bit,
 // those bits are collected; at the end of the picture, video.v reports them.
 //
-// The budget: a line has 800 clocks. Going through the 64 sprites costs 2 each;
-// drawing costs about a clock per pixel (+ waiting for video memory, shared with
+// The budget: a line has 800 clocks. Going through the 64 sprites costs 2 each,
+// and 1 more for each sprite that is on the line; drawing costs about a clock per pixel (+ waiting for video memory, shared with
 // the CPU and the layers). Sprites that don't get their turn before the next
 // line starts are simply not drawn on that line: the highest numbers first.
 // ============================================================================
@@ -76,29 +76,28 @@ module sprites #(
     output wire        meeting       // ... in this one, so far (for the interrupt at frame_end)
 );
 
-    // ---- The attributes: 64 x 8 bytes, in two block RAMs ---------------------------
-    // Bytes 0-3 of each sprite in attr_lo, bytes 4-7 in attr_hi: 64 x 32 bits each,
-    // one block RAM each on the FPGA. The CPU writes a byte at a time (the block
-    // RAM's byte lanes); the CPU and the renderer share ONE read port (below,
-    // after the renderer's state): a CPU access wins, the renderer waits a clock.
+    // ---- The attributes: 64 x 8 bytes, in ONE block RAM ------------------------------
+    // 128 words of 32 bits: word 2n = bytes 0-3 of sprite n (image address, X), word
+    // 2n+1 = bytes 4-7 (Y, Z, flips, size, palette). The CPU writes a byte at a time
+    // (the block RAM's byte lanes); the CPU and the renderer share ONE read port
+    // (below, after the renderer's state): a CPU access wins, the renderer waits a
+    // clock. The renderer reads word 2n+1 first: it alone says whether sprite n is
+    // on this line; word 2n only for the sprites that are. (Day 8: this was two
+    // memories, words side by side, read at once: two block RAMs, four with Gowin's
+    // tools, for 4 Kbit. Now 1, for one more clock per sprite drawn.)
     // (no_rw_check: a read and a write of the same word never meet: the renderer
     // waits while the CPU writes, and the CPU's own reads aren't writes.)
-    (* no_rw_check *) reg [31:0] attr_lo [0:63];
-    (* no_rw_check *) reg [31:0] attr_hi [0:63];
+    (* no_rw_check *) reg [31:0] attr [0:127];
     integer i;
-    initial for (i = 0; i < 64; i = i + 1) begin attr_lo[i] = 32'd0; attr_hi[i] = 32'd0; end   // (all off at power-on)
+    initial for (i = 0; i < 128; i = i + 1) attr[i] = 32'd0;   // (all off at power-on)
 
     always @(posedge clk) begin
         if (cpu_we) begin
-            case (cpu_addr[2:0])
-                3'd0: attr_lo[cpu_addr[8:3]][7:0]   <= cpu_wdata;
-                3'd1: attr_lo[cpu_addr[8:3]][15:8]  <= cpu_wdata;
-                3'd2: attr_lo[cpu_addr[8:3]][23:16] <= cpu_wdata;
-                3'd3: attr_lo[cpu_addr[8:3]][31:24] <= cpu_wdata;
-                3'd4: attr_hi[cpu_addr[8:3]][7:0]   <= cpu_wdata;
-                3'd5: attr_hi[cpu_addr[8:3]][15:8]  <= cpu_wdata;
-                3'd6: attr_hi[cpu_addr[8:3]][23:16] <= cpu_wdata;
-                default: attr_hi[cpu_addr[8:3]][31:24] <= cpu_wdata;
+            case (cpu_addr[1:0])
+                2'd0: attr[cpu_addr[8:2]][7:0]   <= cpu_wdata;
+                2'd1: attr[cpu_addr[8:2]][15:8]  <= cpu_wdata;
+                2'd2: attr[cpu_addr[8:2]][23:16] <= cpu_wdata;
+                default: attr[cpu_addr[8:2]][31:24] <= cpu_wdata;
             endcase
         end
     end
@@ -144,24 +143,23 @@ module sprites #(
     /* verilator lint_on UNUSEDSIGNAL */
 
     // ---- Going through the sprites ---------------------------------------------------
-    localparam [1:0] S_IDLE = 2'd0, S_READ = 2'd1, S_CHECK = 2'd2, S_DRAW = 2'd3;
-    reg [1:0]  state;
+    // S_READ: read word 2n+1 -> S_CHECK: on this line? -> S_READ_LO: read word 2n ->
+    // S_SETUP: where its pixels are -> S_DRAW
+    localparam [2:0] S_IDLE = 3'd0, S_READ = 3'd1, S_CHECK = 3'd2, S_DRAW = 3'd3,
+                     S_READ_LO = 3'd4, S_SETUP = 3'd5;
+    reg [2:0]  state;
     reg [6:0]  sidx;                  // the sprite (64 = done)
     // The read port: the CPU's word if it's reading or writing this clock, else
-    // the renderer's sprite. The word arrives the next clock: `a` for the
-    // renderer (in S_CHECK), the addressed byte for the CPU (cpu_rdata).
-    reg [31:0] q_lo, q_hi;
-    reg [2:0]  cpu_lane;
-    wire [5:0] rd_idx = cpu_en ? cpu_addr[8:3] : sidx[5:0];
+    // the renderer's. The word arrives the next clock: `q` for the renderer (in
+    // S_CHECK or S_SETUP), the addressed byte for the CPU (cpu_rdata).
+    reg [31:0] q;
+    reg [1:0]  cpu_lane;
+    wire [6:0] rd_word = cpu_en ? cpu_addr[8:2] : {sidx[5:0], state != S_READ_LO};
     always @(posedge clk) begin
-        q_lo <= attr_lo[rd_idx];
-        q_hi <= attr_hi[rd_idx];
-        if (cpu_en) cpu_lane <= cpu_addr[2:0];
+        q <= attr[rd_word];
+        if (cpu_en) cpu_lane <= cpu_addr[1:0];
     end
-    /* verilator lint_off UNUSEDSIGNAL */
-    wire [63:0] a = {q_hi, q_lo};     // its attributes (unused bits: X/Y above bit 9, +1 bits 6..4)
-    /* verilator lint_on UNUSEDSIGNAL */
-    assign cpu_rdata = a[8 * cpu_lane +: 8];
+    assign cpu_rdata = q[8 * cpu_lane +: 8];
     reg [8:0]  l_line;                // the line, in sprite coordinates
     reg [9:0]  l_last;                // the last pixel across (319 or 639)
 
@@ -205,10 +203,11 @@ module sprites #(
     reg [3:0]  coll;                  // masks that met in this picture
     assign meeting = (coll != 4'd0);
 
-    reg [6:0]  h_px, w_px;            // (temporaries for S_CHECK)
+    reg [6:0]  h_px;                  // (temporaries for S_CHECK, S_SETUP)
     reg [9:0]  dy;
-    reg [5:0]  row;
     reg [2:0]  rb_log;
+    reg [5:0]  row;                   // S_CHECK -> S_SETUP: the sprite's row on this line
+    reg [1:0]  wsel;                  // ... its width (8 << wsel pixels)
 
     // Only on clocks where something can change (speed pass; see layer.v): drawing,
     // the pipeline's last write, a byte arriving, a new line, the picture's end, a reset.
@@ -257,33 +256,40 @@ module sprites #(
 
         // ---- Through the sprites ----------------------------------------------------------
         case (state)
-            S_READ: begin                  // (the word arrives in S_CHECK; a CPU access first)
+            S_READ: begin                  // (word 2n+1 arrives in S_CHECK; a CPU access first)
                 if (!cpu_en) state <= S_CHECK;
             end
             S_CHECK: begin
-                // a = {+7, +6, ... +0}: +0 is bits 7..0
-                h_px   = 7'd8 << a[63:62];
-                w_px   = 7'd8 << a[61:60];
-                dy     = {1'b0, l_line} - {a[41:40], a[39:32]};          // line - Y (wraps)
-                if (a[51:50] != 2'd0 && dy < {3'd0, h_px}) begin
-                    row    = a[49] ? (h_px[5:0] - 6'd1 - dy[5:0]) : dy[5:0];   // flipped upside down?
-                    rb_log = 3'd3 + {1'b0, a[61:60]} - (a[15] ? 3'd0 : 3'd1);     // log2(bytes per row)
-                    d_back <= a[48];
-                    d_addr <= {a[11:8], a[7:0], 5'd0} + ({11'd0, row} << rb_log) +
-                              (a[48] ? ((17'd1 << rb_log) - 17'd1) : 17'd0);
-                    f_left <= 7'd1 << rb_log;
-                    p_left <= w_px;
-                    x      <= {a[25:24], a[23:16]};
-                    bpp8   <= a[15];
-                    pal    <= a[59:56];
-                    mask   <= a[55:52];
-                    z      <= a[51:50];
-                    sub    <= 1'b0;
-                    state  <= S_DRAW;
+                // q = word 2n+1 = {+7, +6, +5, +4}: +4 is bits 7..0
+                h_px   = 7'd8 << q[31:30];
+                dy     = {1'b0, l_line} - {q[9:8], q[7:0]};             // line - Y (wraps)
+                if (q[19:18] != 2'd0 && dy < {3'd0, h_px}) begin
+                    row    <= q[17] ? (h_px[5:0] - 6'd1 - dy[5:0]) : dy[5:0];   // flipped upside down?
+                    wsel   <= q[29:28];
+                    d_back <= q[16];
+                    pal    <= q[27:24];
+                    mask   <= q[23:20];
+                    z      <= q[19:18];
+                    state  <= S_READ_LO;
                 end else begin
                     sidx  <= sidx + 7'd1;
                     state <= (sidx == 7'd63) ? S_IDLE : S_READ;
                 end
+            end
+            S_READ_LO: begin               // (word 2n arrives in S_SETUP; a CPU access first)
+                if (!cpu_en) state <= S_SETUP;
+            end
+            S_SETUP: begin
+                // q = word 2n = {+3, +2, +1, +0}
+                rb_log = 3'd3 + {1'b0, wsel} - (q[15] ? 3'd0 : 3'd1);     // log2(bytes per row)
+                d_addr <= {q[11:8], q[7:0], 5'd0} + ({11'd0, row} << rb_log) +
+                          (d_back ? ((17'd1 << rb_log) - 17'd1) : 17'd0);
+                f_left <= 7'd1 << rb_log;
+                p_left <= 7'd8 << wsel;
+                x      <= {q[25:24], q[23:16]};
+                bpp8   <= q[15];
+                sub    <= 1'b0;
+                state  <= S_DRAW;
             end
             S_DRAW: begin
                 // done: all pixels drawn (the pipeline's last write finishes on its own)

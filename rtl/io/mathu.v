@@ -98,10 +98,16 @@ module mathu #(
     /* verilator lint_off UNUSEDSIGNAL */
     wire [23:0] p00, p01, p10, p11;     // (only the low bits can be non-zero)
     /* verilator lint_on UNUSEDSIGNAL */
-    mul12 m00 (.a({1'b0, ua[10:0]}),   .b({1'b0, ub[10:0]}),   .p(p00));
-    mul12 m01 (.a({1'b0, ua[10:0]}),   .b({7'd0, ub[15:11]}),  .p(p01));
-    mul12 m10 (.a({7'd0, ua[15:11]}),  .b({1'b0, ub[10:0]}),   .p(p10));
-    mul12 m11 (.a({7'd0, ua[15:11]}),  .b({7'd0, ub[15:11]}),  .p(p11));
+    // (Only built with FAST_MUL: a hardware block's outputs unused, the tools still
+    // keep the block, and the open-source placer can't place these.)
+    generate if (FAST_MUL != 0) begin : g_fast
+        mul12 m00 (.a({1'b0, ua[10:0]}),   .b({1'b0, ub[10:0]}),   .p(p00));
+        mul12 m01 (.a({1'b0, ua[10:0]}),   .b({7'd0, ub[15:11]}),  .p(p01));
+        mul12 m10 (.a({7'd0, ua[15:11]}),  .b({1'b0, ub[10:0]}),   .p(p10));
+        mul12 m11 (.a({7'd0, ua[15:11]}),  .b({7'd0, ub[15:11]}),  .p(p11));
+    end else begin : g_slow
+        assign p00 = 24'd0;  assign p01 = 24'd0;  assign p10 = 24'd0;  assign p11 = 24'd0;
+    end endgenerate
     wire [31:0] fast_p = {10'd0, p00[21:0]} + ({16'd0, p01[15:0]} << 11) + ({16'd0, p10[15:0]} << 11)
                        + ({22'd0, p11[9:0]} << 22);
     wire [31:0] fast_answer = neg_q ? 32'd0 - fast_p : fast_p;

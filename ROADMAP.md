@@ -579,6 +579,29 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   clock parameter). **Decision pending (the user).** The Gowin build runs at 25.0 (below).
 - The dock's USB bridge (BL616) once stopped sending board -> PC (input still worked); only unplugging it fixed it.
 
+### Phase 16c — Day 8: an in-spec clock, a build marker, block RAMs back, Gowin vs open source (2026-12-09)
+- **25.0 MHz** on the board (PLL IDIV 1, MDIV 25: VCO 1250; 25.0 / 125 / 12.02 / 50.0 MHz): in spec. One
+  parameter, `CLK_HZ`, now times everything: the UART divisor (217), the C64 clock (clock_gen: exact, 985,248 /
+  1,022,727 ticks a second at 25.0 and at 25.175, checked), key repeat, HDMI audio CTS (= clock / 1000). The
+  simulator keeps 25.175. `PLL_25_2 = 1` in serial_top.v brings back 25.2 MHz if a monitor refuses 59.5 Hz.
+- **Build marker:** sysctl `BUILD` $D606 (0 simulator, 1 board/open-source, 2 board/Gowin) and `CLOCK` $D607
+  (100 kHz units: 252 simulator, 250 board). make test-serial checks them.
+- **Block RAM 55 -> 51 (open-source build):** sprite attributes in ONE 128 x 32 memory (word 2n+1 first: Y, Z,
+  size decide; word 2n only for sprites on the line: +1 clock per drawn sprite); the keyboard's event queue and
+  the UART's TX FIFO (now 16 bytes; RX stays 256) in flip-flops (`syn_ramstyle = "registers"`: Yosys and Gowin
+  both read it). The USB host ROM in logic made nextpnr fail placement (wide muxes): it stays a block RAM there
+  (Gowin builds it in logic). Also fixed: the math unit's 4 DSP multipliers were instantiated even with
+  FAST_MUL = 0 (their outputs unused, still kept: nextpnr can't place them): now only with FAST_MUL.
+- **Gowin vs open source, the same design** (Gowin also gets clock constraints: generated PLL clocks, USB clock
+  asynchronous): logic slots (LUT + ALU share them) **19,475 (85%) vs 13,514 (59%)**; nextpnr adds ~3,200
+  pass-through LUTs in front of flip-flops, Gowin's synthesis is ~2,200 LUTs smaller (it maps the SID's multiply to
+  3 DSP blocks itself); fmax 34.6 vs 36.9 MHz; BSRAM 51 vs 52. Gowin full (USB ROM in logic, FAST_MUL=1, 7 DSP):
+  14,028 (61%), 51 BSRAM, 36.8 MHz, no negative slack. Feeding Yosys' netlist to Gowin's placer failed (its
+  netlist reader rejects Yosys' DPX9B pins): only whole flows compared.
+- **Blitter room:** ~1,500-2,500 logic cells + 1-3 BSRAM. Open source: ~3,600 slots free (would reach 92-96%:
+  likely unplaceable). Gowin: ~9,000 free. Decision pending (the user): Gowin for the board?
+- make test: all suites pass. NOT yet on the board.
+
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,
   **CC BY 4.0** for the blog; third-party licenses checked (all compatible; README "License").

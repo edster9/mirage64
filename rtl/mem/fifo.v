@@ -21,6 +21,9 @@
 // reader look first and decide later whether to take the byte (see the
 // dummy-read protection in system_top.v). The read is registered, so
 // synthesis can still put `mem` into a block RAM.
+//
+// A small queue (32 bytes or less) is built from flip-flops instead: a block RAM
+// holds 18 Kbit, far too much to spend on 128 bits (Day 8).
 // ============================================================================
 
 `default_nettype none
@@ -39,7 +42,6 @@ module fifo #(
     output wire [ADDR_BITS:0]   count       // bytes waiting, 0 .. 2^ADDR_BITS
 );
 
-    reg [7:0]         mem [0:(1 << ADDR_BITS) - 1];
     reg [ADDR_BITS:0] wptr, rptr;
 
     // Bytes waiting = wptr - rptr (0 .. 2^ADDR_BITS); full when that is 2^ADDR_BITS,
@@ -51,10 +53,21 @@ module fifo #(
     wire do_wr = wr & ~full;
     wire do_rd = rd & ~empty;
 
-    always @(posedge clk) begin
-        if (do_wr) mem[wptr[ADDR_BITS-1:0]] <= din;
-        if (!empty) dout <= mem[rptr[ADDR_BITS-1:0]];   // (empty: dout isn't valid anyway; nothing to read)
-    end
+    // (The same memory twice: only its attribute differs. "registers" is understood
+    // by Yosys and Gowin's tools alike.)
+    generate if (ADDR_BITS <= 5) begin : g_small
+        (* syn_ramstyle = "registers" *) reg [7:0] mem [0:(1 << ADDR_BITS) - 1];
+        always @(posedge clk) begin
+            if (do_wr) mem[wptr[ADDR_BITS-1:0]] <= din;
+            if (!empty) dout <= mem[rptr[ADDR_BITS-1:0]];   // (empty: dout isn't valid anyway)
+        end
+    end else begin : g_block
+        reg [7:0] mem [0:(1 << ADDR_BITS) - 1];
+        always @(posedge clk) begin
+            if (do_wr) mem[wptr[ADDR_BITS-1:0]] <= din;
+            if (!empty) dout <= mem[rptr[ADDR_BITS-1:0]];   // (empty: dout isn't valid anyway; nothing to read)
+        end
+    end endgenerate
 
     always @(posedge clk) begin
         if (reset) begin

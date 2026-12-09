@@ -9,7 +9,7 @@
 //   channel 0: blue  (and, while DE is 0, the two syncs)
 //   channel 1: green
 //   channel 2: red
-//   clock:     the pixel clock, 25.2 MHz
+//   clock:     the pixel clock, 25.0 MHz
 //
 // Each pixel's 8-bit color becomes a 10-bit TMDS code ("transition-minimized
 // differential signaling"): the code is chosen to (1) change the wire as few
@@ -17,8 +17,8 @@
 // the cable's receiver needs). In the blanking, four special codes carry the
 // syncs instead.
 //
-// 10 bits per pixel at 25.2 MHz = 252 million bits a second on each pair. A
-// 126 MHz clock (5 x 25.2, from the same PLL: clock.v) moves them: every 5 of
+// 10 bits per pixel at 25.0 MHz = 250 million bits a second on each pair. A
+// 125 MHz clock (5 x 25.0, from the same PLL: clock.v) moves them: every 5 of
 // its ticks a shift register takes the pixel's 10 bits, and every tick an ODDR
 // (the pin's "double data rate" output register) sends two of them, one on each
 // edge, least significant first.
@@ -34,9 +34,11 @@
 `default_nettype none
 
 // ---- The whole output: 3 encoders, 4 serializers, 4 wire pairs ----------------
-module hdmi_out (
-    input  wire       clk,        // the pixel clock, 25.2 MHz
-    input  wire       clk_5x,     // 126 MHz, from the same PLL
+module hdmi_out #(
+    parameter [19:0] CTS_ACR = 20'd25000        // the pixel clock / 1000 (hdmi_encode.v)
+) (
+    input  wire       clk,        // the pixel clock, 25.0 MHz
+    input  wire       clk_5x,     // 125 MHz, from the same PLL
     input  wire       reset,
     input  wire [3:0] r, g, b,    // the Mirage 64's colors
     input  wire       hsync_n, vsync_n, de,
@@ -48,7 +50,7 @@ module hdmi_out (
     // The 10-bit words: the picture, the syncs, and the data islands with the
     // sound (hdmi_encode.v). 4-bit colors become 8 there by repeating the bits.
     wire [9:0] q_b, q_g, q_r;
-    hdmi_encode enc (
+    hdmi_encode #(.CTS_ACR(CTS_ACR)) enc (
         .clk(clk), .reset(reset), .r(r), .g(g), .b(b), .hsync_n(hsync_n), .vsync_n(vsync_n), .de(de),
         .audio_sample(audio_sample), .audio_valid(audio_valid), .q0(q_b), .q1(q_g), .q2(q_r)
     );
@@ -60,7 +62,7 @@ module hdmi_out (
     assign words[2] = q_r;
     assign words[3] = 10'b0000011111;
 
-    // Into the 126 MHz world. `phase` flips with every pixel; the fast side
+    // Into the 125 MHz world. `phase` flips with every pixel; the fast side
     // sees the flip one tick later, when the new words have settled, and loads
     // them. (Both clocks come from one PLL, so they keep step.)
     reg phase = 1'b0;

@@ -27,7 +27,11 @@
 
 `default_nettype none
 
-module primer25k_serial (
+module primer25k_serial #(
+    parameter PLL_25_2 = 0,                                     // 1 = the old 25.2 MHz clock (clock.v)
+    parameter integer CLK_HZ = PLL_25_2 ? 25_200_000 : 25_000_000,
+    parameter [7:0] BUILD = 8'd1                                // the BUILD register: 1 = open-source tools
+) (
     input  wire clk50,
     input  wire btn_reset,
     input  wire uart_rx,
@@ -57,7 +61,7 @@ module primer25k_serial (
     input  wire [1:0] pad_dat,
 
     // Sipeed's SDRAM module on the 2x20 header: the video memory (128 KB) and the banked
-    // RAM (2 MB), through sdram16.v at 50.4 MHz
+    // RAM (2 MB), through sdram16.v at 50.0 MHz
     output wire        sdram_clk,
     output wire        sdram_cs_n,
     output wire        sdram_ras_n,
@@ -76,7 +80,7 @@ module primer25k_serial (
     wire [16:0] vm_addr;
     wire [7:0]  vm_wdata, vm_rdata;
     wire clk, clk_5x, clk_usb, clk_2x, reset;
-    primer25k_clock clocks (.clk50(clk50), .btn_reset(btn_reset), .clk(clk), .clk_5x(clk_5x), .clk_usb(clk_usb),
+    primer25k_clock #(.PLL_25_2(PLL_25_2)) clocks (.clk50(clk50), .btn_reset(btn_reset), .clk(clk), .clk_5x(clk_5x), .clk_usb(clk_usb),
                             .clk_2x(clk_2x), .reset(reset));
     wire       key_valid, key_down, usb_report;
     wire [1:0] usb_type;
@@ -87,6 +91,7 @@ module primer25k_serial (
     wire        audio_valid;
 
     system_top #(
+        .CLK_HZ(CLK_HZ), .BUILD(BUILD),     // the clock (serial, sound, key repeat) and who built it
         .VRAM_EXTERNAL(1), .VRAM_BITS(1),   // the video memory: on the SDRAM module
         .HAS_SOUND(1),                      // the sound chip: out over HDMI (hdmi_encode.v)
         .HAS_SPRITES(1), .HAS_LAYER0(1), .HAS_PADS(1)
@@ -121,7 +126,7 @@ module primer25k_serial (
     );
 
     // The picture, out over HDMI
-    hdmi_out hdmi (
+    hdmi_out #(.CTS_ACR(CLK_HZ / 1000)) hdmi (
         .clk(clk), .clk_5x(clk_5x), .reset(reset),
         .r(vr), .g(vg), .b(vb), .hsync_n(hs_n), .vsync_n(vs_n), .de(de),
         .audio_sample(audio_sample), .audio_valid(audio_valid),

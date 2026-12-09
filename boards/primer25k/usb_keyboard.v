@@ -18,7 +18,7 @@
 //   modifiers: each bit that changed   -> key 224 + bit, down or up
 //   keys:      in the old report only  -> up;   in the new one only -> down
 //
-// A report crosses from the 12 MHz clock to the computer's 25.2 MHz clock as a
+// A report crosses from the 12 MHz clock to the computer's 25.0 MHz clock as a
 // snapshot plus a "new snapshot" flag that flips; the snapshot sits still for
 // milliseconds, long after the flag's flip has been seen.
 // ============================================================================
@@ -26,7 +26,7 @@
 `default_nettype none
 
 module usb_keyboard (
-    input  wire       clk,          // the computer's clock, 25.2 MHz
+    input  wire       clk,          // the computer's clock, 25.0 MHz
     input  wire       reset,
     input  wire       clk_usb,      // 12 MHz
     inout  wire       usb_dp,
@@ -72,7 +72,7 @@ module usb_keyboard (
         end
     end
 
-    // ---- The computer's side, at 25.2 MHz ----------------------------------------------
+    // ---- The computer's side, at 25.0 MHz ----------------------------------------------
     reg f1 = 1'b0, f2 = 1'b0, seen = 1'b0;  // the flag, brought over (2 flip-flops)
     reg [39:0] cur, prev;
     reg [3:0]  step;                        // 0-7 modifiers, 8-11 old keys, 12-15 new keys
@@ -137,6 +137,9 @@ module usb_hid_host_rom (clk, adr, data);
     input [13:0] adr;
     output [3:0] data;
     reg [3:0] data;
+    // (536 x 4 bits in a whole 18 Kbit block RAM. Built from logic instead, the
+    // open-source placer can't place the design (its wide multiplexers, Day 8);
+    // Gowin's tools can: the Gowin build adds syn_romstyle = "logic" here.)
     reg [3:0] mem [0:535];
     initial $readmemh("third_party/usb_hid_host/usb_hid_host_rom.hex", mem);
     always @(posedge clk) data <= mem[adr];

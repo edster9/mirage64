@@ -31,8 +31,10 @@
 
 `default_nettype none
 
-module clock_gen (
-    input  wire       clk,       // 25.175 MHz master clock
+module clock_gen #(
+    parameter integer CLK_HZ = 25_175_000   // the master clock (system_top.v)
+) (
+    input  wire       clk,       // the master clock
     input  wire       reset,
     input  wire [1:0] speed,     // from sysctl's SPEED register ($D601)
     input  wire       ntsc,      // sysctl BANK bit 7: the C64 clock is NTSC
@@ -60,9 +62,12 @@ module clock_gen (
     assign led = counter[23];
 
     // The C64 clock (see above). Done cheaply: a small counter counts each period
-    // of 25 (or 26) master clocks; the fraction is only added up once per tick,
-    // to choose the next period's length. (PAL: 25,175,000 / 985,248 = 25.552:
-    // 25 clocks + 543,800/985,248 of one.)
+    // of P or P+1 master clocks; the fraction is only added up once per tick, to
+    // choose the next period's length. (PAL at 25.175 MHz: 25,175,000 / 985,248 =
+    // 25.552: 25 clocks + 543,800/985,248 of one. At 25.0 MHz: 25 + 368,800/985,248.)
+    localparam integer PAL_HZ = 985_248, NTSC_HZ = 1_022_727;
+    localparam integer PAL_P  = CLK_HZ / PAL_HZ,  PAL_F  = CLK_HZ % PAL_HZ;
+    localparam integer NTSC_P = CLK_HZ / NTSC_HZ, NTSC_F = CLK_HZ % NTSC_HZ;
     reg  [4:0]  c64_cnt;
     reg  [19:0] c64_frac;
     reg  [20:0] frac_next;
@@ -76,13 +81,13 @@ module clock_gen (
             c64_tick <= 1'b0;
         end else begin
             c64_tick  <= 1'b1;
-            frac_next = {1'b0, c64_frac} + (ntsc ? 21'd629552 : 21'd543800);
-            if (frac_next >= (ntsc ? 21'd1022727 : 21'd985248)) begin
-                c64_frac <= frac_next[19:0] - (ntsc ? 20'd1022727 : 20'd985248);
-                c64_cnt  <= ntsc ? 5'd24 : 5'd25;           // the longer period
+            frac_next = {1'b0, c64_frac} + (ntsc ? NTSC_F[20:0] : PAL_F[20:0]);
+            if (frac_next >= (ntsc ? NTSC_HZ[20:0] : PAL_HZ[20:0])) begin
+                c64_frac <= frac_next[19:0] - (ntsc ? NTSC_HZ[19:0] : PAL_HZ[19:0]);
+                c64_cnt  <= ntsc ? NTSC_P[4:0] : PAL_P[4:0];                  // the longer period
             end else begin
                 c64_frac <= frac_next[19:0];
-                c64_cnt  <= ntsc ? 5'd23 : 5'd24;
+                c64_cnt  <= ntsc ? NTSC_P[4:0] - 5'd1 : PAL_P[4:0] - 5'd1;
             end
         end
     end

@@ -121,7 +121,9 @@ module keyboard #(
     wire       push      = key_valid | repeat_fire;
     wire [17:0] push_data = key_valid ? {1'b0, key_down, mods, key_code} : {1'b1, 1'b1, mods, last_key};
 
-    reg [17:0] fifo [0:15];
+    // (288 bits: flip-flops, not a block RAM of 18 Kbit: "registers" for both Yosys
+    // and Gowin's tools. Day 8, winning block RAMs back.)
+    (* syn_ramstyle = "registers" *) reg [17:0] fifo [0:15];
     reg [4:0] wptr, rptr;
     wire      empty = (wptr == rptr);
     wire      full  = (wptr == {~rptr[4], rptr[3:0]});

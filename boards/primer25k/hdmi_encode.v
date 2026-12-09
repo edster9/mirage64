@@ -29,11 +29,12 @@
 //           N and CTS, from which the receiver rebuilds the 48 kHz clock),
 //           otherwise a null packet
 //
-// The sound chip makes 16-bit mono samples, 48,000 a second of ITS clock, which
-// is the system clock x 48000 / 25,175,000. So with N = 6144 the "cycle time
-// stamp" CTS = 6144 x clock / (128 x rate) = 25175 whatever the clock is (on the
-// board 25.2 MHz: then the true rate is 48,048 Hz, and that is what the receiver
-// rebuilds; a CTS of 25200 would make it play 0.1% slow and overflow).
+// The sound chip makes 16-bit mono samples, 48,000 a second of its C64 clock,
+// which clock_gen makes from the system clock knowing its frequency (CLK_HZ). So
+// with N = 6144 the "cycle time stamp" CTS = 6144 x clock / (128 x 48000) =
+// clock / 1000: 25000 at 25.0 MHz (the board's top sets it). It must match the
+// clock the samples are really made from: when the board ran 25.2 MHz with the
+// C64 clock computed for 25.175, the true rate was 48,048 Hz and CTS 25175.
 //
 // Packet layouts, the TERC4 table, guard bands, preambles: HDMI 1.4, checked
 // against hdl-util/hdmi (MIT OR Apache-2.0), an HDMI core proven on real TVs.
@@ -43,7 +44,7 @@
 
 module hdmi_encode #(
     parameter [19:0] N_ACR   = 20'd6144,
-    parameter [19:0] CTS_ACR = 20'd25175
+    parameter [19:0] CTS_ACR = 20'd25175        // system clock / 1000 (see above)
 ) (
     input  wire        clk,             // the pixel clock
     input  wire        reset,

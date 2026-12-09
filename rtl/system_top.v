@@ -55,6 +55,14 @@ module system_top #(
     parameter         VRAM_EXTERNAL = 0,                  // 1: the video memory is on the memory module (vm_*)
     parameter RAM_FILE = "",                  // optional RAM contents at power-on (test builds)
     parameter [1:0] RESET_SPEED = 2'd0,       // CPU speed after reset (0 = 3.15 MHz; tests use 3)
+    // The master clock's frequency. Everything timed in seconds is computed from it:
+    // the serial port's bit time, the C64 clock (sound, timer), the key repeat. The
+    // simulator runs the VGA pixel clock, 25.175 MHz; the board 25.0 (its PLL can't
+    // make 25.175 or 25.2 within spec from its 50 MHz crystal: boards/primer25k/clock.v).
+    parameter integer CLK_HZ = 25_175_000,
+    // What built this machine (sysctl's BUILD register, $D606): 0 = the simulator,
+    // 1 = the board, open-source tools (Yosys + nextpnr), 2 = the board, Gowin's tools
+    parameter [7:0] BUILD = 8'd0,
     // Build profiles (simulation speed): chips that aren't essential can be left
     // out of a simulation build (`make run PROFILE=lean`, or NO="sound sprites").
     // 0 = the chip is still there (its registers, its pins) but does nothing, and
@@ -65,7 +73,7 @@ module system_top #(
     parameter HAS_PADS    = 1,                // the gamepad controller: no pads answer
     parameter HAS_MATH    = 1                 // the math unit ($D300): multiply, divide
 ) (
-    input  wire       clk,        // master clock: 25.175 MHz (the VGA pixel clock)
+    input  wire       clk,        // master clock: CLK_HZ (25.175 MHz in the simulator, the VGA pixel clock)
     input  wire       reset,      // active-high: while 1, the board is held in reset
     input  wire [2:0] sw,         // 3 board switches (test pattern; readable by the CPU)
 
@@ -167,7 +175,7 @@ module system_top #(
     // ========================================================================
     // Clock generator: CPU clock enable + heartbeat LED
     // ========================================================================
-    clock_gen clock_gen (
+    clock_gen #(.CLK_HZ(CLK_HZ)) clock_gen (
         .clk    (clk),
         .reset  (sys_reset),
         .speed    (cpu_speed),
@@ -300,8 +308,8 @@ module system_top #(
     // ========================================================================
     // I/O chips
     // ========================================================================
-    // System registers at $D600: LEDs, CPU speed, switches, machine ID
-    sysctl #(.RESET_SPEED(RESET_SPEED)) sysctl (
+    // System registers at $D600: LEDs, CPU speed, switches, machine ID, build, clock
+    sysctl #(.RESET_SPEED(RESET_SPEED), .BUILD(BUILD), .CLK_HZ(CLK_HZ)) sysctl (
         .clk      (clk),
         .reset    (sys_reset),
         .en       (cpu_ce),
@@ -317,7 +325,7 @@ module system_top #(
     );
 
     // Serial port at $D100
-    uart uart (
+    uart #(.CLKS_PER_BIT((CLK_HZ + 57_600) / 115_200)) uart (   // (115200 baud, rounded)
         .clk     (clk),
         .reset   (sys_reset),
         .en      (cpu_ce),
@@ -333,7 +341,7 @@ module system_top #(
     );
 
     // Keyboard controller at $D200
-    keyboard keyboard (
+    keyboard #(.CLK_HZ(CLK_HZ)) keyboard (
         .clk       (clk),
         .reset     (sys_reset),
         .en        (cpu_ce),
