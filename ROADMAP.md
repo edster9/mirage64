@@ -563,6 +563,15 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   bits) freed 4 BSRAM but cost 2,900 LUTs (CLS 98%): rejected. Real savings must come from block RAM layouts:
   the sprite attributes (4 BSRAM for 4 Kbit: 32-bit reads), the palette (2 copies, one per read port), the
   serial FIFOs (1 each).
+- **Chip version:** Gowin knows two GW5A-25 versions; built as **25B** it maps those memories to shadow SRAM (142
+  RAM16SDP, no warning); Sipeed says the Primer 25K is a **25A** (same chip ID, 0x1281b), where Gowin refuses it.
+- **Decision (the user, 2026-12-08): the open-source flow stays the main one**; `make board-gowin` is kept as a
+  second opinion (timing, resources, and finds like the PLL). Gowin's gains (about 10% fewer LUTs, DSP multipliers)
+  don't outweigh a licensed Windows tool for a project anyone should be able to build.
+- **Next (Day 8):** the in-spec 25.0 MHz clock for the open-source build (UART divisor, C64 clock, CTS from a
+  clock parameter), then the block RAM rework: sprite attributes in one 16-bit memory (4 -> 1 under Gowin),
+  the palette as one true dual-port memory (2 -> 1), both serial FIFOs in one block (2 -> 1); measured on the
+  open-source build. Aim: free block RAMs for a blitter (textures).
 - **Found by Gowin's checks: our PLL runs out of spec**: 50 MHz / IDIV 5 = a 10 MHz comparison frequency, the
   GW5A's minimum is 19 MHz (it works, but out of spec). Exactly 25.2 MHz with the x5 (HDMI), x2 (SDRAM) and 12 MHz
   (USB) ratios is impossible in spec from a 50 MHz crystal. In-spec choice: **25.0 MHz** (VCO 1250: 25.0 / 125 /
