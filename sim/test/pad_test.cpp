@@ -38,7 +38,7 @@ static std::string Type(Machine& m, const std::string& line) {
 int main(int argc, char** argv) {
     Machine m(argc, argv);
     m.Reset();
-    m.Run(kMs * 1200);
+    m.RunUntilReady();                  // (until BASIC says READY.)
     m.Serial().TakeReceived();
     auto* top = m.Top();
 

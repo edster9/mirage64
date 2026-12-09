@@ -18,6 +18,8 @@
 #include "fat32.h"
 #include "machine.h"
 
+// make test runs the quick version; make test-full (TEST_FULL=1) all of it
+static const bool kFull = std::getenv("TEST_FULL") != nullptr;
 static int g_failures = 0;
 static void Check(bool ok, const std::string& what) {
     std::printf("  %s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
@@ -124,7 +126,7 @@ static double FractionAboveMean(const std::vector<int16_t>& s) {
 int main(int argc, char** argv) {
     Machine m(argc, argv);
     m.Reset();
-    m.Run(kMs * 1500);                                       // BASIC starts
+    m.RunUntilReady();                  // (until BASIC says READY.)
     m.Serial().TakeReceived();
 
     std::printf("Sound chip ($D400 = 54272)\n");
@@ -309,7 +311,7 @@ int main(int argc, char** argv) {
         char* av[] = {a0, a1, path.data(), nullptr};
         Machine p(3, av);
         p.Reset();
-        p.Run(kMs * 1500);
+        p.RunUntilReady();                  // (until BASIC says READY.)
         p.Serial().TakeReceived();
         const uint16_t cinv = uint16_t(p.Peek(0x0314) | p.Peek(0x0315) << 8);   // the kernel's handler
         p.Serial().Send("RUN \"SIDPLAY\"\r");
@@ -323,7 +325,8 @@ int main(int argc, char** argv) {
         const int bar_addr = Label(tune.lbl, "bar");
         int changes[4] = {-1, -1, -1, -1}, n = 0, last = -1;
         std::vector<int16_t> sound, part;
-        for (int t = 0; t < 7000 && n < 4; ++t) {
+        const int bars = kFull ? 4 : 2;            // (quick: one whole bar, between two changes)
+        for (int t = 0; t < 7000 && n < bars; ++t) {
             p.Run(kMs);
             said += p.Serial().TakeReceived();
             p.TakeAudio(part);
@@ -337,7 +340,7 @@ int main(int argc, char** argv) {
         Check(bar_addr > 0 && said.find(tune.title) != std::string::npos && said.find("AT $1000-$1") != std::string::npos,
               std::string("RUN \"SIDPLAY\", ") + tune.file + ": title, author, loaded at $1000");
         // A bar = 16 steps x 6 calls of PLAY = 96 beats; at 50.12 per second (PAL frames: 19656 C64 clocks) = 1915 ms.
-        const int bar_ms = n >= 3 ? (changes[2] - changes[0]) / 2 : -1;
+        const int bar_ms = kFull ? (n >= 3 ? (changes[2] - changes[0]) / 2 : -1) : (n >= 2 ? changes[1] - changes[0] : -1);
         Check(std::abs(bar_ms - 1915) <= 3, Fmt("50 beats a second: a bar lasts %.0f ms (96 calls = 1915)", bar_ms));
         Check(Rms(sound) > 1500, Fmt("it makes sound: RMS %.0f", Rms(sound)));
         p.Serial().Send("Q");

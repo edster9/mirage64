@@ -20,6 +20,8 @@
 #include "link_client.h"
 #include "machine.h"
 
+// make test runs the quick version; make test-full (TEST_FULL=1) all of it
+static const bool kFull = std::getenv("TEST_FULL") != nullptr;
 static int g_failures = 0;
 static void Check(bool ok, const std::string& what) {
     std::printf("  %s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
@@ -99,7 +101,7 @@ int main() {
     char* argv[] = {arg0, arg1, path.data(), nullptr};
     Machine m(3, argv);
     m.Reset();
-    m.Run(25'175 * 1500);
+    m.RunUntilReady();                  // (until BASIC says READY.)
     m.Serial().TakeReceived();
 
     MachineTransport t(m);
@@ -154,7 +156,7 @@ int main() {
               list[0].size == 98 && list[1].name == "HELLO_MC.PRG" && free_kb > 60000;
     Check(ok, "ls: the PC's two files, sizes, free space (" + std::to_string(free_kb) + " KB)");
     Check(link.MkDir("GAMES"), "mkdir GAMES");
-    std::vector<uint8_t> big(20000);
+    std::vector<uint8_t> big(kFull ? 20000 : 3000);   // (quick: still 15 packets)
     for (auto& v : big) v = uint8_t(rng());
     const uint64_t c0 = m.Cycles();
     size_t last_progress = 0;
@@ -163,7 +165,7 @@ int main() {
     char speed[80];
     std::snprintf(speed, sizeof speed, "%.1f s simulated, %.1f KB/s", seconds, big.size() / 1024.0 / seconds);
     if (!put_ok) std::printf("    (%s)\n", link.Error().c_str());
-    Check(put_ok && last_progress == big.size(), "put: 20000 bytes to GAMES/BIG.BIN (" + std::string(speed) + ")");
+    Check(put_ok && last_progress == big.size(), "put: " + std::to_string(big.size()) + " bytes to GAMES/BIG.BIN (" + std::string(speed) + ")");
     {
         FileDevice dev;
         dev.Open(image);

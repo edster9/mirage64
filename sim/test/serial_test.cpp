@@ -13,12 +13,16 @@
 //   5. baud-rate tolerance: how far off can the PC's baud rate be?
 // ============================================================================
 #include <cstdio>
+#include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "machine.h"
 
 static int g_failures = 0;
 
+// make test runs the quick version; make test-full (TEST_FULL=1) all of it
+static const bool kFull = std::getenv("TEST_FULL") != nullptr;
 static void Check(bool ok, const char* what) {
     std::printf("  %s  %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) ++g_failures;
@@ -254,7 +258,10 @@ static void TestFifo(int argc, char** argv) {
 static void TestBaudTolerance(int argc, char** argv) {
     std::printf("Baud-rate tolerance (the PC end set to the wrong speed):\n");
     std::printf("  PC baud   off by   what came back\n");
-    for (double pct : {-8.0, -5.0, -3.0, -2.0, 0.0, 2.0, 3.0, 5.0, 8.0}) {
+    // (quick: the rates that must work, and 5% off; make test-full also shows 3% and where it fails: 8%)
+    const std::vector<double> pcts = kFull ? std::vector<double>{-8.0, -5.0, -3.0, -2.0, 0.0, 2.0, 3.0, 5.0, 8.0}
+                                           : std::vector<double>{-5.0, -2.0, 0.0, 2.0, 5.0};
+    for (double pct : pcts) {
         Machine m(argc, argv);
         m.Serial().SetBaud(kClockHz, kSerialBaud * (1 + pct / 100));
         Boot(m);                                // (the banner may already be garbled)

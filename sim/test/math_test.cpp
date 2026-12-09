@@ -69,7 +69,7 @@ static bool Run(Machine& m, const std::string& line) {
 int main(int argc, char** argv) {
     Machine m(argc, argv);
     m.Reset();
-    m.Run(kMs * 1500);
+    m.RunUntilReady();                  // (until BASIC says READY.)
     const std::vector<uint8_t> d = ReadFile("build/test/math_drive.prg");
     if (d.size() < 3) { std::printf("missing build/test/math_drive.prg\n"); return 1; }
     for (size_t i = 2; i < d.size(); ++i) m.Poke(uint16_t(0xC000 + i - 2), d[i]);

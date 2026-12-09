@@ -44,7 +44,7 @@ static void Type(Machine& m, const std::string& line) {
 
 static void Boot(Machine& m) {
     m.Reset();
-    RunMs(m, 1200);                        // memory test (~0.4 s) + banner
+    m.RunUntilReady();                  // (until BASIC says READY.)
 }
 
 // ---- The reference renderer ----------------------------------------------------------

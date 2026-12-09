@@ -65,7 +65,7 @@ static int Count(const std::string& hay, const std::string& needle) {
 int main(int argc, char** argv) {
     Machine m(argc, argv);
     m.Reset();
-    m.Run(25'175 * 1200);
+    m.RunUntilReady();                  // (until BASIC says READY.)
     m.Serial().TakeReceived();
 
     // ---- .bas: typed in, then RUN ----------------------------------------------------

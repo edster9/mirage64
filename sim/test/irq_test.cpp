@@ -133,7 +133,7 @@ int main(int argc, char** argv) {
     av.push_back(nullptr);
     Machine m(int(av.size()) - 1, av.data());
     m.Reset();
-    m.Run(kMs * 1500);
+    m.RunUntilReady();                  // (until BASIC says READY.)
     m.Serial().TakeReceived();
     const unsigned cinv0 = m.Peek(0x0314) | m.Peek(0x0315) << 8;
 

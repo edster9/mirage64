@@ -161,7 +161,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run test-web wave schematic lint clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run test-web wave schematic lint clean check-env check-emcc
 
 all: sim
 
@@ -552,6 +552,7 @@ win: check-env rom examples $(SCH_H)
 # vector ($FFFC) patched to the test's start ($0400), CPU powering up at 25 MHz.
 # Passing = the CPU ends up looping at the success address $3469.
 TEST         := $(BUILD)/test
+BOARD        := boards/primer25k
 DORMANN_BIN  := third_party/6502_tests/bin_files/6502_functional_test.bin
 DORMANN_PASS := 3469
 
@@ -571,74 +572,94 @@ $(TEST)/dormann_basic.hex: $(DORMANN_BIN)
 	dd if=$< of=$(TEST)/dormann_basic.bin bs=1 skip=$$((0xA000)) count=$$((0x2000)) status=none
 	xxd -p -c1 $(TEST)/dormann_basic.bin > $@
 
-test-cpu: check-env $(VIDEO_DATA) $(TEST)/dormann_ram.hex $(TEST)/dormann_rom.hex $(TEST)/dormann_basic.hex
+# ---- How the tests are built (Day 8) --------------------------------------------
+# Almost every test simulates the same machine. So the machine is turned into C++
+# and compiled ONCE, into a library (build/test/model: ~10 s), and the simulator's
+# common code once (build/test/common); each test only compiles its own .cpp and
+# links. All are files make keeps track of: whatever is up to date is not built
+# again (a test run after a Verilog change rebuilds the model once, for all).
+# The ROM images are read when a simulation starts, not built in: changing the
+# ROM needs no rebuild at all. `make test` runs the tests side by side (TEST_JOBS).
+TMODEL     := $(TEST)/model
+TMODEL_LIB := $(TMODEL)/libVsystem_top.a
+TCOMMON    := $(TEST)/common
+TBIN       := $(TEST)/bin
+VROOT       = $(shell verilator --getenv VERILATOR_ROOT 2>/dev/null)
+TEST_CXXFLAGS = -O3 -march=native -std=c++17 -MMD -MP -I$(COMMON) -I$(GEN) -I$(abspath sim/tools) -I$(TMODEL) \
+                -I$(VROOT)/include -I$(VROOT)/include/vltstd -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 \
+                -DVM_DPI=1 -DVM_TRACE=0 -DVM_TRACE_FST=0 -DVM_TRACE_VCD=0 -DVM_TRACE_SAIF=0 -DVM_VPI=0 \
+                -DVM_PREFIX=Vsystem_top -DVM_PREFIX_INCLUDE="<Vsystem_top.h>"   # (as Verilator's own makefile)
+TEST_LIBS   = $(TCOMMON)/libcommon.a $(TMODEL_LIB) $(TMODEL)/libverilated.a -pthread
+TEST_JOBS  ?= $(shell nproc)
+
+$(TMODEL_LIB): $(RTL) $(VLT) Makefile | check-env
+	@rm -rf $(TMODEL) && mkdir -p $(TMODEL)
+	@echo "Building the machine model for the tests ($(TMODEL))"
+	@verilator --cc --build -j 0 $(VERILATOR_OPTS) -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
+	  -CFLAGS "-O3 -march=native" $(ROM_PARAMS) --Mdir $(TMODEL) $(VLT) $(RTL) > $(TMODEL)/build.log 2>&1 \
+	  || { tail -30 $(TMODEL)/build.log; exit 1; }
+$(TMODEL)/libverilated.a: $(TMODEL_LIB)
+
+TCOMMON_OBJS := $(patsubst $(COMMON)/%.cpp,$(TCOMMON)/%.o,$(addprefix $(COMMON)/,machine.cpp vga_monitor.cpp sd_card.cpp fat32.cpp programs.cpp link_client.cpp))
+$(TCOMMON)/%.o: $(COMMON)/%.cpp $(TMODEL_LIB)
+	@mkdir -p $(TCOMMON)
+	g++ $(TEST_CXXFLAGS) -c -o $@ $<
+$(TCOMMON)/libcommon.a: $(TCOMMON_OBJS)
+	@rm -f $@
+	ar rcs $@ $^
+# a test: its own .cpp, linked with the model and the common code
+$(TBIN)/%: sim/test/%.cpp $(TCOMMON)/libcommon.a $(TMODEL_LIB)
+	@mkdir -p $(TBIN)
+	g++ $(TEST_CXXFLAGS) -o $@ $< $(TEST_LIBS)
+$(TBIN)/schematic_test: $(SCH_H)
+-include $(wildcard $(TCOMMON)/*.d $(TBIN)/*.d)
+
+# 6502 test drivers (for test-math, test-blit)
+$(TEST)/%_drive.prg: sim/test/%_drive.s sw/include/mirage64.inc sw/examples/prg.cfg
+	@mkdir -p $(TEST)
+	ca65 -I sw/include -o $(TEST)/$*_drive.o $<
+	ld65 -C sw/examples/prg.cfg -o $@ $(TEST)/$*_drive.o
+
+# Klaus Dormann's test needs its own build of the machine (another ROM, RAM preloaded, 25 MHz from reset)
+$(TEST)/obj/cpu_test: $(RTL) $(VLT) sim/test/cpu_test.cpp $(COMMON)/machine.cpp $(COMMON)/machine.h \
+                      $(VIDEO_DATA) $(TEST)/dormann_ram.hex $(TEST)/dormann_rom.hex $(TEST)/dormann_basic.hex | check-env
 	@mkdir -p $(TEST)/obj
 	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
 	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" \
 	  '-GROM_FILE="$(abspath $(TEST)/dormann_rom.hex)"' '-GRAM_FILE="$(abspath $(TEST)/dormann_ram.hex)"' \
 	  '-GBASIC_FILE="$(abspath $(TEST)/dormann_basic.hex)"' $(VIDEO_PARAMS) \
 	  "-GRESET_SPEED=2'd3" --Mdir $(TEST)/obj -o cpu_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/cpu_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
+	  -CFLAGS "-O3 -march=native -std=c++17 -I$(COMMON)" \
+	  $(VLT) $(RTL) $(abspath sim/test/cpu_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp) > /dev/null
+test-cpu: $(TEST)/obj/cpu_test
 	./$(TEST)/obj/cpu_test --expect $(DORMANN_PASS)
 
 # Serial port + monitor ROM: a scripted session, FIFO/overrun behaviour, and how
 # far off the PC's baud rate may be. The normal hardware and ROM, tested through the pins.
-test-serial: check-env rom
-	@mkdir -p $(TEST)/serial_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/serial_obj -o serial_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/serial_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
-	./$(TEST)/serial_obj/serial_test
+test-serial: $(TBIN)/serial_test rom
+	./$(TBIN)/serial_test
 
 # The video chip: every pixel of the picture at the monitor vs. a reference
 # renderer, after driving the chip from BASIC (ports, palette, font, scroll, 40 col).
-test-video: check-env rom
-	@mkdir -p $(TEST)/video_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/video_obj -o video_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/video_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
-	./$(TEST)/video_obj/video_test
-	./$(TEST)/video_obj/video_test --stress
+test-video: $(TBIN)/video_test rom
+	./$(TBIN)/video_test
+	./$(TBIN)/video_test --stress
 
 # The keyboard controller + kernel keyboard driver + screen editor, typing
 # through the keyboard pins like the lab bench does.
-test-keyboard: check-env rom
-	@mkdir -p $(TEST)/keyboard_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/keyboard_obj -o keyboard_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/keyboard_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
-	./$(TEST)/keyboard_obj/keyboard_test
+test-keyboard: $(TBIN)/keyboard_test rom
+	./$(TBIN)/keyboard_test
 
 # The Schematic tab tells the truth: the generator refuses layouts that don't
 # match the Verilog, and the drawn address ranges match the real address decoder.
-test-schematic: check-env rom $(SCH_H)
+test-schematic: $(TBIN)/schematic_test rom $(SCH_H)
 	python3 sw/tools/test_schematic_check.py $(GEN)/netlist.json $(SCH_LAYOUT)
-	@mkdir -p $(TEST)/schematic_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/schematic_obj -o schematic_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(GEN)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/schematic_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
-	./$(TEST)/schematic_obj/schematic_test
+	./$(TBIN)/schematic_test
 
 # Programs in and out: .bas typed in and RUN, Save program's LIST round trip,
 # .prg into memory + SYS, refusals.
-test-programs: check-env rom examples
-	@mkdir -p $(TEST)/programs_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/programs_obj -o programs_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/programs_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
-	                          $(COMMON)/programs.cpp)
-	./$(TEST)/programs_obj/programs_test
+test-programs: $(TBIN)/programs_test rom examples
+	./$(TBIN)/programs_test
 
 # The browser version in a real (headless) browser: threaded + fallback builds,
 # Computer view, keyboard, drag-and-drop, paste, Save program. Needs Playwright
@@ -648,168 +669,109 @@ test-web: web
 
 # The SD card + the DOS: the real ROM through the SPI pins, on two kinds of card
 # image made by the PC-side FAT32 code, each checked by it afterwards.
-test-sd: check-env rom examples
-	@mkdir -p $(TEST)/sd_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/sd_obj -o sd_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/sd_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp \
-	                          $(COMMON)/sd_card.cpp $(COMMON)/fat32.cpp)
-	./$(TEST)/sd_obj/sd_test
+test-sd: $(TBIN)/sd_test rom examples
+	./$(TBIN)/sd_test
 
 # Mirage Link: the PC-side client (m64's) through the serial pins to the real ROM:
 # memory, calls, files onto the card (checked by the PC-side FAT32 code), reset by BREAK.
-test-link: check-env rom examples
-	@mkdir -p $(TEST)/link_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/link_obj -o link_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(GEN)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/link_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp \
-	                          $(COMMON)/sd_card.cpp $(COMMON)/fat32.cpp $(COMMON)/link_client.cpp)
-	./$(TEST)/link_obj/link_test
+test-link: $(TBIN)/link_test rom examples
+	./$(TBIN)/link_test
 
-# The sound chip (pitch, waveforms, envelopes, filter, volume), the timer, ROMs off:
-# BASIC programs them through the serial port; the test listens at the audio pins.
-test-irq: check-env rom examples
-	@mkdir -p $(TEST)/irq_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/irq_obj -o irq_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/irq_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
-	                          $(COMMON)/fat32.cpp)
-	./$(TEST)/irq_obj/irq_test
+# Interrupts: raster, vsync, sprite collisions, the timer; IRQ handlers in RAM.
+test-irq: $(TBIN)/irq_test rom examples
+	./$(TBIN)/irq_test
 
-test-pad: check-env rom
-	@mkdir -p $(TEST)/pad_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/pad_obj -o pad_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/pad_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp)
-	./$(TEST)/pad_obj/pad_test
+test-pad: $(TBIN)/pad_test rom
+	./$(TBIN)/pad_test
 
-test-game: check-env rom examples
-	@mkdir -p $(TEST)/game_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/game_obj -o game_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/game_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
-	                          $(COMMON)/fat32.cpp)
-	./$(TEST)/game_obj/game_test
+test-game: $(TBIN)/game_test rom examples
+	./$(TBIN)/game_test
 
-test-zork: check-env rom examples
-	@mkdir -p $(TEST)/zork_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/zork_obj -o zork_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON) -I$(abspath sim/tools)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/zork_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
-	                          $(COMMON)/fat32.cpp)
-	./$(TEST)/zork_obj/zork_test --story 1
-	./$(TEST)/zork_obj/zork_test --story 2
-	./$(TEST)/zork_obj/zork_test --story 3
+# Zork I-III: the openings (Zork I with SAVE / RESTORE), each story side by side.
+# make test-zork-full: Zork I's long walk (as before Day 8).
+test-zork: test-zork1 test-zork2 test-zork3
+test-zork1 test-zork2 test-zork3: test-zork%: $(TBIN)/zork_test rom examples
+	./$(TBIN)/zork_test --story $* --quick
+test-zork-full: $(TBIN)/zork_test rom examples
+	./$(TBIN)/zork_test --story 1
+	./$(TBIN)/zork_test --story 2
+	./$(TBIN)/zork_test --story 3
 
 # The SDRAM controller of the board (boards/primer25k/sdram.v) against a simulated
 # Winbond W9825G6KH that checks the datasheet's rules (sim/test/sdram_model.v).
-test-sdram: check-env
+$(TEST)/sdram_obj/sdram_test: sim/test/sdram_tb.v sim/test/sdram_model.v $(BOARD)/sdram.v sim/test/sdram_test.cpp | check-env
 	@mkdir -p $(TEST)/sdram_obj
 	verilator --cc --exe --build -j 0 -O3 -Wno-fatal --top-module sdram_tb \
-	  -MAKEFLAGS "OPT_FAST=-O2" --Mdir $(TEST)/sdram_obj -o sdram_test \
-	  $(abspath sim/test/sdram_tb.v sim/test/sdram_model.v $(BOARD)/sdram.v sim/test/sdram_test.cpp)
-	./$(TEST)/sdram_obj/sdram_test
-# The 16-bit memory module (video memory + banked RAM, 50.4 MHz) on the simulated chip
-test-sdram16: check-env
+	  -MAKEFLAGS "OPT_FAST=-O2" --Mdir $(TEST)/sdram_obj -o sdram_test $(abspath $^) > /dev/null
+test-sdram: $(TEST)/sdram_obj/sdram_test
+	./$<
+# The 16-bit memory module (video memory + banked RAM, 50 MHz) on the simulated chip
+$(TEST)/sdram16_obj/sdram16_test: sim/test/sdram16_tb.v sim/test/sdram_model.v $(BOARD)/sdram16.v $(BOARD)/async_fifo.v sim/test/sdram16_test.cpp | check-env
 	@mkdir -p $(TEST)/sdram16_obj
 	verilator --cc --exe --build -j 0 -O3 -Wno-fatal --top-module sdram16_tb \
-	  -MAKEFLAGS "OPT_FAST=-O2" --Mdir $(TEST)/sdram16_obj -o sdram16_test \
-	  $(abspath sim/test/sdram16_tb.v sim/test/sdram_model.v $(BOARD)/sdram16.v $(BOARD)/async_fifo.v sim/test/sdram16_test.cpp)
-	./$(TEST)/sdram16_obj/sdram16_test
-# The board build's computer (video memory on the memory module) + sdram16 + the
-# simulated chip, whole: boots BASIC and types over serial
+	  -MAKEFLAGS "OPT_FAST=-O2" --Mdir $(TEST)/sdram16_obj -o sdram16_test $(abspath $^) > /dev/null
+test-sdram16: $(TEST)/sdram16_obj/sdram16_test
+	./$<
+
 # The math unit at $D300 against C++ arithmetic (sim/test/math_test.cpp + math_drive.s)
-test-math: check-env rom examples
-	@mkdir -p $(TEST)/math_obj
-	ca65 -I sw/include -o $(TEST)/math_drive.o sim/test/math_drive.s
-	ld65 -C sw/examples/prg.cfg -o $(TEST)/math_drive.prg $(TEST)/math_drive.o
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/math_obj -o math_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/math_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
-	                          $(COMMON)/fat32.cpp) > /dev/null
-	./$(TEST)/math_obj/math_test
+test-math: $(TBIN)/math_test $(TEST)/math_drive.prg rom examples
+	./$(TBIN)/math_test
 
 # The blitter at $D800 against a model, byte by byte (sim/test/blit_test.cpp + blit_drive.s)
-test-blit: check-env rom examples
-	@mkdir -p $(TEST)/blit_obj
-	ca65 -I sw/include -o $(TEST)/blit_drive.o sim/test/blit_drive.s
-	ld65 -C sw/examples/prg.cfg -o $(TEST)/blit_drive.prg $(TEST)/blit_drive.o
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/blit_obj -o blit_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/blit_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
-	                          $(COMMON)/fat32.cpp) > /dev/null
-	./$(TEST)/blit_obj/blit_test
+test-blit: $(TBIN)/blit_test $(TEST)/blit_drive.prg rom examples
+	./$(TBIN)/blit_test
 
 # The core engine's graphics against a model, pixel by pixel (sim/test/engine_test.cpp)
-test-engine: check-env rom examples
-	@mkdir -p $(TEST)/engine_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/engine_obj -o engine_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/engine_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
-	                          $(COMMON)/fat32.cpp) > /dev/null
-	./$(TEST)/engine_obj/engine_test $(if $(SHOT),$(SHOT))
+test-engine: $(TBIN)/engine_test rom examples
+	./$(TBIN)/engine_test $(if $(SHOT),$(SHOT))
 
 # HDMI with sound (boards/primer25k/hdmi_encode.v), decoded like a receiver would
-test-hdmi: check-env
+$(TEST)/hdmi_obj/hdmi_test: boards/primer25k/hdmi_encode.v sim/test/hdmi_test.cpp | check-env
 	@mkdir -p $(TEST)/hdmi_obj
 	verilator --cc --exe --build -j 0 -O3 -Wno-fatal --top-module hdmi_encode \
-	  --Mdir $(TEST)/hdmi_obj -o hdmi_test -CFLAGS "-O2 -std=c++17" \
-	  boards/primer25k/hdmi_encode.v $(abspath sim/test/hdmi_test.cpp) > /dev/null
-	./$(TEST)/hdmi_obj/hdmi_test
+	  --Mdir $(TEST)/hdmi_obj -o hdmi_test -CFLAGS "-O2 -std=c++17" $(abspath $^) > /dev/null
+test-hdmi: $(TEST)/hdmi_obj/hdmi_test
+	./$<
 
 # The real music through HDMI: record MIRAGE PATROL's sound chip in the full simulated
 # machine (sim/test/audio_rec.cpp), feed it to the HDMI encoder, decode, compare (WAVs in build/test)
-test-hdmi-sound: check-env rom examples
-	@mkdir -p $(TEST)/audio_rec_obj $(TEST)/hdmi_snd_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/audio_rec_obj -o audio_rec \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/audio_rec.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
-	                          $(COMMON)/fat32.cpp) > /dev/null
-	./$(TEST)/audio_rec_obj/audio_rec $(GAMES_BUILD)/patrol.prg /GAMES/PATROL.PRG 3 $(TEST)/patrol_sound.txt
-	verilator --cc --exe --build -j 0 -O3 -Wno-fatal --top-module hdmi_encode \
-	  --Mdir $(TEST)/hdmi_snd_obj -o hdmi_test -CFLAGS "-O2 -std=c++17" \
-	  boards/primer25k/hdmi_encode.v $(abspath sim/test/hdmi_test.cpp) > /dev/null
-	./$(TEST)/hdmi_snd_obj/hdmi_test $(TEST)/patrol_sound.txt
+test-hdmi-sound: $(TBIN)/audio_rec $(TEST)/hdmi_obj/hdmi_test rom examples
+	./$(TBIN)/audio_rec $(GAMES_BUILD)/patrol.prg /GAMES/PATROL.PRG 3 $(TEST)/patrol_sound.txt
+	./$(TEST)/hdmi_obj/hdmi_test $(TEST)/patrol_sound.txt
 
-test-board-sys: check-env rom
+# The board build's computer (video memory on the memory module) + sdram16 + the
+# simulated chip, whole: boots BASIC and types over serial
+$(TEST)/board_sys_obj/board_sys_test: $(RTL) $(VLT) sim/test/board_sys_tb.v sim/test/sdram_model.v $(BOARD)/sdram16.v \
+                                      $(BOARD)/async_fifo.v sim/test/board_sys_test.cpp | check-env
 	@mkdir -p $(TEST)/board_sys_obj
 	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS:--top-module $(TOP)=) -Wno-fatal --top-module board_sys_tb \
 	  -MAKEFLAGS "OPT_FAST=-O2" --Mdir $(TEST)/board_sys_obj -o board_sys_test \
-	  $(VLT) $(RTL) $(abspath sim/test/board_sys_tb.v sim/test/sdram_model.v $(BOARD)/sdram16.v $(BOARD)/async_fifo.v sim/test/board_sys_test.cpp)
-	./$(TEST)/board_sys_obj/board_sys_test
+	  $(VLT) $(RTL) $(abspath sim/test/board_sys_tb.v sim/test/sdram_model.v $(BOARD)/sdram16.v $(BOARD)/async_fifo.v sim/test/board_sys_test.cpp) > /dev/null
+test-board-sys: $(TEST)/board_sys_obj/board_sys_test rom
+	./$<
 
-test-sound: check-env rom examples
-	@mkdir -p $(TEST)/sound_obj
-	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
-	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
-	  --Mdir $(TEST)/sound_obj -o sound_test \
-	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
-	  $(VLT) $(RTL) $(abspath sim/test/sound_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
-	                          $(COMMON)/fat32.cpp)
-	./$(TEST)/sound_obj/sound_test
+# The sound chip (pitch, waveforms, envelopes, filter, volume), the timer, ROMs off:
+# BASIC programs them through the serial port; the test listens at the audio pins.
+test-sound: $(TBIN)/sound_test rom examples
+	./$(TBIN)/sound_test
 
-# Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit
+# Everything that can say PASS/FAIL: side by side (TEST_JOBS at a time, each test's
+# output kept together), every test run even if one fails; the failed ones listed.
+TESTS := test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound \
+         test-irq test-pad test-game test-zork1 test-zork2 test-zork3 test-sdram test-sdram16 test-board-sys test-hdmi \
+         test-hdmi-sound test-engine test-math test-blit
+test:
+	@start=$$(date +%s); \
+	if $(MAKE) --no-print-directory -k -j$(TEST_JOBS) -O $(TESTS); then \
+	  echo "ALL TESTS PASSED ($$(( $$(date +%s) - start )) s)"; \
+	else echo "SOME TESTS FAILED (see above; $$(( $$(date +%s) - start )) s)"; exit 1; fi
+# The quick versions are the default. make test-full: each test all the way (the big SD
+# card, every baud rate, the whole game, longer transfers and tunes, Zork's long walk).
+test-full:
+	@start=$$(date +%s); \
+	if TEST_FULL=1 $(MAKE) --no-print-directory -k -j$(TEST_JOBS) -O $(filter-out test-zork%,$(TESTS)) test-zork-full; then \
+	  echo "ALL TESTS PASSED, FULL ($$(( $$(date +%s) - start )) s)"; \
+	else echo "SOME TESTS FAILED (see above; $$(( $$(date +%s) - start )) s)"; exit 1; fi
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing
@@ -863,7 +825,6 @@ lint: check-env
 #   make term    -> a terminal on the board's serial port (~. quits; sw/tools/board_term.py)
 # WSL: attach the board first (Windows terminal, admin once for `usbipd bind`):
 #   usbipd attach --wsl --busid <id> --auto-attach
-BOARD       := boards/primer25k
 BOARD_BUILD := $(BUILD)/board
 board: rom
 	boards/primer25k/gowin/build.sh

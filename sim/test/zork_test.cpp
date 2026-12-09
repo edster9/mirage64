@@ -11,8 +11,9 @@
 // Also checked: the status line on the screen's top row, SAVE and RESTORE (a
 // file on the card), VERIFY (the checksum), and QUIT (back to BASIC, READY.).
 //
-//   make test-zork                          Zork I, II and III (I: the long walk below)
-//   ./build/test/zork_obj/zork_test --story 2   one of them
+//   make test-zork                          Zork I, II and III, the openings (--quick): side by side
+//   make test-zork-full                     ... Zork I's long walk below
+//   ./build/test/bin/zork_test --story 2 [--quick]   one of them
 //   ZORK_SHOT=file.ppm                      a picture of the screen at the end
 // ============================================================================
 #include <cstdio>
@@ -79,14 +80,22 @@ static long FirstDiff(const std::string& a, const std::string& b) {
 
 int main(int argc, char** argv) {
     int story = 1;
-    for (int i = 1; i < argc; ++i)
+    bool quick = false;
+    for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--story") && i + 1 < argc) story = std::atoi(argv[i + 1]);
+        if (!std::strcmp(argv[i], "--quick")) quick = true;
+    }
     if (story < 1 || story > 3) story = 1;
     const char sn = char('0' + story);
 
     // A walk through the start of each game (wrong turns and all: everything must match)
     std::vector<std::string> cmds;
-    if (story == 1)
+    if (quick && story == 1)            // the opening: two rooms, SAVE, a move, RESTORE (back), the checksum
+        cmds = {"open mailbox", "read leaflet", "north", "east", "open window", "enter", "save", "",
+                "west", "take lamp", "restore", "", "look", "$verify", "score"};
+    else if (quick)
+        cmds = {"look", "$verify"};
+    else if (story == 1)
         cmds = {"open mailbox", "read leaflet", "drop leaflet", "north", "east", "open window", "enter",
                 "take all", "west", "take lamp", "move rug", "open trap door", "turn on lamp",
                 "save", "", "down", "south", "east", "examine painting", "take painting", "north", "up",
@@ -95,7 +104,7 @@ int main(int argc, char** argv) {
         cmds = {"look", "inventory", "north", "south", "east", "west", "examine me", "score", "$verify"};
 
     // ---- The card ---------------------------------------------------------------------
-    const std::string image = "build/test/zork_card.img";
+    const std::string image = std::string("build/test/zork_card") + sn + ".img";   // (one each: they run side by side)
     const std::string story_path = std::string("third_party/zork/zork") + sn + ".z3";
     const std::vector<uint8_t> story_data = ReadFile(story_path);
     {
@@ -120,7 +129,7 @@ int main(int argc, char** argv) {
     av.push_back(nullptr);
     Machine m(int(av.size()) - 1, av.data());
     m.Reset();
-    m.Run(kMs * 1500);
+    m.RunUntilReady();                  // (until BASIC says READY.)
     m.Serial().TakeReceived();
 
     // ---- The reference ----------------------------------------------------------------

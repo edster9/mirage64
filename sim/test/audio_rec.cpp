@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
     std::vector<char*> av{argv[0], a1, path.data(), nullptr};
     Machine m(int(av.size()) - 1, av.data());
     m.Reset();
-    m.Run(kMs * 1500);
+    m.RunUntilReady();                  // (until BASIC says READY.)
     std::string run = "RUN \"" + as.substr(as[0] == '/' ? 1 : 0);
     run = run.substr(0, run.size() - 4) + "\"\r";
     m.Serial().Send(run + keys);

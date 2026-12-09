@@ -58,6 +58,7 @@ static void TypeKeys(Machine& m, const std::string& text) {
 // Type a line + Enter, then wait for BASIC's READY. (BASIC is slow at 3 MHz).
 static void Line(Machine& m, const std::string& text) {
     TypeKeys(m, text + "\n");
+    if (!text.empty() && text[0] >= '0' && text[0] <= '9') { RunMs(m, 30); return; }   // a program line: stored, no READY.
     std::string heard;
     for (int i = 0; i < 1000 && heard.find("READY.") == std::string::npos; ++i) {
         m.Run(25'175 * 5);
@@ -74,7 +75,7 @@ static bool ScreenHas(const Machine& m, const std::string& line) {
 int main(int argc, char** argv) {
     Machine m(argc, argv);
     m.Reset();
-    RunMs(m, 1200);
+    m.RunUntilReady();                  // (until BASIC says READY.)
 
     std::printf("Typing on the keyboard:\n");
     Line(m, "print 6*7");

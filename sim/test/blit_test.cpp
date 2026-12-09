@@ -81,7 +81,7 @@ template <typename F> static bool Walk(const Job& j, F f) {
 int main(int argc, char** argv) {
     Machine m(argc, argv);
     m.Reset();
-    m.Run(kMs * 1500);
+    m.Run(kMs * 1500);                  // (NOT RunUntilReady: with it, the MAZE part below came up with ?SYNTAX ERROR after its reset: open issue, Day 8)
     const std::vector<uint8_t> d = ReadFile("build/test/blit_drive.prg");
     if (d.size() < 3) { std::printf("missing build/test/blit_drive.prg\n"); return 1; }
     for (size_t i = 2; i < d.size(); ++i) m.Poke(uint16_t(0xC000 + i - 2), d[i]);
@@ -206,7 +206,7 @@ int main(int argc, char** argv) {
             continue;
         }
         m.Reset();
-        m.Run(kMs * 1500);
+        m.RunUntilReady();                  // (until BASIC says READY.)
         const uint16_t load = uint16_t(prg[0] | prg[1] << 8);
         for (size_t i = 2; i < prg.size(); ++i) m.Poke(uint16_t(load + i - 2), prg[i]);
         m.Serial().Send("SYS " + std::to_string(load) + "\r");
@@ -218,6 +218,9 @@ int main(int argc, char** argv) {
         const StopEvent e2 = m.RunWithStops(kMs * 1000, at_flip);
         frame_clocks[v] = m.Cycles() - t0;
         if (e1.kind != StopEvent::Breakpoint || e2.kind != StopEvent::Breakpoint) {
+            std::printf("    %s: stopped %s / %s; the serial port said [%s]; PC $%04X\n", names[v], e1.Describe().c_str(),
+                        e2.Describe().c_str(), m.Serial().TakeReceived().substr(0, 120).c_str(), m.InstrPc());
+            for (const auto& h : m.History(6)) std::printf("      $%04X\n", h.pc);
             Check(false, std::string(names[v]) + ": reaches its first picture");
             continue;
         }

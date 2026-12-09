@@ -20,6 +20,8 @@
 #include "fat32.h"
 #include "machine.h"
 
+// make test runs the quick version; make test-full (TEST_FULL=1) all of it
+static const bool kFull = std::getenv("TEST_FULL") != nullptr;
 static int g_failures = 0;
 static std::string g_last;   // what BASIC said last (shown when a check fails)
 static void Check(bool ok, const std::string& what) {
@@ -81,7 +83,7 @@ static void RunCard(const std::string& image, const char* label, int megabytes, 
     char* argv[] = {arg0, arg1, path.data(), nullptr};
     Machine m(3, argv);
     m.Reset();
-    m.Run(25'175 * 1500);
+    m.RunUntilReady();                  // (until BASIC says READY.)
     m.Serial().TakeReceived();
     m.Poke(0xD601, 0);                                          // (plain RAM: no effect on the CPU speed)
 
@@ -210,7 +212,8 @@ int main() {
     const char* tmp = std::getenv("TMPDIR");
     const std::string dir = tmp ? tmp : "/tmp";
     RunCard(dir + "/mirage64_sd_test_small.img", "64 MB, 512-byte clusters", 64, 0);
-    RunCard(dir + "/mirage64_sd_test_big.img", "2100 MB, 32 KB clusters (like a PC-formatted card)", 2100, 32);
+    if (kFull)   // (quick: the small card only; the big one takes ~35 s of machine time)
+        RunCard(dir + "/mirage64_sd_test_big.img", "2100 MB, 32 KB clusters (like a PC-formatted card)", 2100, 32);
     std::remove((dir + "/mirage64_sd_test_small.img").c_str());
     std::remove((dir + "/mirage64_sd_test_big.img").c_str());
     std::printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);

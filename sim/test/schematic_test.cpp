@@ -69,7 +69,7 @@ static void Type(Machine& m, const std::string& line) {
 int main(int argc, char** argv) {
     Machine m(argc, argv);
     m.Reset();
-    m.Run(25'175 * 1200);                  // boot to READY.
+    m.RunUntilReady();                  // (until BASIC says READY.)
     m.Serial().TakeReceived();
     std::vector<uint32_t> v(std::size(kNets));
 

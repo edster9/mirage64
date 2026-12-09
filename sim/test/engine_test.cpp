@@ -181,7 +181,7 @@ static int Compare(Machine& m, const char* what) {
 int main(int argc, char** argv) {
     Machine m(argc, argv);
     m.Reset();
-    m.Run(kMs * 1500);                               // BASIC starts
+    m.RunUntilReady();                  // (until BASIC says READY.)
     LoadPrg(m, "build/engine/engine.prg");
     LoadPrg(m, "build/engine/engine_drive.prg");
     std::mt19937 rng(64);

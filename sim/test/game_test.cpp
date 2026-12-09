@@ -15,6 +15,8 @@
 #include "fat32.h"
 #include "machine.h"
 
+// make test runs the quick version; make test-full (TEST_FULL=1) all of it
+static const bool kFull = std::getenv("TEST_FULL") != nullptr;
 static int g_failures = 0;
 static void Check(bool ok, const std::string& what) {
     std::printf("  %s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
@@ -94,7 +96,7 @@ int main(int argc, char** argv) {
     av.push_back(nullptr);
     Machine m(int(av.size()) - 1, av.data());
     m.Reset();
-    m.Run(kMs * 1500);
+    m.RunUntilReady();                  // (until BASIC says READY.)
     m.Serial().TakeReceived();
     const unsigned cinv0 = m.Peek(0x0314) | m.Peek(0x0315) << 8;
     const int img_ship = Label("build/games/patrol.lbl", "img_ship");
@@ -161,9 +163,10 @@ int main(int argc, char** argv) {
     Check(shots_seen > 0, Fmt("CROSS: shots fly (%ld seen)", shots_seen));
     Check(enemies_seen > 0, Fmt("enemies arrive (%ld seen)", enemies_seen));
     Check(score > 0, Fmt("shots hit enemies: score %ld", score));
-    // Stop flying and firing: the enemies win sooner or later
+    // Stop flying and firing: the enemies win sooner or later (quick: with one ship left)
+    if (!kFull) m.Poke(0x1A, 1);
     for (int t = 0; t < 120 && m.Peek(0x10) != 2 && m.Peek(0x10) != 0; ++t) Hold(m, 0, 500);
-    Check(m.Peek(0x1A) == 0, "hit three times: no ships left");
+    Check(m.Peek(0x1A) == 0, kFull ? "hit three times: no ships left" : "hit (one ship left for the quick test): no ships left");
     for (int t = 0; t < 20 && m.Peek(0x10) != 0; ++t) Hold(m, 0, 500);
     Check(m.Peek(0x10) == 0 && Bcd(m, 0x23) >= score, Fmt("game over, back to the title; high score %ld", Bcd(m, 0x23)));
 

@@ -257,6 +257,10 @@ public:
     void SyncCardDetect() { top_->sd_cd_n = sd_.Present() ? 0 : 1; }
 
     SerialPort& Serial() { return serial_; }
+    // After a reset: run until BASIC has printed READY. (the memory test, ~0.5 s at the
+    // power-on speed), plus a few ms for the cursor; at most max_ms. Returns what came
+    // over the serial port. (Tests: instead of a fixed wait.)
+    std::string RunUntilReady(int max_ms = 3000);
     const SerialPort& Serial() const { return serial_; }
 
     // The sound: the samples from the audio pins since the last call (48,000

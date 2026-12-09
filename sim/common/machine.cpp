@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 
 Machine::Machine(int argc, char** argv) {
     ctx_ = new VerilatedContext;
@@ -29,7 +30,24 @@ Machine::Machine(int argc, char** argv) {
     SyncCardDetect();
 }
 
+std::string Machine::RunUntilReady(int max_ms) {
+    std::string heard;
+    for (int ms = 0; ms < max_ms; ms += 10) {
+        Run(25'175 * 10);
+        heard += serial_.TakeReceived();
+        if (heard.find("READY.") != std::string::npos) {
+            Run(25'175 * 20);
+            heard += serial_.TakeReceived();
+            break;
+        }
+    }
+    return heard;
+}
+
 Machine::~Machine() {
+    // MIRAGE_SIMTIME=1: how much machine time this run simulated (tests: where the time goes)
+    if (std::getenv("MIRAGE_SIMTIME"))
+        std::fprintf(stderr, "[simulated %.2f s of the machine]\n", double(cycles_) / 25'175'000.0);
 #if VM_TRACE
     StopWaveform();
 #endif
