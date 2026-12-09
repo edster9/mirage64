@@ -40,6 +40,7 @@
 //                            $D500-$D5FF: SPI — the SD card
 //                            $D600-$D6FF: sysctl — LEDs, speed, switches, ID, BANK
 //                            $D700-$D7FF: gamepads (two PS2 pads)
+//                            $D800-$D8FF: blitter — fills and copies into video memory
 //                            $DC00-$DCFF: timer (the C64 CIA's timer A))
 //   $E000-$FFFF  kernel ROM (reads). Writes land in the RAM underneath.
 // ============================================================================
@@ -71,7 +72,8 @@ module system_top #(
     parameter HAS_SPRITES = 1,                // the video chip's sprites: none drawn
     parameter HAS_LAYER0  = 1,                // the video chip's layer 0: off (layer 1, the text, stays)
     parameter HAS_PADS    = 1,                // the gamepad controller: no pads answer
-    parameter HAS_MATH    = 1                 // the math unit ($D300): multiply, divide
+    parameter HAS_MATH    = 1,                // the math unit ($D300): multiply, divide
+    parameter HAS_BLIT    = 1                 // the blitter ($D800): draws into video memory
 ) (
     input  wire       clk,        // master clock: CLK_HZ (25.175 MHz in the simulator, the VGA pixel clock)
     input  wire       reset,      // active-high: while 1, the board is held in reset
@@ -158,6 +160,7 @@ module system_top #(
     wire        xmem_hold;    // the memory module (banked RAM) hasn't answered: the CPU waits ...
     wire        video_hold;   // ... or a video data port isn't ready
     wire        math_hold;    // ... or the math unit is still working on a result
+    wire        blit_hold;    // ... or a GO waits for the blitter's running job
     wire        timer_irq, video_irq;   // ... the chips that may ask
 
     // ========================================================================
@@ -183,6 +186,7 @@ module system_top #(
         .hold     (xmem_hold),
         .vhold    (video_hold),
         .mhold    (math_hold),
+        .bhold    (blit_hold),
         .cpu_ce   (cpu_ce),
         .c64_tick (c64_tick),
         .led      (led)
@@ -216,7 +220,7 @@ module system_top #(
     // Address decoder: chip selects, write strobes, read commits
     // ========================================================================
     wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we, sid_we, timer_we, banked_sel;
-    wire       math_we, math_rd;
+    wire       math_we, math_rd, blit_we;
     wire [3:0] rd_src;                 // who answers a read
     wire       video_re, uart_re, timer_re;   // read commits (dummy-read protection) ...
     wire       video_rd;                      // this CPU cycle reads the video chip
@@ -237,6 +241,7 @@ module system_top #(
         .sid_we    (sid_we),
         .timer_we  (timer_we),
         .math_we   (math_we),
+        .blit_we   (blit_we),
         .math_rd   (math_rd),
         .banked_sel(banked_sel),
         .ram_bank  (ram_bank),
@@ -252,7 +257,14 @@ module system_top #(
 
     // ---- Each chip's data output, gathered by the data selector at the end
     wire [7:0] ram_dout, rom_dout, basic_dout, sysctl_dout, uart_dout, video_dout, kbd_dout, spi_dout,
-               sid_dout, timer_dout, pad_dout, banked_dout, math_dout;
+               sid_dout, timer_dout, pad_dout, banked_dout, math_dout, blit_dout;
+    // The blitter's ways: main RAM's second port, and its writes into video memory
+    wire        blit_ram_en;
+    wire [15:0] blit_ram_addr;
+    wire [7:0]  blit_ram_data;
+    wire        blit_vreq, blit_vgrant;
+    wire [16:0] blit_vaddr;
+    wire [7:0]  blit_vdata;
 
     // ========================================================================
     // Memory
@@ -265,7 +277,10 @@ module system_top #(
         .addr (cpu_addr),
         .we   (ram_we),
         .din  (cpu_dout),
-        .dout (ram_dout)
+        .dout (ram_dout),
+        .b_en   (blit_ram_en),
+        .b_addr (blit_ram_addr),
+        .b_dout (blit_ram_data)
     );
 
     // Kernel ROM: 8 KB at $E000
@@ -413,6 +428,26 @@ module system_top #(
         .hold    (math_hold)
     );
 
+    // The blitter at $D800: fills and copies rectangles into video memory, from
+    // main RAM (its second port), stretching or shrinking on the way (Phase 17)
+    blitter #(.ENABLE(HAS_BLIT)) blitter (
+        .clk      (clk),
+        .reset    (sys_reset),
+        .en       (cpu_ce),
+        .addr     (cpu_addr[4:0]),
+        .we       (blit_we),
+        .din      (cpu_dout),
+        .dout     (blit_dout),
+        .hold     (blit_hold),
+        .ram_en   (blit_ram_en),
+        .ram_addr (blit_ram_addr),
+        .ram_data (blit_ram_data),
+        .vreq     (blit_vreq),
+        .vaddr    (blit_vaddr),
+        .vdata    (blit_vdata),
+        .vgrant   (blit_vgrant)
+    );
+
     // Gamepads at $D700: two PS2 pads, asked for their buttons ~90 times a second
     gamepad #(.ENABLE(HAS_PADS)) gamepad (
         .clk     (clk),
@@ -460,6 +495,10 @@ module system_top #(
         .vram_wdata  (vram_wdata),
         .vram_rdata  (vram_rdata),
         .vram_rvalid (vram_rvalid),
+        .blt_vreq    (blit_vreq),
+        .blt_vaddr   (blit_vaddr),
+        .blt_vdata   (blit_vdata),
+        .blt_vgrant  (blit_vgrant),
         .hsync_n     (vga_hsync),
         .vsync_n     (vga_vsync),
         .de          (vga_de),
@@ -511,6 +550,7 @@ module system_top #(
         .pad    (pad_dout),
         .banked (banked_dout),
         .math   (math_dout),
+        .blit   (blit_dout),
         .dout   (cpu_din)
     );
 

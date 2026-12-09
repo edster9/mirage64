@@ -197,6 +197,26 @@ PAD_STATUS = $D704  ; R    bit 0: pad 1 answers (is connected), bit 1: pad 2
 PAD_ID1   = $D705   ; R    $41 digital pad, $73 analog (0: none)
 PAD_ID2   = $D706
 
+; ---- Blitter ($D800): draws into video memory by itself (Phase 17) --------------------
+; A job: HEIGHT rows of WIDTH bytes. Each byte: video[d] = FILL: VALUE / COPY: RAM[s >> 8];
+; then d += DSTEP, s += SSTEP; each new row starts at the last row's start + DROW / SROW.
+; Registers keep their values; GO starts a job (the CPU waits if one is still running).
+BLT_DST    = $D800  ; (3) destination: video address (bit 16 in bit 0 of the third byte)
+BLT_DSTEP  = $D803  ; (2) signed: added after each byte (1: across, 160/320: down a column)
+BLT_DROW   = $D805  ; (2) signed: added to the row's start for the next row
+BLT_SRC    = $D807  ; (3) source x 256: fraction, then the main RAM address (lo, hi)
+BLT_SSTEP  = $D80A  ; (3) signed 16.8: fraction, lo, hi ($000100 = 1 byte; $000080 = half)
+BLT_SROW   = $D80D  ; (3) signed 16.8: added to the row's start for the next row
+BLT_WIDTH  = $D810  ; (2) bytes a row (0 = no job)
+BLT_HEIGHT = $D812  ; (2) rows (0 = no job)
+BLT_VALUE  = $D814  ; FILL: the byte; COPY + TRANS: the byte NOT copied (transparent)
+BLT_MODE   = $D815  ; bit 0 COPY (else FILL), bit 1 TRANS
+BLT_GO     = $D816  ; W: start the job
+BLT_STATUS = $D816  ; R: bit 7 busy, bit 6 a GO is waiting
+BM_FILL    = %00000000
+BM_COPY    = %00000001
+BM_TRANS   = %00000010
+
 ; ---- Timer ($DC00): the C64 CIA's timer A (Phase 9) ---------------------------------
 TIMER_LO  = $DC04   ; W latch / R counter, low byte  (counts the C64 clock: 985,248 Hz)
 TIMER_HI  = $DC05   ; W latch / R counter, high byte

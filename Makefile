@@ -161,7 +161,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math zref board prog flash term board-run test-web wave schematic lint clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run test-web wave schematic lint clean check-env check-emcc
 
 all: sim
 
@@ -228,7 +228,7 @@ GAME_PRGS   := $(patsubst sw/games/%.s,$(GAMES_BUILD)/%.prg,$(wildcard sw/games/
 ENGINE_BUILD := $(BUILD)/engine
 ENGINE_PRGS := $(ENGINE_BUILD)/engine.prg $(ENGINE_BUILD)/engine_drive.prg $(ENGINE_BUILD)/gbasic.prg
 DEMOS_BUILD := $(BUILD)/demos
-DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg $(DEMOS_BUILD)/spin3dm.prg $(DEMOS_BUILD)/maze3d.prg
+DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg $(DEMOS_BUILD)/spin3dm.prg $(DEMOS_BUILD)/maze3d.prg $(DEMOS_BUILD)/maze3db.prg
 ZORK_PRG    := $(BUILD)/zmachine/zork.prg
 MUSIC_BUILD := $(BUILD)/music
 MUSIC_SIDS  := $(patsubst sw/music/%.s,$(MUSIC_BUILD)/%.sid,$(wildcard sw/music/*.s))
@@ -287,6 +287,10 @@ $(DEMOS_BUILD)/maze3d_data.inc: sw/tools/make_maze3d_data.py
 $(DEMOS_BUILD)/maze3d.prg: sw/demos/maze3d.s $(DEMOS_BUILD)/maze3d_data.inc sw/games/game.cfg sw/include/mirage64.inc
 	ca65 -g -I sw/include -I $(DEMOS_BUILD) -l $(DEMOS_BUILD)/maze3d.lst -o $(DEMOS_BUILD)/maze3d.o $<
 	ld65 -C sw/games/game.cfg -Ln $(DEMOS_BUILD)/maze3d.lbl -o $@ $(DEMOS_BUILD)/maze3d.o
+# MAZE3DB: the same, drawn by the blitter (Phase 17)
+$(DEMOS_BUILD)/maze3db.prg: sw/demos/maze3d.s $(DEMOS_BUILD)/maze3d_data.inc sw/games/game.cfg sw/include/mirage64.inc
+	ca65 -g -D USE_BLIT -I sw/include -I $(DEMOS_BUILD) -l $(DEMOS_BUILD)/maze3db.lst -o $(DEMOS_BUILD)/maze3db.o $<
+	ld65 -C sw/games/game.cfg -Ln $(DEMOS_BUILD)/maze3db.lbl -o $@ $(DEMOS_BUILD)/maze3db.o
 
 $(APPS_BUILD)/%.prg: sw/apps/%.s sw/apps/apps.cfg sw/include/mirage64.inc
 	@mkdir -p $(APPS_BUILD)
@@ -739,6 +743,19 @@ test-math: check-env rom examples
 	                          $(COMMON)/fat32.cpp) > /dev/null
 	./$(TEST)/math_obj/math_test
 
+# The blitter at $D800 against a model, byte by byte (sim/test/blit_test.cpp + blit_drive.s)
+test-blit: check-env rom examples
+	@mkdir -p $(TEST)/blit_obj
+	ca65 -I sw/include -o $(TEST)/blit_drive.o sim/test/blit_drive.s
+	ld65 -C sw/examples/prg.cfg -o $(TEST)/blit_drive.prg $(TEST)/blit_drive.o
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/blit_obj -o blit_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/blit_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
+	                          $(COMMON)/fat32.cpp) > /dev/null
+	./$(TEST)/blit_obj/blit_test
+
 # The core engine's graphics against a model, pixel by pixel (sim/test/engine_test.cpp)
 test-engine: check-env rom examples
 	@mkdir -p $(TEST)/engine_obj
@@ -792,7 +809,7 @@ test-sound: check-env rom examples
 	./$(TEST)/sound_obj/sound_test
 
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math
+test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing

@@ -26,7 +26,12 @@ module ram #(
     input  wire [ADDR_BITS-1:0] addr,
     input  wire                 we,        // write enable (already qualified by the CPU clock-enable)
     input  wire [7:0]           din,
-    output reg  [7:0]           dout
+    output reg  [7:0]           dout,
+    // The second port: read only, for the blitter (blitter.v). Every block RAM has
+    // two ports; the CPU uses one. The byte comes one clock after the address.
+    input  wire                 b_en,
+    input  wire [ADDR_BITS-1:0] b_addr,
+    output reg  [7:0]           b_dout
 );
 
     reg [7:0] mem [0:(1 << ADDR_BITS) - 1];
@@ -44,6 +49,7 @@ module ram #(
             else    dout <= mem[addr];
         end
     end
+    always @(posedge clk) if (b_en) b_dout <= mem[b_addr];
 
 endmodule
 

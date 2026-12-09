@@ -125,6 +125,12 @@ module video #(
     input  wire [7:0]  vram_rdata,
     input  wire        vram_rvalid,
 
+    // ---- The blitter (blitter.v, $D800): its writes into video memory, asked last
+    input  wire        blt_vreq,
+    input  wire [16:0] blt_vaddr,
+    input  wire [7:0]  blt_vdata,
+    output wire        blt_vgrant,
+
     // ---- The monitor connector
     output reg        hsync_n,
     output reg        vsync_n,
@@ -319,20 +325,24 @@ module video #(
 
     // The CPU's ports go first. Then the layers and the sprites take turns: rot 0:
     // layer 1, layer 0, sprites; 1: layer 0, sprites, layer 1; 2: sprites, layer 1,
-    // layer 0. (A fixed order would starve the last one.) The one picked is what
-    // video memory sees; it is TAKEN (granted) only when the memory is ready.
+    // layer 0. (A fixed order would starve the last one.) Then the blitter: it gets
+    // the clocks nobody else wants (the picture must never wait for it). The one
+    // picked is what video memory sees; it is TAKEN (granted) only when the memory
+    // is ready.
     wire        cpu_vram  = (p0_want | p1_want) & ~op_internal;   // the CPU wants video memory
     wire        free      = ~cpu_vram & oq_space;
     wire        l1_pick   = free & l1_vreq & ((rot == 2'd0) | ((rot == 2'd1) & ~l0_vreq & ~spr_vreq) | ((rot == 2'd2) & ~spr_vreq));
     wire        l0_pick   = free & l0_vreq & ((rot == 2'd1) | ((rot == 2'd2) & ~spr_vreq & ~l1_vreq) | ((rot == 2'd0) & ~l1_vreq));
     wire        spr_pick  = free & spr_vreq & ~l1_pick & ~l0_pick;
+    wire        blt_pick  = ~cpu_vram & blt_vreq & ~l1_pick & ~l0_pick & ~spr_pick;   // (a write: no queue room needed)
     wire        l1_vgrant = l1_pick & mem_ok;
     wire        l0_vgrant = l0_pick & mem_ok;
     wire        spr_vgrant = spr_pick & mem_ok;
-    assign      vram_req   = ((cpu_vram & (op_we | oq_space)) | l1_pick | l0_pick | spr_pick) & ~reset;
-    assign      vram_we    = cpu_vram & op_we;
-    assign      vram_addr  = cpu_vram ? op_addr : l1_pick ? l1_vaddr : l0_pick ? l0_vaddr : spr_vaddr;
-    assign      vram_wdata = op_wdata;
+    assign      blt_vgrant = blt_pick & mem_ok;
+    assign      vram_req   = ((cpu_vram & (op_we | oq_space)) | l1_pick | l0_pick | spr_pick | blt_pick) & ~reset;
+    assign      vram_we    = (cpu_vram & op_we) | blt_pick;
+    assign      vram_addr  = cpu_vram ? op_addr : l1_pick ? l1_vaddr : l0_pick ? l0_vaddr : spr_pick ? spr_vaddr : blt_vaddr;
+    assign      vram_wdata = cpu_vram ? op_wdata : blt_vdata;
 
     // Who asked: every read video memory takes goes into this queue; the answers
     // come back in the same order, so the front of the queue says whose byte it is.

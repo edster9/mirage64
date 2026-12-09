@@ -18,6 +18,8 @@ story, day by day, is a blog: [How I Used Claude to Build a Retro 64K Computer](
 | **CPU** | NMOS 6502, cycle-exact (Arlet Ottens' Verilog core), 3.15 MHz at power-on, switchable up to 25 MHz |
 | **Memory** | 64 KB RAM; 8 KB BASIC ROM at `$A000`, 8 KB kernel ROM at `$E000` (with RAM underneath, C64-style); 2 MB banked RAM through an 8 KB window |
 | **Video chip** | VERA-style (like the Commander X16), at `$D000`: its own 128 KB of video memory reached through two data ports, 80×30 or 40×30 text, two layers of tiles or bitmaps (1-8 bits a pixel, 320×240 or 640×480, smooth scrolling), 64 hardware sprites, raster interrupts, 256 colours from 4096; VGA in the simulator, HDMI on the board |
+| **Blitter** | at `$D800`: draws into video memory while the CPU works: fills, copies from main RAM (through its second port), transparent copies, stretched, shrunk or mirrored on the way (16.8 fixed-point steps); MAZE3DB's walls in hardware |
+| **Math unit** | at `$D300`: 16 x 16 multiply (2 clocks, on the FPGA's DSP blocks), 32 / 16 divide, multiply-accumulate |
 | **Serial port** | UART at `$D100`: 115200 baud, a 256-byte receive and a 16-byte send buffer, RTS/CTS flow control; a BREAK on the line resets the board |
 | **Mirage Link** | the PC drives a running Mirage 64 over the serial cable: `m64 put/get/ls/run/reset` (a ~300-byte server in the kernel) |
 | **Keyboard** | controller at `$D200` for a USB keyboard: key-event queue, typematic repeat, "key held" bits for games |

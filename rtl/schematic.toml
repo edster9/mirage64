@@ -37,7 +37,7 @@ x1     = 328
 [bus.data]
 label  = "DATA BUS"
 nets   = ["cpu_dout", "ram_dout", "rom_dout", "basic_dout", "sysctl_dout", "uart_dout", "video_dout", "kbd_dout", "spi_dout",
-          "sid_dout", "timer_dout", "pad_dout", "banked_dout", "math_dout"]
+          "sid_dout", "timer_dout", "pad_dout", "banked_dout", "math_dout", "blit_dout"]
 prefix = "D"
 start  = "cpu.DO"
 x1     = 328
@@ -102,7 +102,7 @@ subtitle = "data_mux"
 at = [34, 24]
 w  = 16
 left   = ["dout", "src", "ce", "clk"]
-merge  = { bottom = { label = "D0-D7 x13", pins = ["ram", "rom", "basic", "sysctl", "uart", "video", "kbd", "spi", "sid", "timer", "pad", "banked", "math"] } }
+merge  = { bottom = { label = "D0-D7 x14", pins = ["ram", "rom", "basic", "sysctl", "uart", "video", "kbd", "spi", "sid", "timer", "pad", "banked", "math", "blit"] } }
 info = """Picks which chip's data reaches the CPU on a read.
 On a classic board all chips share one data bus and switch their outputs off
 ("tri-state") when not selected. FPGAs have no tri-state wires inside,
@@ -129,11 +129,13 @@ at = [76, 64]
 w  = 16
 top  = ["addr", "din", "dout"]
 left = ["clk", "en", "we"]
+right = ["b_en", "b_addr", "b_dout"]
 activity = "src:0"
 click = "memory:0x0400"
 info = """64 KB of RAM, $0000-$FFFF. Reads come from here except where a ROM or
 the I/O page ($D000-$DFFF) answers; writes land here everywhere outside the I/O
-page — also "under" the ROMs, as on the C64."""
+page — also "under" the ROMs, as on the C64. A second, read-only port (b_*) lets
+the blitter read it at the same time as the CPU."""
 
 [chip.basic_rom]
 title    = "BASIC ROM 8K"
@@ -324,6 +326,24 @@ $A000-$BFFF (under the BASIC ROM; sysctl's RAMBANK $D605 picks the bank; bank 0 
 ordinary RAM there). The RAM itself is on a memory module (the SDRAM module on the board):
 this chip asks it (xm_req) and the CPU waits (hold) until it answers (xm_ack).
 Zork's story file lives here."""
+
+[chip.blitter]
+title    = "BLITTER"
+subtitle = "blitter · $D800"
+range    = "$D800-$D8FF"
+pitch    = 6
+at = [282, 64]
+w  = 24
+top    = ["addr", "din", "dout"]
+left   = ["clk", "reset", "en", "we"]
+right  = ["hold"]
+bottom = ["ram_en", "ram_addr", "ram_data", "vreq", "vaddr", "vdata", "vgrant"]
+activity = "src:14"
+info = """Draws into video memory by itself while the CPU works on: a rectangle of
+WIDTH x HEIGHT bytes, filled with one value or copied from main RAM (its second
+port), the source stepping in fixed point, so the copy can be stretched, shrunk or
+mirrored (a wall's texture column, a zoomed sprite). It asks for video memory last,
+after the CPU and the picture (vreq / vgrant). A GO while busy holds the CPU."""
 
 [chip.gamepad]
 title    = "GAMEPADS"

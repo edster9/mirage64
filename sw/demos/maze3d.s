@@ -25,6 +25,12 @@
 ;     floor. Two pictures, swapped in the blank, as in SPIN3D
 ;   - textures: 64 x 64, two kinds (brick, stone), each lit and shaded (walls
 ;     facing east or west are darker): sw/tools/make_maze3d_data.py
+;
+; MAZE3DB (built with USE_BLIT, Phase 17): the same, drawn by the blitter ($D800).
+; Two fill jobs paint the ceiling half and the floor half; each wall column is
+; one copy job: from the texture column in RAM, down the picture (step 160),
+; the source stepping by the same 8.8 texels a row. The job is handed over right
+; after its ray is cast: the blitter draws column x while the CPU casts ray x+1.
 ; It takes over the machine (loads at $1000) and leaves through BASIC's cold start.
 ; ============================================================================
 .setcpu "6502"
@@ -217,7 +223,11 @@ frame:  jsr stamp
 ; ============================================================================
 ; The rays: for each column, how far is the wall, and which texture column
 ; ============================================================================
-rays:   ldx #0
+rays:
+.ifdef USE_BLIT
+        jsr fill_bg             ; ceiling and floor: two fill jobs (the walls go over them)
+.endif
+        ldx #0
 @c:     stx col
         clc
         lda pa
@@ -229,6 +239,10 @@ rays:   ldx #0
         sta ra+1
         jsr cast
         ldx col
+.ifdef USE_BLIT
+        jsr blit_col            ; this column's wall: a job for the blitter
+        ldx col
+.endif
         inx
         cpx #COLS
         bne @c
@@ -652,6 +666,97 @@ smul8:  sta ma
 ; ============================================================================
 ; Drawing: each column top to bottom, the port stepping 160 (one row)
 ; ============================================================================
+.ifdef USE_BLIT
+; ============================================================================
+; The blitter draws (MAZE3DB): the jobs were handed over with the rays; here
+; only wait for the last ones to finish (that wait is the "draw" time)
+; ============================================================================
+draw:
+@w:     bit BLT_STATUS
+        bmi @w
+        rts
+
+; ceiling (rows 0-87) and floor (88-175): one fill job each, 160 bytes x 88 rows;
+; then the registers every wall job shares: down a column, one row of texels
+fill_bg:
+        lda #0
+        sta BLT_DST
+        sta BLT_DST+2
+        sta BLT_DSTEP+1
+        sta BLT_DROW+1
+        sta BLT_WIDTH+1
+        sta BLT_HEIGHT+1
+        lda bufhi
+        sta BLT_DST+1
+        lda #1
+        sta BLT_DSTEP
+        lda #COLS
+        sta BLT_DROW
+        sta BLT_WIDTH
+        lda #VIEW_H / 2
+        sta BLT_HEIGHT
+        lda #CEILB
+        sta BLT_VALUE
+        lda #BM_FILL
+        sta BLT_MODE
+        sta BLT_GO
+        lda #<(VIEW_H / 2 * COLS)
+        sta BLT_DST
+        lda bufhi
+        clc
+        adc #>(VIEW_H / 2 * COLS)
+        sta BLT_DST+1
+        lda #FLOORB
+        sta BLT_VALUE
+        sta BLT_GO              ; (waits for the ceiling job to start: the CPU is held)
+        lda #COLS               ; the walls: step one row down, one column a job
+        sta BLT_DSTEP
+        lda #1
+        sta BLT_HEIGHT
+        lda #0
+        sta BLT_SSTEP+2
+        lda #BM_COPY
+        sta BLT_MODE
+        rts
+
+; column X's wall: C_NW rows from row C_NC, the texture column from texel C_V0
+blit_col:
+        ldy C_NW,x
+        beq @none
+        sty BLT_WIDTH
+        ldy C_NC,x
+        txa
+        clc
+        adc R160L,y             ; the top: picture + column + rows x 160
+        sta BLT_DST
+        lda R160H,y
+        adc bufhi
+        sta BLT_DST+1
+        lda C_V0L,x             ; the source: texture column + first texel (8.8)
+        sta BLT_SRC
+        lda C_TZL,x
+        clc
+        adc C_V0H,x
+        sta BLT_SRC+1
+        lda C_TZH,x
+        adc #0
+        sta BLT_SRC+2
+        lda C_DVL,x             ; texels a row (8.8)
+        sta BLT_SSTEP
+        lda C_DVH,x
+        sta BLT_SSTEP+1
+        sta BLT_GO
+@none:  rts
+R160L:
+.repeat VIEW_H + 1, i
+        .byte <(i * COLS)
+.endrep
+R160H:
+.repeat VIEW_H + 1, i
+        .byte >(i * COLS)
+.endrep
+
+.else
 draw:   ldx #0
 @c:     stx col
         stx VID_ADDR_L          ; the column's top: picture + column
@@ -740,6 +845,7 @@ FENT_H:
 .repeat VIEW_H + 1, i
         .byte >(fill_end - 3 * i)
 .endrep
+.endif
 
 ; ============================================================================
 ; The picture swap, the clock, walking
@@ -1894,13 +2000,21 @@ leave:  lda #0
 
 t_banner: .byte 13, 10, "MAZE3D: A RAYCASTER. EVERY 5 SECONDS: PICTURES A SECOND (FPS), HOW MANY", 13, 10
           .byte "IT COULD DRAW, AND THE SHARE OF A 60TH OF A SECOND CASTING RAYS AND DRAWING.", 13, 10, 0
+.ifdef USE_BLIT
+t_sfps:   .byte "MAZE3DB FPS", 0
+.else
 t_sfps:   .byte "MAZE3D  FPS", 0
+.endif
 t_scould: .byte "  COULD DO", 0
 t_srays:  .byte "  RAYS", 0
 t_sdraw:  .byte "%  DRAW", 0
 t_spct:   .byte "%", 13, 10, 0
 t_bye:    .byte "MAZE3D DONE", 13, 10, 0
+.ifdef USE_BLIT
+t_title:  .byte "MIRAGE 64 MAZE3DB", 0
+.else
 t_title:  .byte "MIRAGE 64 MAZE3D", 0
+.endif
 t_tour:   .byte "TOUR", 0
 t_walk:   .byte "WALK", 0
 t_fps:    .byte "FRAMES PER SECOND       COULD DO", 0

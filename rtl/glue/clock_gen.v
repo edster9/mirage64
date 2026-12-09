@@ -41,6 +41,7 @@ module clock_gen #(
     input  wire       hold,      // 1 = the CPU must wait (the memory module, xmem.v) ...
     input  wire       vhold,     // ... or a video data port that isn't ready (video.v)
     input  wire       mhold,     // ... or the math unit is still working on a result (mathu.v)
+    input  wire       bhold,     // ... or the blitter has a job waiting to start (blitter.v)
     output reg        cpu_ce,    // 1 = the CPU advances on this clock
     output reg        c64_tick,  // ~1 MHz: the sound chip's and timer's clock
     output wire       led        // heartbeat
@@ -104,11 +105,11 @@ module clock_gen #(
             2'd2:    pulse = (ce_count[0]   == 1'b0);
             default: pulse = 1'b1;
         endcase
-        cpu_ce = (pulse | due) & ~(hold | vhold | mhold);
+        cpu_ce = (pulse | due) & ~(hold | vhold | mhold | bhold);
     end
     always @(posedge clk) begin
         if (reset)     due <= 1'b0;
-        else if (hold | vhold | mhold) due <= due | pulse;
+        else if (hold | vhold | mhold | bhold) due <= due | pulse;
         else           due <= 1'b0;
     end
 

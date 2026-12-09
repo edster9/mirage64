@@ -26,7 +26,8 @@ second, far beyond a C64: the next goals are about **games**.
 | Phase 14 | **First publication**: the license (MIT; blog CC BY 4.0, done 2026-12-08), the blog's first journey (Days 1-8) | to share with everybody |
 | Phase 15 | **MAZE3D**: a minimal Wolfenstein-style raycaster (textured walls, walk a simple maze) | prove that a first-person maze is feasible on a 6502 |
 | Phase 16 | **Graphics BASIC "cartridge"** + BASIC enhancements; character graphics (a graphics key, LIST quote mode, `FONT`) | games in plain BASIC (25x a C64) |
-| Phase 17 | **Game tools**: the VS Code extension, asset editors, later a game construction kit | making games easy |
+| Phase 17 | **The blitter** ($D800), in stages, each proven by a mini game: 1 fills/copies/stretched columns (MAZE3DB, built), 2 lines + spans (SPIN3D: an Elite-style view), 3 copies in video memory + stretched blocks (a top-down game) | the last big chip: drawing without the CPU (decided with the user, Day 8) |
+| Phase 18 | **Game tools**: the VS Code extension, asset editors, later a game construction kit | making games easy |
 | Then | **Games**: our own takes on the classic arcade genres (maze chase, rock blasting, invaders, ...), then bigger ones: an Elite-style space trading game | the original goal of the machine |
 | Later | mouse + desktop, hardware helpers (a multiplier, if a game needs it), the debug module, Windows build | see "Later" |
 
@@ -608,6 +609,19 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   multiply in 2 clocks), the palette as 0000RRRR GGGGBBBB, the USB ROM in logic, BUILD = 2. Removed: make pnr,
   make synth, blink.v, top.v, primer25k.cst, dock.cst. Board build: 61% logic, 51/56 BSRAM, 7 DSP, 36.8 MHz.
   docs/GETTING_STARTED.md section 6: the real board. make test: all suites pass. NOT yet on the board.
+
+### Phase 17 — The blitter, stage 1 ✔️ in the simulator (2026-12-09, Day 8)
+- Design and plan: `docs/proposals/phase-17-blitter.md` (the user: "we want all of it, in stages, each with a mini game":
+  MAZE3D first, then SPIN3D's ships, then a top-down game).
+- `rtl/video/blitter.v` at `$D800`: WIDTH x HEIGHT bytes; destination DSTEP/DROW (signed), source SSTEP/SROW in 16.8 fixed
+  point; FILL, COPY from main RAM, TRANS (skip VALUE). The source is main RAM through the block RAMs' second port
+  (`ram.v` `b_*`: the CPU never waits, no extra block RAM); writes to video memory asked LAST (after the CPU, layers,
+  sprites: `video.v`); a 4-byte queue; registers copied at the start; a GO while busy holds the CPU (`clock_gen` bhold).
+- `make test-blit`: 900 random jobs vs a C++ model, byte-exact, instant and STRESS memory; registers read back.
+- **MAZE3DB** (`maze3d.s` with USE_BLIT): 2 fill jobs (ceiling, floor) + one copy job per wall column, handed over right
+  after its ray (drawing overlaps the casting). First picture identical to MAZE3D's; **12.0 ms vs 27.1 ms (2.2x)**: 60
+  pictures a second possible (the rays are now the work).
+- Board build: +700 logic cells (64%), BSRAM 51/56 unchanged (main RAM SP -> DPB), 36.7 MHz. NOT yet on the board.
 
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,
