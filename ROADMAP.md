@@ -25,7 +25,7 @@ second, far beyond a C64: the next goals are about **games**.
 | Phase 13 | **Sound on the board**: the sound chip back in the board build, HDMI audio (data islands) | the HDMI audio extractor + a speaker are on the way; PATROL with music is the "full game and sound" demo |
 | Phase 14 | **First publication**: the license (MIT; blog CC BY 4.0, done 2026-12-08), the blog's first journey (Days 1-8) | to share with everybody |
 | Phase 15 | **MAZE3D**: a minimal Wolfenstein-style raycaster (textured walls, walk a simple maze) | prove that a first-person maze is feasible on a 6502 |
-| Phase 16 | **Graphics BASIC "cartridge"** + BASIC enhancements | games in plain BASIC (25x a C64) |
+| Phase 16 | **Graphics BASIC "cartridge"** + BASIC enhancements; character graphics (a graphics key, LIST quote mode, `FONT`) | games in plain BASIC (25x a C64) |
 | Phase 17 | **Game tools**: the VS Code extension, asset editors, later a game construction kit | making games easy |
 | Then | **Games**: our own takes on the classic arcade genres (maze chase, rock blasting, invaders, ...), then bigger ones: an Elite-style space trading game | the original goal of the machine |
 | Later | mouse + desktop, hardware helpers (a multiplier, if a game needs it), the debug module, Windows build | see "Later" |

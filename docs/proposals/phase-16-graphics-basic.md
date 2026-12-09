@@ -88,3 +88,16 @@ can't be typed (the line editor turns Delete into a backspace), so the tokenizer
 - Room: about 120 bytes of ROM, of the 176 free in BASIC's ROM (+107 in the kernel's).
 - Test: a BASIC program typed over serial, LISTed back character for character, RUN, its pictures compared pixel by
   pixel with the engine model of `make test-engine`.
+
+## Added 2026-12-08: character graphics, C64-style (agreed with the user)
+
+The font is already code page 437 (boxes in single and double lines, blocks, shades, card suits, arrows), and it
+is redefinable (video $1E000 + 16 x code). Missing is the comfort of typing them, as the C64's keycaps allowed:
+
+- **A graphics key** (Alt + a key -> a box, block or suit character), in the graphics BASIC's keyboard hook
+  (the kernel ROM is nearly full)
+- **Quote mode in LIST**: characters above 127 inside quotes list as themselves, not as keywords (Microsoft's
+  CONFIG_DATAFLG option; a few bytes of BASIC ROM)
+- **`FONT "name"`**: loads alternate glyphs from the SD card into the font, e.g. our own PETSCII-style pack
+  (diagonals, rounded corners, quarter blocks) in place of rarely used ones (Greek, math). Our own designs.
+- Not planned: a second 256-character set (4 KB more font memory: two block RAMs, one is free).
