@@ -88,7 +88,7 @@ int main(int argc, char** argv) {
     // (Two lines: BASIC's input line holds ~70 characters. The UART is read at 53513 = $D109,
     // its STATUS: reading DATA would take the next line's first character out of its FIFO.)
     m.Serial().Send("PRINT PEEK(54785);PEEK(53760);PEEK(53513);PEEK(54529);PEEK(54299)\r");
-    m.Serial().Send("PRINT PEEK(56324);PEEK(55044):FOR I=1 TO 20:PRINT I;:NEXT\r");
+    m.Serial().Send("PRINT PEEK(56324);PEEK(55044);PEEK(54016):FOR I=1 TO 20:PRINT I;:NEXT\r");
     // (the banked RAM only answers with the BASIC ROM off: a little routine at $C000 reads it)
     const uint8_t bank_code[] = {0xA9, 0x01, 0x8D, 0x04, 0xD6, 0xA9, 0x05, 0x8D, 0x05, 0xD6, 0xAD, 0x00, 0xA0,
                                  0xA9, 0x00, 0x8D, 0x05, 0xD6, 0x8D, 0x04, 0xD6, 0x60};

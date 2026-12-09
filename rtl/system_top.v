@@ -26,6 +26,7 @@
 // Phase 10: interrupts: the timer and the video chip (raster line, end of the
 //           picture) request them on one line, irq_line. The video chip's layers
 //           and sprites. The gamepad controller at $D700.
+// Phase 16: the math unit at $D300 (16 x 16 multiply, 32 / 16 divide).
 //
 // Memory map (Phase 4):
 //   $0000-$9FFF  RAM
@@ -34,6 +35,7 @@
 //   $D000-$DFFF  I/O page   ($D000-$D0FF: video chip — ports into video memory, interrupts
 //                            $D100-$D1FF: UART — data, status
 //                            $D200-$D2FF: keyboard — key events, key state
+//                            $D300-$D3FF: math unit — multiply, divide
 //                            $D400-$D4FF: sound chip (SID-compatible)
 //                            $D500-$D5FF: SPI — the SD card
 //                            $D600-$D6FF: sysctl — LEDs, speed, switches, ID, BANK
@@ -60,7 +62,8 @@ module system_top #(
     parameter HAS_SOUND   = 1,                // the sound chip: silent
     parameter HAS_SPRITES = 1,                // the video chip's sprites: none drawn
     parameter HAS_LAYER0  = 1,                // the video chip's layer 0: off (layer 1, the text, stays)
-    parameter HAS_PADS    = 1                 // the gamepad controller: no pads answer
+    parameter HAS_PADS    = 1,                // the gamepad controller: no pads answer
+    parameter HAS_MATH    = 1                 // the math unit ($D300): multiply, divide
 ) (
     input  wire       clk,        // master clock: 25.175 MHz (the VGA pixel clock)
     input  wire       reset,      // active-high: while 1, the board is held in reset
@@ -146,6 +149,7 @@ module system_top #(
     wire        cpu_irq;      // the interrupt request line: any chip asking
     wire        xmem_hold;    // the memory module (banked RAM) hasn't answered: the CPU waits ...
     wire        video_hold;   // ... or a video data port isn't ready
+    wire        math_hold;    // ... or the math unit is still working on a result
     wire        timer_irq, video_irq;   // ... the chips that may ask
 
     // ========================================================================
@@ -170,6 +174,7 @@ module system_top #(
         .ntsc     (bank[7]),
         .hold     (xmem_hold),
         .vhold    (video_hold),
+        .mhold    (math_hold),
         .cpu_ce   (cpu_ce),
         .c64_tick (c64_tick),
         .led      (led)
@@ -203,6 +208,7 @@ module system_top #(
     // Address decoder: chip selects, write strobes, read commits
     // ========================================================================
     wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we, sid_we, timer_we, banked_sel;
+    wire       math_we, math_rd;
     wire [3:0] rd_src;                 // who answers a read
     wire       video_re, uart_re, timer_re;   // read commits (dummy-read protection) ...
     wire       video_rd;                      // this CPU cycle reads the video chip
@@ -222,6 +228,8 @@ module system_top #(
         .spi_we    (spi_we),
         .sid_we    (sid_we),
         .timer_we  (timer_we),
+        .math_we   (math_we),
+        .math_rd   (math_rd),
         .banked_sel(banked_sel),
         .ram_bank  (ram_bank),
         .basic_off (bank[0]),
@@ -236,7 +244,7 @@ module system_top #(
 
     // ---- Each chip's data output, gathered by the data selector at the end
     wire [7:0] ram_dout, rom_dout, basic_dout, sysctl_dout, uart_dout, video_dout, kbd_dout, spi_dout,
-               sid_dout, timer_dout, pad_dout, banked_dout;
+               sid_dout, timer_dout, pad_dout, banked_dout, math_dout;
 
     // ========================================================================
     // Memory
@@ -384,6 +392,19 @@ module system_top #(
         .irq     (timer_irq)
     );
 
+    // Math unit at $D300: 16 x 16 multiply, 32 / 16 divide, in 17 clocks
+    mathu #(.ENABLE(HAS_MATH)) mathu (
+        .clk     (clk),
+        .reset   (sys_reset),
+        .en      (cpu_ce),
+        .addr    (cpu_addr[3:0]),
+        .we      (math_we),
+        .rd      (math_rd),
+        .din     (cpu_dout),
+        .dout    (math_dout),
+        .hold    (math_hold)
+    );
+
     // Gamepads at $D700: two PS2 pads, asked for their buttons ~90 times a second
     gamepad #(.ENABLE(HAS_PADS)) gamepad (
         .clk     (clk),
@@ -481,6 +502,7 @@ module system_top #(
         .timer  (timer_dout),
         .pad    (pad_dout),
         .banked (banked_dout),
+        .math   (math_dout),
         .dout   (cpu_din)
     );
 

@@ -165,6 +165,27 @@ SID_OSC3    = $D41B ; R  voice 3's waveform (top 8 bits): random numbers with no
 SID_ENV3    = $D41C ; R  voice 3's envelope level
 SID_MODEL   = $D41D ; Mirage 64 only: bit 0 = 8580 model (0 = 6581)
 
+; ---- Math unit ($D300): multiply, divide (Phase 16) ------------------------------
+; Write A (and AH for a divide), MODE, then B: writing MATH_B_HI starts it; read the
+; RESULT (the CPU waits the few clocks until it's ready, 17 at most).
+MATH_A_LO  = $D300  ; R/W  multiplicand / dividend bits 15..0
+MATH_A_HI  = $D301
+MATH_B_LO  = $D302  ; R/W  multiplier / divisor
+MATH_B_HI  = $D303  ; R/W  (writing it STARTS the operation)
+MATH_AH_LO = $D304  ; R/W  dividend bits 31..16 (divide)
+MATH_AH_HI = $D305
+MATH_MODE  = $D306  ; R/W  bit 0: 0 multiply, 1 divide; bit 1: signed; bit 2: accumulate
+                    ;      (RESULT += each product). Writing MODE clears RESULT.
+MATH_R0    = $D308  ; R    multiply: product bits 7..0 (R1 15..8, R2 23..16, R3 31..24)
+MATH_R1    = $D309  ;      divide: R0/R1 the quotient, R2/R3 the remainder
+MATH_R2    = $D30A
+MATH_R3    = $D30B
+MATH_STATUS = $D30C ; R    bit 0 busy, bit 7 the last divide failed (by zero / too big)
+MATH_MUL   = %00
+MATH_DIV   = %01
+MATH_SIGNED = %10
+MATH_ACC   = %100
+
 ; ---- Gamepads ($D700): two PS2 pads, asked ~90 times a second (Phase 10d) -------
 PAD1      = $D700   ; R    pad 1, 1 = pressed: bit 0 SELECT 1 L3 2 R3 3 START 4 UP 5 RIGHT 6 DOWN 7 LEFT
 PAD1H     = $D701   ; R    bit 0 L2 1 R2 2 L1 3 R1 4 TRIANGLE 5 CIRCLE 6 CROSS 7 SQUARE

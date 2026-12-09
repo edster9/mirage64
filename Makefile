@@ -162,7 +162,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
 
@@ -229,7 +229,7 @@ GAME_PRGS   := $(patsubst sw/games/%.s,$(GAMES_BUILD)/%.prg,$(wildcard sw/games/
 ENGINE_BUILD := $(BUILD)/engine
 ENGINE_PRGS := $(ENGINE_BUILD)/engine.prg $(ENGINE_BUILD)/engine_drive.prg
 DEMOS_BUILD := $(BUILD)/demos
-DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg $(DEMOS_BUILD)/maze3d.prg
+DEMO_PRGS   := $(DEMOS_BUILD)/spin3d.prg $(DEMOS_BUILD)/spin3dm.prg $(DEMOS_BUILD)/maze3d.prg
 ZORK_PRG    := $(BUILD)/zmachine/zork.prg
 MUSIC_BUILD := $(BUILD)/music
 MUSIC_SIDS  := $(patsubst sw/music/%.s,$(MUSIC_BUILD)/%.sid,$(wildcard sw/music/*.s))
@@ -267,6 +267,11 @@ $(ENGINE_BUILD)/engine_drive.prg: sw/engine/engine_drive.s sw/examples/prg.cfg
 	@mkdir -p $(ENGINE_BUILD)
 	ca65 -o $(ENGINE_BUILD)/engine_drive.o $<
 	ld65 -C sw/examples/prg.cfg -o $@ $(ENGINE_BUILD)/engine_drive.o
+
+# SPIN3DM: the same, multiplying and dividing on the math unit ($D300): before / after
+$(DEMOS_BUILD)/spin3dm.prg: sw/demos/spin3d.s $(DEMOS_BUILD)/spin3d_data.inc sw/games/game.cfg sw/include/mirage64.inc
+	ca65 -g -D USE_MATH -I sw/include -I $(DEMOS_BUILD) -l $(DEMOS_BUILD)/spin3dm.lst -o $(DEMOS_BUILD)/spin3dm.o $<
+	ld65 -C sw/games/game.cfg -Ln $(DEMOS_BUILD)/spin3dm.lbl -o $@ $(DEMOS_BUILD)/spin3dm.o
 
 $(DEMOS_BUILD)/maze3d_data.inc: sw/tools/make_maze3d_data.py
 	@mkdir -p $(DEMOS_BUILD)
@@ -712,6 +717,19 @@ test-sdram16: check-env
 	./$(TEST)/sdram16_obj/sdram16_test
 # The board build's computer (video memory on the memory module) + sdram16 + the
 # simulated chip, whole: boots BASIC and types over serial
+# The math unit at $D300 against C++ arithmetic (sim/test/math_test.cpp + math_drive.s)
+test-math: check-env rom examples
+	@mkdir -p $(TEST)/math_obj
+	ca65 -I sw/include -o $(TEST)/math_drive.o sim/test/math_drive.s
+	ld65 -C sw/examples/prg.cfg -o $(TEST)/math_drive.prg $(TEST)/math_drive.o
+	verilator --cc --exe --build -j 0 $(VERILATOR_OPTS) \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3" $(ROM_PARAMS) \
+	  --Mdir $(TEST)/math_obj -o math_test \
+	  -CFLAGS "$(NATIVE_OPT) -std=c++17 -I$(COMMON)" -LDFLAGS "$(NATIVE_OPT)" \
+	  $(VLT) $(RTL) $(abspath sim/test/math_test.cpp $(COMMON)/machine.cpp $(COMMON)/vga_monitor.cpp $(COMMON)/sd_card.cpp \
+	                          $(COMMON)/fat32.cpp) > /dev/null
+	./$(TEST)/math_obj/math_test
+
 # The core engine's graphics against a model, pixel by pixel (sim/test/engine_test.cpp)
 test-engine: check-env rom examples
 	@mkdir -p $(TEST)/engine_obj
@@ -765,7 +783,7 @@ test-sound: check-env rom examples
 	./$(TEST)/sound_obj/sound_test
 
 # Everything that can say PASS/FAIL.
-test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine
+test: test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math
 
 # -------------------------------------------------------- debug tools ----
 # Full-design waveform recorder: a separate build WITH Verilator tracing

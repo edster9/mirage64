@@ -275,6 +275,12 @@ start:  cld
         lda #3                  ; 25.2 MHz
         sta SPEED
         jsr copy_tables
+.ifdef USE_MATH
+        lda #MATH_MUL           ; the math unit: unsigned multiplies, A's high byte 0
+        sta MATH_MODE
+        lda #0
+        sta MATH_A_HI
+.endif
         jsr save_palette
         jsr set_palette
         jsr text_setup
@@ -1020,6 +1026,17 @@ mul7:   jsr smul8
         rol
         rts
 
+.ifdef USE_MATH
+; ---- Multiply on the math unit ($D300): unsigned A x Y -> A = high, X = low -----------
+; (MATH_A_HI and MATH_MODE stay 0: set at the start. The read waits for the answer.)
+umul8:  sta MATH_A_LO
+        sty MATH_B_LO
+        lda #0
+        sta MATH_B_HI           ; go
+        ldx MATH_R0
+        lda MATH_R1
+        rts
+.else
 ; ---- Multiply: unsigned A x Y -> A = high, X = low (quarter squares) --------------
 ;   a.y = (a+y)^2/4 - (a-y)^2/4: two table look-ups and a subtraction.
 umul8:  sta um1+1
@@ -1034,6 +1051,7 @@ um2:    sbc SQ2L,y
 um3:    lda SQ1H,y
 um4:    sbc SQ2H,y
         rts
+.endif
 
 ; signed A x Y -> A = high, X = low
 smul8:  sta ma
@@ -1083,6 +1101,57 @@ load_shape:
         sta fb
         rts
 
+.ifdef USE_MATH
+; ---- Turn every point on the math unit: each turned coordinate is a sum of three
+; products (a row of the matrix times the point), added up by the unit itself
+; (multiply-accumulate): three pairs in, one answer out.
+mhi     = $82B0                 ; (9) the matrix entries' high bytes (signs)
+.macro TERM k, src
+        lda mat+k
+        sta MATH_A_LO
+        lda mhi+k
+        sta MATH_A_HI
+        lda (src),y
+        sta MATH_B_LO
+        and #$80                ; (the high byte: the sign)
+        beq :+
+        lda #$FF
+:       sta MATH_B_HI           ; go: RESULT += m x v
+.endmacro
+.macro ROW k, accl, acch
+        lda #MATH_MUL | MATH_SIGNED | MATH_ACC
+        sta MATH_MODE           ; (clears RESULT)
+        TERM k, vx_p
+        TERM k+1, vy_p
+        TERM k+2, vz_p
+        lda MATH_R0
+        sta accl,y
+        lda MATH_R1
+        sta acch,y
+.endmacro
+transform:
+        ldx #8
+@sx:    lda mat,x
+        and #$80
+        beq @p
+        lda #$FF
+@p:     sta mhi,x
+        dex
+        bpl @sx
+        ldy #0
+@v:     ROW 0, ACCXL, ACCXH
+        ROW 3, ACCYL, ACCYH
+        ROW 6, ACCZL, ACCZH
+        iny
+        cpy nv
+        beq @done
+        jmp @v
+@done:  lda #MATH_MUL           ; (back to plain multiplies for umul8)
+        sta MATH_MODE
+        lda #0
+        sta MATH_A_HI
+        jmp project
+.else
 ; ---- Turn every point (9 passes: one a matrix entry), then project it --------------
 transform:
         ldx nv
@@ -1107,6 +1176,7 @@ transform:
         cmp #9
         bne @pass
         jmp project
+.endif
 
 ; One pass: ACC[row] += m x V[col] for every point. tmp3 = row x 3 + col.
 pass:   ldx tmp3
@@ -2416,6 +2486,32 @@ er_gr:  EDGE_LOOP XRL, XRH, 1, 0
 er_gl:  EDGE_LOOP XRL, XRH, 1, 1
 
 ; dvd (16) / dvs (8) -> dvd, remainder in A
+.ifdef USE_MATH
+; dvd (16) / dvs (8) -> dvd, remainder in A: on the math unit
+div16_8:
+        lda dvd
+        sta MATH_A_LO
+        lda dvd+1
+        sta MATH_A_HI
+        lda #0
+        sta MATH_AH_LO
+        sta MATH_AH_HI
+        lda #MATH_DIV
+        sta MATH_MODE
+        lda dvs
+        sta MATH_B_LO
+        lda #0
+        sta MATH_B_HI           ; go
+        lda MATH_R0
+        sta dvd
+        lda MATH_R1
+        sta dvd+1
+        lda #0                  ; (multiplies again, A's high byte 0)
+        sta MATH_MODE
+        sta MATH_A_HI
+        lda MATH_R2             ; the remainder
+        rts
+.else
 div16_8:
         lda #0
         ldx #16
@@ -2430,6 +2526,7 @@ div16_8:
 @n:     dex
         bne @l
         rts
+.endif
 
 ; ---- 320 STAs in a row: jump in at fill_end - 3 x width ------------------------------
 fill_top:
@@ -3192,16 +3289,27 @@ leave:  lda #0
 ; ============================================================================
 ; Text
 ; ============================================================================
+.ifdef USE_MATH
+t_banner: .byte 13, 10, "SPIN3DM: WITH THE MATH UNIT ($D300) FOR MULTIPLY AND DIVIDE.", 13, 10
+          .byte "EACH TEST'S AVERAGE: PICTURES A SECOND (FPS),", 13, 10
+          .byte "HOW MANY IT COULD DRAW, AND THE SHARE OF A 60TH OF A SECOND SPENT", 13, 10
+          .byte "WIPING, ON 3D MATH, AND DRAWING.", 13, 10, 0
+.else
 t_banner: .byte 13, 10, "SPIN3D: 3D BENCHMARK. EACH TEST'S AVERAGE: PICTURES A SECOND (FPS),", 13, 10
           .byte "HOW MANY IT COULD DRAW, AND THE SHARE OF A 60TH OF A SECOND SPENT", 13, 10
           .byte "WIPING, ON 3D MATH, AND DRAWING.", 13, 10, 0
+.endif
 t_sfps:   .byte "FPS", 0
 t_scould: .byte "  COULD DO", 0
 t_serase: .byte "  ERASE", 0
 t_smath:  .byte "%  MATH", 0
 t_sdraw:  .byte "%  DRAW", 0
 t_bye:    .byte "SPIN3D DONE", 13, 10, 0
+.ifdef USE_MATH
+t_title:  .byte "3D BENCHMARK + MATH UNIT      TEST", 0
+.else
 t_title:  .byte "MIRAGE 64 3D BENCHMARK        TEST", 0
+.endif
 t_fps:    .byte "FRAMES PER SECOND       COULD DO", 0
 t_shares: .byte "ERASE    %   MATH    %   DRAW    %", 0
 t_keys:   .byte "SPACE NEXT  B BACK  H HOLD  Q QUIT", 0
