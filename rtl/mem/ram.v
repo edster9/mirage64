@@ -37,8 +37,11 @@ module ram #(
 
     always @(posedge clk) begin
         if (en) begin
+            // On a write the output keeps its last value ("no change"): nothing reads
+            // it in a write cycle, and it is the mode every block RAM supports (the
+            // GW5A's can't read-before-write in this shape: Gowin's tools refuse it)
             if (we) mem[addr] <= din;
-            dout <= mem[addr];           // read-before-write: a write shows up next read
+            else    dout <= mem[addr];
         end
     end
 

@@ -398,7 +398,7 @@ module video #(
 
     always @(posedge clk) begin
         if (int_go & op_we & op_font) font_mem[op_addr[11:0]] <= op_wdata;
-        font_cpu_q <= font_mem[op_addr[11:0]];
+        else                          font_cpu_q <= font_mem[op_addr[11:0]];   // (no read on a write: see ram.v)
     end
     // The other port: the layers in TEXT mode, taking turns
     wire l1_fgrant = l1_freq & (~l0_freq | turn);
@@ -407,7 +407,7 @@ module video #(
     always @(posedge clk) begin
         if (int_go & op_we & op_pal & ~op_addr[0]) pal[op_addr[8:1]][7:0]  <= op_wdata;
         if (int_go & op_we & op_pal &  op_addr[0]) pal[op_addr[8:1]][12:9] <= op_wdata[3:0];
-        pal_cpu_q <= pal[op_addr[8:1]];
+        if (!(int_go & op_we & op_pal)) pal_cpu_q <= pal[op_addr[8:1]];   // (no read on a write: see ram.v)
     end
     always @(posedge clk) begin
         if (reset) int_rd_valid <= 1'b0;

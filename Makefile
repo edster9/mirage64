@@ -162,6 +162,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
 
+.PHONY: board-gowin prog-gowin
 .PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-zork test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math zref pnr board prog flash term board-run test-web wave schematic lint synth clean check-env check-emcc
 
 all: sim
@@ -897,6 +898,12 @@ prog: check-env
 # FPGA's RAM for a quick try; the flash copy comes back at the next power-up.
 # (A bitstream using the I2C config pins B2/C2 together with HDMI's ODDRs did not
 # boot from flash, though it loaded fine into RAM: the board build avoids B2/C2.)
+# The same board, built by Gowin's own tools (Windows, licensed: boards/primer25k/gowin/build.sh)
+board-gowin: rom
+	boards/primer25k/gowin/build.sh
+prog-gowin: check-env
+	openFPGALoader -b tangprimer25k build/board/gowin/serial.fs
+
 flash: check-env
 	openFPGALoader -b tangprimer25k -f $(BOARD_BUILD)/$(BIT).fs
 # The serial port without a kernel driver: WSL's kernel has no ftdi_sio module, so

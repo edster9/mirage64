@@ -543,6 +543,33 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   the PlayStation): for the next-generation machine. Kept: divides ~300 -> ~40 cycles; for CIRCLE, game math.
 - Board build with the SID, HDMI audio packets and the math unit: 70% LUTs, 55/56 BSRAM, 35.3 MHz; flashed, boots.
 
+### Phase 16b — The graphics BASIC on the board, and Gowin's own tools (2026-12-08)
+- **Graphics BASIC v1 on the real board:** BASIC's hooks in the flashed build; `RUN "GBASIC"` (on the card);
+  GRAPHICS/CLS/COLOR/PLOT/LINE/BOX/FILL/CIRCLE/PAD() work; the user's pad is on P2: `PAD(2)` (Circle 8192,
+  Triangle 4096). Install no longer calls BASIC's CLR (it resets the CPU stack: from the monitor it looped).
+- **Gowin EDA, headless** (`make board-gowin`, `boards/primer25k/gowin/build.sh`: gw_sh.exe from WSL, sources
+  copied to C:\temp\mirage64-gowin; the user's education license). Needed: `use_cpu_as_gpio` etc.; memories
+  without read-before-write (ram.v, the font, the palette keep their output on a write: same behavior here);
+  Arlet's ALU renamed (as in the open-source flow). Result: logic **12,323 LUTs (54%)** vs 15,904 (69%), the
+  SID's multiplier in DSP blocks automatically, CPU clock 36.5 MHz.
+- **The Gowin build on the board** (loaded, not flashed; 25.0 MHz, measured: 1,800 pictures in 30.29 s = 59.4 Hz):
+  boots, keyboard, SD card, SPIN3D, SPIN3DM, MAZE3D all fine (the user). Two fixes in the copies first: the USB
+  host's ROM image wasn't copied (Gowin only warns, then sweeps the empty ROM: no keyboard; now built in logic,
+  else it was BSRAM #57), and Gowin mis-maps the palette's 13-bit RRRR-0-GGGGBBBB lane layout (scrambled colors,
+  red bits in different places for write and read): its copy uses 16 bits, 0000RRRR GGGGBBBB (two 8-bit lanes).
+  Logic 13,846 LUTs (61%), **BSRAM 54/56**, fmax 37.2 MHz.
+- **No shadow SRAM on the GW5A-25**: Gowin: "Not support distributed RAM in current device" (my earlier memory
+  inventory was wrong). A memory marked `distributed_ram` becomes flip-flops: the sprite attributes (2 x 64 x 32
+  bits) freed 4 BSRAM but cost 2,900 LUTs (CLS 98%): rejected. Real savings must come from block RAM layouts:
+  the sprite attributes (4 BSRAM for 4 Kbit: 32-bit reads), the palette (2 copies, one per read port), the
+  serial FIFOs (1 each).
+- **Found by Gowin's checks: our PLL runs out of spec**: 50 MHz / IDIV 5 = a 10 MHz comparison frequency, the
+  GW5A's minimum is 19 MHz (it works, but out of spec). Exactly 25.2 MHz with the x5 (HDMI), x2 (SDRAM) and 12 MHz
+  (USB) ratios is impossible in spec from a 50 MHz crystal. In-spec choice: **25.0 MHz** (VCO 1250: 25.0 / 125 /
+  12.02 / 50.0; the CPU 0.8% slower, 59.5 Hz refresh; the C64 clock, the UART divisor and CTS recomputed from a
+  clock parameter). **Decision pending (the user).** The Gowin build runs at 25.0 (below).
+- The dock's USB bridge (BL616) once stopped sending board -> PC (input still worked); only unplugging it fixed it.
+
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,
   **CC BY 4.0** for the blog; third-party licenses checked (all compatible; README "License").
