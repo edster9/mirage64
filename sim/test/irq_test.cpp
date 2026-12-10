@@ -200,6 +200,9 @@ int main(int argc, char** argv) {
     const int counted_inc = m.Peek(0xC040);
     Check(counted_inc >= 59 && counted_inc <= 61,
           Fmt("... acknowledged with INC $D019 (C64 style): %ld in 1 s (60, not an endless stream)", counted_inc));
+    // $D02F ISRSET (Day 9): 1s set flags (SPRCOL here: no sprites, so nothing else sets it)
+    const std::string isrset = Type(m, "POKE 53274,0:POKE 53295,4:PRINT PEEK(53273) AND 4:POKE 53273,4");
+    Check(isrset.find(" 4 ") != std::string::npos && !(m.Peek(0xD019) & 4), "$D02F sets a flag ($D019 bit 2), writing $D019 clears it");
     Type(m, "POKE 53274,0:POKE 788," + std::to_string(cinv0 & 255) + ":POKE 789," + std::to_string(cinv0 >> 8));
 
     // ---- 3b. Timer 2 ($DD00) on the NMI pin (Day 9), through NMINV ($0318) ----------

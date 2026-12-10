@@ -33,6 +33,7 @@ VID_RASTER   = $D012    ; W raster interrupt line (0..511, bits 7..0); R scanlin
 VID_ISR      = $D019    ; R interrupts that happened (bit 7: an enabled one is waiting);
                         ; W 1s acknowledge (clear) them
 VID_IEN      = $D01A    ; R/W which of them interrupt the CPU
+VID_ISRSET   = $D02F    ; W   (Day 9) 1s SET those flags of VID_ISR (a program playing the VIC-II's part)
 VI_RASTER    = %00000001 ; ... the raster line is next (the line before it has just ended)
 VI_VSYNC     = %00001000 ; ... the picture is finished (line 479 drawn)
 ; Layers (Phase 10b): layer 1 in front (the text screen at power-on), layer 0 behind;

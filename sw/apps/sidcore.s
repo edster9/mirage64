@@ -281,7 +281,12 @@ start_song:
 loop:   lda TIMER_ICR           ; a beat? (reading clears the flag)
         and #1
         beq @keys
-        lda #<play_via
+        lda VID_IEN             ; a tune on the raster interrupt: its handler looks for the
+        lsr                     ; raster flag ($D019), which our screen sets at its own rate
+        bcc @call               ; (59.5 a second on the board): we play the VIC-II's part and
+        lda #1                  ; raise it on our beat, or a beat would be skipped now and then
+        sta VID_ISRSET
+@call:  lda #<play_via
         ldx #>play_via
         jsr call_tune
 @keys:  jsr getkey

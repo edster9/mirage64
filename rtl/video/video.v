@@ -261,6 +261,9 @@ module video #(
     // value (INC: $81 -> $82, bit 0 clear!), so a read-modify-write clears what was read too.
     always @(posedge clk) begin
         if (we && addr == 6'd25) isr <= isr & ~({din[3], din[2], 1'b0, din[0]} | (rmw ? isr : 4'd0));
+        // $D02F ISRSET (Day 9, Mirage only): 1s SET flags. A player playing the VIC-II's part
+        // for a C64 tune raises "raster" itself, on its own beat (SIDPLAY)
+        if (we && addr == 6'd47) isr <= isr | {din[3], din[2], 1'b0, din[0]};
         if (raster_hit) isr[0] <= 1'b1;
         if (vsync_hit)  isr[3] <= 1'b1;
         if (vsync_hit && spr_meeting) isr[2] <= 1'b1;      // sprites met in the picture just finished

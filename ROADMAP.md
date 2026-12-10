@@ -720,6 +720,10 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
     NMI, no zero page: it plays on under BASIC); the graphics BASIC's `SAMPLE "F.SMP",b` / `SAMPLE b` / `SAMPLE 0`
     (keyword 10: after PAD, so saved programs keep their numbers); `TALK.BAS`. make test-engine: a 500 Hz test tone
     loaded and played from BASIC, measured at the audio pins; BASIC works on meanwhile. On the board: it runs.
+  - The user's ears on the board: TALK "sounds pretty good"; Ghostbusters' tune "very perfect" but a hiccup every
+    ~3 s: the handler plays only when the raster flag ($D019 bit 7) is up; SIDPLAY's beat (an NTSC frame, 59.83/s)
+    outran the board's screen (59.52/s at 25.0 MHz) once every 1 / 0.31 = 3.2 s. New **$D02F ISRSET** (Mirage only:
+    1s set flags): the player raises the raster flag on its own beat. (TALK's Q: the USB keyboard gives "q".)
 
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,
