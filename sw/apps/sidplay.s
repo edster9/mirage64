@@ -28,7 +28,7 @@ TOP_ROW   = 3                   ; the list's first screen row
 C_NORM    = $6E                 ; light blue on blue (the screen's colors)
 C_SEL     = $E6                 ; reversed: the chosen tune
 C_HEAD    = $67                 ; yellow on blue
-C_DIM     = $6B                 ; grey on blue (RSID, or it doesn't fit: not playable yet)
+C_DIM     = $6B                 ; grey on blue (it doesn't fit: not playable)
 MENU_SEL  = $0311               ; (shared with the player, sw/apps/sidcore.s)
 MENU_FLAG = $0312
 MENU_BACK = $A5
@@ -169,13 +169,17 @@ pad:    lda PAD1
 
 ; ---- Play the chosen tune: its path into LINK_BUF, then the player ----------------
 play:   ldx sel
-        lda KIND,x              ; only 'P' tunes that fit (grey ones: not yet)
+        lda KIND,x              ; PSID and RSID tunes that fit (not grey ones)
         cmp #'P'
         beq @any
+        cmp #'R'
+        beq @any
         jmp keys
-@any:
-        lda sel
+@any:   lda sel
         sta MENU_SEL
+        sta idx
+        jsr header              ; (its header again, into LINK_BUF; lo/hi: where it goes)
+        jsr info
         ldx #0
 @d:     lda dir,x               ; "/MUSIC/"
         beq @n
@@ -315,7 +319,8 @@ header: ldx #0
 @r:     rts
 
 ; Does tune idx fit? Its bytes go from `lo` to `hi`: not below $0800 (the player),
-; not into $9B00-$9FFF (the DOS) or $D000-$DFFF (I/O). If not: KIND = 'X'.
+; not into $D000-$DFFF (I/O). If not: KIND = 'X'. (Bytes for the DOS's memory,
+; $9B00-$9FFF, are fine: the player parks them in banked RAM.)
 ; (LINK_BUF: the header; +6/7 the data's offset, +8/9 the load address, big-endian)
 fits:   ldx idx
         lda LINK_BUF+8
@@ -363,13 +368,7 @@ fits:   ldx idx
         lda lo+1
         cmp #$08
         bcc @no
-        lda hi+1                ; overlaps $9B-$9F: the last page >= $9B and the first <= $9F
-        cmp #$9B
-        bcc @io
-        lda lo+1
-        cmp #$A0
-        bcc @no
-@io:    lda hi+1
+        lda hi+1                ; overlaps $D0-$DF: the last page >= $D0 and the first <= $DF
         cmp #$D0
         bcc @yes
         lda lo+1
@@ -482,11 +481,9 @@ list:   lda sel
         tax
         lda #C_NORM
         ldy KIND,x
-        cpy #'R'
-        beq @dim
         cpy #'X'
         bne @col
-@dim:   lda #C_DIM
+        lda #C_DIM
 @col:   cpx sel
         bne @set
         lda #C_SEL
@@ -599,6 +596,64 @@ put:    sta VID_DATA
         sta VID_DATA
         rts
 
+; ---- What the player shows first: the tune's title, composer, release, where it goes
+; (LINK_BUF: its header; lo/hi from `fits`)
+info:   lda #<t_banner
+        ldx #>t_banner
+        jsr K_PUTS
+        jsr K_CRLF
+        ldx #$16                ; name, author, released: 32 characters each
+        jsr hfield
+        ldx #$36
+        jsr hfield
+        ldx #$56
+        jsr hfield
+        lda #<t_at
+        ldx #>t_at
+        jsr K_PUTS
+        lda lo+1
+        jsr K_PRBYTE
+        lda lo
+        jsr K_PRBYTE
+        lda #'-'
+        jsr K_CHROUT
+        lda #'$'
+        jsr K_CHROUT
+        inc hi                  ; (the end: the byte after the last)
+        bne @h
+        inc hi+1
+@h:     lda hi+1
+        jsr K_PRBYTE
+        lda hi
+        jsr K_PRBYTE
+        lda LINK_BUF+7          ; a v2 header's flags: the chip model (bits 4-5: 10 = 8580)
+        cmp #$7C
+        bcc @old
+        lda LINK_BUF+$77
+        and #$30
+        cmp #$20
+        bne @old
+        lda #<t_8580
+        ldx #>t_8580
+        bne @m
+@old:   lda #<t_6581
+        ldx #>t_6581
+@m:     jsr K_PUTS
+        lda #<t_nkeys
+        ldx #>t_nkeys
+        jmp K_PUTS
+hfield: ldy #32                 ; "  " and LINK_BUF+X: up to 32 characters or a 0
+        lda #' '
+        jsr K_CHROUT
+        jsr K_CHROUT
+@l:     lda LINK_BUF,x
+        beq @e
+        jsr K_CHROUT
+        inx
+        dey
+        bne @l
+@e:     jmp K_CRLF
+
 ; ---- The list on the serial port too (a terminal can't see the screen) ----------
 to_serial:
         lda #0
@@ -648,7 +703,12 @@ ser:    bit UART_STATUS
 dir:     .byte "/MUSIC/", 0
 dir_only: .byte "/MUSIC", 0
 t_head:  .byte "SIDPLAY: COMMODORE 64 MUSIC FROM /MUSIC", 0
-t_keys:  .byte "UP/DOWN (W/S, PAD): CHOOSE   ENTER (X): PLAY   Q: BASIC   GREY: CAN'T PLAY YET", 0
+t_keys:  .byte "UP/DOWN (W/S, PAD): CHOOSE   ENTER (X): PLAY   Q: BASIC   GREY: DOESN'T FIT", 0
+t_banner: .byte FF, "SIDPLAY: C64 MUSIC", CR, LF, 0
+t_at:    .byte "  AT $", 0
+t_6581:  .byte ", 6581", CR, LF, 0
+t_8580:  .byte ", 8580", CR, LF, 0
+t_nkeys: .byte "  N/P: SONG  Q: QUIT", CR, LF, 0
 latin:   .byte "AAAAAAACEEEEIIIIDNOOOOOXOUUUUYPS"     ; $C0-$DF (and $E0-$FF)
 pathbuf: .res 24
 t_none:  .byte "NO .SID FILES IN /MUSIC", 0

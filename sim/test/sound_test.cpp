@@ -352,7 +352,7 @@ int main(int argc, char** argv) {
             p.TakeAudio(part);
             sound.insert(sound.end(), part.begin(), part.end());
             const int bar = p.Peek(uint16_t(bar_addr));
-            if (said.find("AT $") != std::string::npos && bar != last) {
+            if (said.find("  SONG ") != std::string::npos && bar != last) {   // (after INIT: the player says SONG)
                 if (last >= 0) changes[n++] = t;
                 last = bar;
             }

@@ -28,8 +28,19 @@
 ; address, the flags, A, X, Y; jump through $0314), and puts the C64 kernel's
 ; ending at $EA31/$EA7E/$EA81 in the RAM under our kernel ROM.
 ;
-; Not playable: RSID tunes (they need a whole C64: the VIC-II's raster
-; interrupts, the CIA's other parts), tunes that overlap $9B00-$9FFF (our DOS) or I/O.
+; RSID tunes (Day 8) expect a C64 as its kernel leaves it: $01 = $37, the CIA
+; timer interrupting ~60 times a second. INIT then sets up what it wants: the
+; VIC-II's raster interrupt ($D01A bit 0: once a frame, 50 Hz), or the timer;
+; its handler at $0314, or (ROMs off, $01 = $35) straight in the 6502's vector
+; at $FFFE. After INIT, SIDPLAY looks at which, and calls that on every beat.
+;
+; The DOS's memory ($9B00-$9FFF): a tune's bytes for it are PARKED in banked RAM
+; while loading, and swapped in around every call to the tune: between calls
+; the kernel and the DOS find their memory as they left it. (2.5 KB copied per
+; beat: the CPU runs at 25 MHz while a tune is parked.)
+;
+; The menu checks that a tune fits (not below $0800, not into I/O) and shows its
+; title, composer and where it loads; this player reads the header again.
 ; ============================================================================
 .setcpu "6502"
 .include "mirage64.inc"
@@ -51,6 +62,8 @@ minutes   = $030C
 old_cinv  = $030D               ; (2) the interrupt vector before the tune changed it
 old_ien   = $030F               ; the video chip's interrupt enables before
 divisor   = $0310               ; (decimal)
+parked    = $0313               ; PARK: the tune has bytes for $9B00-$9FFF, in banked RAM; else 0
+PARK      = 1                   ; that bank (Zork's: free while SIDPLAY runs)
 MENU_SEL  = $0311               ; the menu's: the tune chosen (kept while a tune plays)
 MENU_FLAG = $0312               ; MENU_BACK: the menu was started again by the player
 MENU_BACK = $A5
@@ -69,9 +82,10 @@ start:  sei                     ; no interrupts while we play: the beat is polle
         sta old_cinv+1
         lda VID_IEN
         sta old_ien
-        lda #<banner
-        ldx #>banner
-        jsr K_PUTS
+        lda SPEED
+        sta old_speed
+        lda #0
+        sta parked
         lda #<LINK_BUF          ; the file the menu chose (its path in LINK_BUF)
         ldx #>LINK_BUF
         ldy #0
@@ -100,14 +114,9 @@ load:   ldy #0
 @v1:    lda #0
         sta HDR+$77             ; (no flags: PAL, 6581)
 @checked:
-        lda HDR                 ; "PSID"?
-        cmp #'P'
+        lda HDR+1               ; "PSID" or "RSID"
+        cmp #'S'
         beq @psid
-        cmp #'R'
-        bne @bad
-        lda #<msg_rsid
-        ldx #>msg_rsid
-        jmp fail
 @bad:   lda #<msg_bad
         ldx #>msg_bad
         jmp fail
@@ -125,35 +134,38 @@ load:   ldy #0
         sta load_at
         lda ptr+1
         sta load_at+1
-        cmp #$08                ; below $0800: our own memory
-        bcc @nofit
 
-; ---- Load the code where it belongs -------------------------------------------
+; ---- Load the code where it belongs (the menu checked that it fits) ------------
         ldy #0
 @byte:  jsr K_READ
         bcc @ok
         cmp #0                  ; the end of the file (A = 0), or an error
         beq @end
         jmp dos_error
-@ok:
-        ldx ptr+1               ; not into the DOS's memory or the I/O page
-        cpx #$9B
+@ok:    ldx ptr+1               ; the DOS's pages: parked in banked RAM,
+        cpx #$9B                ; at $A000 + (the address - $9B00)
         bcc @store
         cpx #$A0
-        bcc @nofit
-        cpx #$D0
-        bcc @store
-        cpx #$E0
-        bcc @nofit
+        bcs @store
+        ldx #PARK
+        stx RAMBANK             ; (writes to $A000-$BFFF go to that bank's RAM)
+        stx parked
+        pha
+        lda ptr+1
+        adc #$A0-$9B            ; (C = 0)
+        sta ptr+1
+        pla
+        sta (ptr),y
+        lda ptr+1
+        sbc #$A0-$9B-1          ; (C = 0: one more)
+        sta ptr+1
+        sty RAMBANK             ; (Y = 0: main RAM again)
+        bne @next               ; (always: A = the page, $9B-$9F)
 @store: sta (ptr),y             ; (into ROM areas: lands in the RAM underneath)
-        inc ptr
+@next:  inc ptr
         bne @byte
         inc ptr+1
         bne @byte
-        jmp @end
-@nofit: lda #<msg_fit
-        ldx #>msg_fit
-        jmp fail
 @end:   jsr K_CLOSE
 
         ; ROMs to switch off while the tune runs: bit 0 BASIC ($A000), bit 1 kernel ($E000)
@@ -168,7 +180,29 @@ load:   ldy #0
         lda #1
         sta banks
 @nobasic:
-        lda HDR+12              ; PLAY = 0: an interrupt-driven tune; its handler
+        lda parked              ; parked: the bank is read through $A000 (BASIC ROM off),
+        beq @noparked           ; and the CPU at full speed for the swaps
+        lda #3
+        sta SPEED
+        ora banks
+        sta banks
+@noparked:
+        lda HDR                 ; RSID: both ROMs off during calls, as with $01 = $35
+        cmp #'R'
+        bne @notr
+        lda #3
+        ora banks
+        sta banks
+        ldx #irq_entry_end - irq_entry - 1
+@ent:   lda irq_entry,x         ; the C64 kernel's interrupt entry, at $FF48 (under our
+        sta $FF48,x             ; kernel ROM), and the 6502's vector to it: for an
+        dex                     ; interrupt that comes while a tune has them on
+        bpl @ent
+        lda #$48
+        sta $FFFE
+        lda #$FF
+        sta $FFFF
+@notr:  lda HDR+12              ; PLAY = 0: an interrupt-driven tune; its handler
         ora HDR+13              ; ends at the C64 kernel's $EA31/$EA7E/$EA81: put
         bne @irqok              ; them in the RAM under our kernel ROM ...
         lda #>fake_irq          ; (PLAY: we act as the interrupt, see fake_irq)
@@ -210,8 +244,20 @@ load:   ldy #0
 @m6581: lda #0
         sta model
 
-        ; Show what it is
-        jsr show_info
+        lda HDR+11              ; INIT and PLAY addresses, from the header
+        sta init_addr
+        lda HDR+10
+        sta init_addr+1
+        ora init_addr           ; (INIT = 0 means: at the load address)
+        bne @init
+        lda load_at
+        sta init_addr
+        lda load_at+1
+        sta init_addr+1
+@init:  lda HDR+13
+        sta play_addr
+        lda HDR+12
+        sta play_addr+1
         lda HDR+17              ; the first song (1..)
         sec
         sbc #1
@@ -230,26 +276,47 @@ start_song:
         lda banks               ; (only the NTSC bit now; the ROMs go off during calls)
         and #$80
         sta BANK
+        lda HDR                 ; (RSID: the timer as the C64's kernel leaves it)
+        cmp #'R'
+        beq @cia
         jsr speed_bit           ; the song's speed: VBI (the screen: 50 Hz) or the CIA timer
         bcs @cia
-        lda banks
-        bmi @ntsc
-        lda #<19655             ; PAL: a frame = 312 lines x 63 clocks = 19656 C64 clocks
-        ldx #>19655
-        bne @set
-@ntsc:  lda #<17094             ; NTSC: 263 x 65 = 17095
-        ldx #>17094
-        bne @set
-@cia:   lda #$25                ; the C64's default CIA timer: $4025 (the tune may change it)
-        ldx #$40
-@set:   sta TIMER_LO
-        stx TIMER_HI
-        lda #$11                ; START, LOAD the counter now
-        sta TIMER_CRA
-        lda #<init_via
+        jsr frame_beat
+        jmp @init
+@cia:   lda #$25                ; the C64's default CIA timer: $4025 (the tune may change it;
+        ldx #$40                ; NTSC: $4295)
+        bit banks
+        bpl @set
+        lda #$95
+        ldx #$42
+@set:   jsr set_beat
+        lda #0                  ; (no raster interrupt until INIT asks for one)
+        sta VID_IEN
+        lda #$37                ; the C64's memory switch at $01: BASIC, kernel, I/O on
+        sta $01
+        lda #$2F
+        sta $00
+@init:  lda #<init_via
         ldx #>init_via
         jsr call_tune
-        lda TIMER_ICR           ; (forget a beat that came during INIT)
+        lda HDR                 ; RSID: what did INIT set up?
+        cmp #'R'
+        bne @go
+        ldx #>fake_irq          ; its handler at $0314 (the kernel on) ...
+        lda $01
+        and #2
+        bne @vec
+        lda #<fake_fffe         ; ... or at $FFFE ($01 = $35: the kernel off)
+        ldx #>fake_fffe
+        bne @vec2
+@vec:   lda #<fake_irq
+@vec2:  sta play_addr
+        stx play_addr+1
+        lda VID_IEN             ; the raster interrupt: once a frame
+        lsr
+        bcc @go
+        jsr frame_beat
+@go:    lda TIMER_ICR           ; (forget a beat that came during INIT)
         jsr show_song
         lda VID_FRAME
         sta last_frame
@@ -320,14 +387,17 @@ call_tune:
         jsr swap_zp
         lda banks
         sta BANK
+        jsr xchg                ; (the tune's bytes for $9B00-$9FFF in, the DOS's out)
         lda song
         ldx #0
         ldy #0
         jsr jmp_to
+        sei                     ; (a tune may have switched interrupts on)
+        cld                     ; (in case the tune left decimal mode on)
+        jsr xchg                ; (and back)
         lda banks               ; ROMs on again (the NTSC bit stays)
         and #$80
         sta BANK
-        cld                     ; (in case the tune left decimal mode on)
         jmp swap_zp
 jmp_to: jmp $FFFF               ; (the address is filled in above)
 
@@ -348,6 +418,68 @@ fake_irq:
         pha
         jmp (CINV)
 irq_back:
+        rts
+; The same for a handler at the 6502's own vector: the 6502 pushes only these.
+fake_fffe:
+        lda #>irq_back
+        pha
+        lda #<irq_back
+        pha
+        php
+        jmp ($FFFE)             ; (the kernel ROM is off during calls: the RAM's vector)
+
+; The C64 kernel's interrupt entry ($FF48): push A, X, Y; jump through $0314
+irq_entry:
+        pha
+        txa
+        pha
+        tya
+        pha
+        jmp (CINV)
+irq_entry_end:
+
+; Exchange $9B00-$9FFF with the parked bank's $A000-$A4FF (if parked; BASIC ROM off)
+xchg:   lda parked
+        beq @r
+        sta RAMBANK
+        lda #$9B
+        sta @a+2
+        sta @d+2
+        lda #$A0
+        sta @b+2
+        sta @c+2
+        ldx #0
+@a:     lda $9B00,x
+@b:     ldy $A000,x
+@c:     sta $A000,x
+        tya
+@d:     sta $9B00,x
+        inx
+        bne @a
+        inc @a+2
+        inc @d+2
+        inc @b+2
+        inc @c+2
+        lda @b+2
+        cmp #$A5
+        bne @a
+        lda #0
+        sta RAMBANK
+@r:     rts
+
+; The beat = a video frame: PAL 312 lines x 63 clocks = 19656 C64 clocks, NTSC 263 x 65
+frame_beat:
+        lda #<19655
+        ldx #>19655
+        bit banks
+        bpl set_beat
+        lda #<17094
+        ldx #>17094
+set_beat:                       ; the timer: A/X, started now
+        sta TIMER_LO
+        stx TIMER_HI
+        lda #$11                ; START, LOAD the counter now
+        sta TIMER_CRA
         rts
 
 ea7e:   lda $DC0D               ; the C64 kernel's $EA7E: acknowledge the timer ...
@@ -402,67 +534,6 @@ silence:
         rts
 
 ; ---- Messages ------------------------------------------------------------------
-show_info:
-        lda HDR+11              ; INIT and PLAY addresses, from the header
-        sta init_addr
-        lda HDR+10
-        sta init_addr+1
-        ora init_addr           ; (INIT = 0 means: at the load address)
-        bne @init
-        lda load_at
-        sta init_addr
-        lda load_at+1
-        sta init_addr+1
-@init:
-        lda HDR+13
-        sta play_addr
-        lda HDR+12
-        sta play_addr+1
-        jsr K_CRLF
-        ldx #22                 ; name, author, released: 32 characters each
-        jsr field
-        ldx #54
-        jsr field
-        ldx #86
-        jsr field
-        lda #<msg_load
-        ldx #>msg_load
-        jsr K_PUTS
-        lda load_at+1
-        jsr K_PRBYTE
-        lda load_at
-        jsr K_PRBYTE
-        lda #'-'
-        jsr K_CHROUT
-        lda #'$'
-        jsr K_CHROUT
-        lda ptr+1
-        jsr K_PRBYTE
-        lda ptr
-        jsr K_PRBYTE
-        lda #<msg_model
-        ldx #>msg_model
-        ldy model
-        beq @m
-        lda #<msg_8580
-        ldx #>msg_8580
-@m:     jsr K_PUTS
-        lda #<msg_keys
-        ldx #>msg_keys
-        jmp K_PUTS
-
-field:  ldy #32                 ; print HDR+X: up to 32 characters or a 0
-        lda #' '
-        jsr K_CHROUT
-        jsr K_CHROUT
-@loop:  lda HDR,x
-        beq @end
-        jsr K_CHROUT
-        inx
-        dey
-        bne @loop
-@end:   jmp K_CRLF
-
 show_song:
         lda #<msg_song
         ldx #>msg_song
@@ -545,6 +616,8 @@ fail:   jsr K_PUTS              ; a message; a key: back to the menu
         jmp leave
 
 leave:  jsr silence
+        lda old_speed
+        sta SPEED
         lda #0
         sta TIMER_CRA
         sta SID_MODEL
@@ -569,14 +642,8 @@ leave:  jsr silence
 @basic: jmp BASIC_COLD          ; (no menu: BASIC, started fresh)
 menu_path:  .byte "/SIDPLAY.PRG", 0
 
-banner:    .byte FF, "SIDPLAY: C64 MUSIC", CR, LF, 0
+old_speed: .byte 0
 msg_bad:   .byte "?NOT A SID FILE", 0
-msg_rsid:  .byte "?RSID TUNE", 0
-msg_fit:   .byte "?DOESN'T FIT", 0
-msg_load:  .byte "  AT $", 0
-msg_model: .byte ", 6581", CR, LF, 0
-msg_8580:  .byte ", 8580", CR, LF, 0
-msg_keys:  .byte "  N/P: SONG  Q: QUIT", CR, LF, 0
 msg_song:  .byte CR, LF, "  SONG ", 0
 msg_vbi:   .byte "  50 HZ", CR, LF, 0
 msg_cia:   .byte "  TIMER", CR, LF, 0
