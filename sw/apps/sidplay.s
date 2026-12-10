@@ -126,6 +126,8 @@ moved:  jsr list
         jmp keys
 quit:   lda #FF
         jsr K_CHROUT
+        lda #VC_ON | VC_BLINK   ; the cursor back on, as the kernel starts it
+        sta VID_CURSOR
         jmp BASIC_COLD
 
 ; the pad: UP, DOWN, CROSS (play), SELECT (quit): on pressing, not holding.

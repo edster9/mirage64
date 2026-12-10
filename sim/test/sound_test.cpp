@@ -375,8 +375,8 @@ int main(int argc, char** argv) {
         }
         const uint16_t cinv_after = uint16_t(p.Peek(0x0314) | p.Peek(0x0315) << 8);
         Check(said.find("READY.") != std::string::npos && p.Peek(0xD418) == 0 && cinv_after == cinv &&
-                  !p.Root()->system_top__DOT__timer__DOT__mask,
-              "Q in the menu: back to BASIC; the interrupt vector and the timer's interrupt as before");
+                  !p.Root()->system_top__DOT__timer__DOT__mask && p.Peek(0xD00C) == 3,
+              "Q in the menu: back to BASIC; the interrupt vector, the timer's interrupt, the blinking cursor as before");
     }
 
     std::printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);

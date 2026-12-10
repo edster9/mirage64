@@ -639,7 +639,9 @@ leave:  jsr silence
         jsr K_LOAD
         bcs @basic
         jmp MENU_START
-@basic: jmp BASIC_COLD          ; (no menu: BASIC, started fresh)
+@basic: lda #VC_ON | VC_BLINK   ; (no menu: BASIC, started fresh; the menu had the cursor off)
+        sta VID_CURSOR
+        jmp BASIC_COLD
 menu_path:  .byte "/SIDPLAY.PRG", 0
 
 old_speed: .byte 0
