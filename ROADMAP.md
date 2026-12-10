@@ -679,7 +679,7 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   and **Arkanoid**'s first songs never return from INIT (the game's own main loop): both hang (the reset button gets
   out). Phase 17b.
 - HDMI: the AVI InfoFrame now says the picture is **4:3** (VIC 1): wide monitors that respect it show black bars
-  instead of stretching circles into ovals (the user's small LCD stretches: check its aspect setting).
+  instead of stretching circles into ovals. The user's small LCD ignores it; its own 4:3 setting fixed the picture.
 
 ### Phase 17b — Sampled sound and speech (decided with the user, Day 8; next)
 - Asked "could it run C64 games?": only as a C64 copy (6510 port, cycle-exact timing, a real VIC-II reading main
@@ -712,9 +712,10 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
 - **Frame rate**: a per-game setting in the engine (60, 30 or 20 pictures a second, fixed; game logic in 1/60 s
   steps). At 30 each picture gets twice the CPU and blitter time (flight simulators, crowded scenes); the screen
   itself always refreshes 60 times a second.
-- **Wide monitors**: the 4:3 InfoFrame first, then the monitor's own setting; last resort, a switchable 1280 x 720
-  mode with black bars (the picture scaled 1.5x: same drawing cost, but a 74.25 MHz pixel clock and a 371 MHz
-  serializer, near the FPGA's limit), chosen by a register and a setting saved on the card.
+- **Wide monitors: solved, and the Mirage 64 stays 4:3.** The 4:3 InfoFrame didn't make the user's small LCD
+  switch by itself, but its own aspect setting (wide -> 4:3) did: black bars, round circles. The user's decision:
+  4:3 is what the 80s machines put out (C64, Apple), so no wider picture and no 720p mode ("that would be going the
+  wrong direction"). The InfoFrame stays: monitors that read it switch on their own.
 
 Talked through at the end of Day 6; each gets its own day (and its own blog chapter when built). Suggested order:
 the video memory in SDRAM first (it unlocks most of this), then the graphics BASIC, the VS Code extension alongside,

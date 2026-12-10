@@ -24,6 +24,10 @@ It's written to be published as a blog (not yet: see below), and it never ends: 
 | 15 | [Where we stand](15-day-7-where-we-stand.md) | Tue 8 Dec, later |
 | 16 | [Spin](16-day-7-spin.md) | Tue 8 Dec, afternoon |
 | 17 | [Sound, a license, and a maze](17-day-7-sound-license-maze.md) | Tue 8 Dec, late afternoon |
+| 18 | [A math unit, a graphics BASIC, and Gowin's own tools](18-day-7-evening.md) | Tue 8 Dec, evening |
+| 19 | [Choosing the tools for good](19-day-8-gowin.md) | Wed 9 Dec, morning |
+| 20 | [The blitter](20-day-8-blitter.md) | Wed 9 Dec, late morning to early afternoon |
+| 21 | [Music from the past](21-day-8-music.md) | Wed 9 Dec, late afternoon |
 
 How the posts are written (voice, facts, format, pictures): [STYLE.md](STYLE.md). The deep technical version of
 each step is in the lessons, [docs/lessons/](../docs/lessons/); the posts tell the story and link there.

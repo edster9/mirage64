@@ -93,5 +93,9 @@ cover: images/01-color-bars.png
 | 15 | `15-day-7-where-we-stand.md` | Tue 8 Dec, later | 11.5: comparison with the C64 and the X16, a benchmark | Where we stand |
 | 16 | `16-day-7-spin.md` | Tue 8 Dec, afternoon | 11.5: SPIN3D, a 3D benchmark, on the board | Spin |
 | 17 | `17-day-7-sound-license-maze.md` | Tue 8 Dec, late afternoon | 13-15: HDMI sound (simulated), license, MAZE3D | Sound, a license, and a maze |
+| 18 | `18-day-7-evening.md` | Tue 8 Dec, evening | 16, 16a, 16b: math unit, graphics BASIC, first Gowin build | A math unit, a graphics BASIC, and Gowin's own tools |
+| 19 | `19-day-8-gowin.md` | Wed 9 Dec, morning | 16c: in-spec clock, block RAMs, Gowin for good; the blitter plan | Choosing the tools for good |
+| 20 | `20-day-8-blitter.md` | Wed 9 Dec, late morning | 17 stages 1-3: MAZE3DB, SPIN3DB, ARENA; tests 37 -> 3 min | The blitter |
+| 21 | `21-day-8-music.md` | Wed 9 Dec, late afternoon | SIDPLAY menu, C64 tunes, 4:3, frame rate, the C64 question | Music from the past |
 
 From now on, each working day adds a post (or more) to this list.
