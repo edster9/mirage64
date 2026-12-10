@@ -13,6 +13,9 @@ browser through WebAssembly, and the same Verilog can later go onto a Tang Nano 
 **First goal (reached 2026-12-04, on the real board 2026-12-07):** boot into BASIC on the virtual screen, write our own
 applications, then run Zork I, II and III on our own Z-machine interpreter port.
 
+**Day 8 (2026-12-09):** the board is built with Gowin's tools; the blitter (Phase 17, three stages) draws MAZE3DB,
+SPIN3DB and ARENA at 60 fps on the board; SIDPLAY has a menu and plays 12 classic C64 tunes.
+
 **Where we are (2026-12-08):** the Mirage 64 runs on a real Tang Primer 25K with HDMI, an SD card, a USB keyboard,
 gamepads and 2 MB of SDRAM (which also holds the video memory), and boots from flash. BASIC, Zork, MIRAGE PATROL
 and the SPIN3D 3D benchmark run on a real monitor. SPIN3D showed the machine can do Elite-style 3D at 60 frames a
@@ -27,6 +30,7 @@ second, far beyond a C64: the next goals are about **games**.
 | Phase 15 | **MAZE3D**: a minimal Wolfenstein-style raycaster (textured walls, walk a simple maze) | prove that a first-person maze is feasible on a 6502 |
 | Phase 16 | **Graphics BASIC "cartridge"** + BASIC enhancements; character graphics (a graphics key, LIST quote mode, `FONT`) | games in plain BASIC (25x a C64) |
 | Phase 17 | **The blitter** ($D800), in stages, each proven by a mini game: 1 fills/copies/stretched columns (MAZE3DB), 2 lines + spans (SPIN3DB), 3 video-memory sources, 4-bit BOBs, stretched blocks (ARENA): **all three built and on the board** | the last big chip: drawing without the CPU (decided with the user, Day 8) |
+| Phase 17b | **Sampled sound and speech, C64-style**: a second timer chip at $DD00 on the CPU's NMI, a RESTORE-style escape key, the SID's volume clicks (4-bit samples); Ghostbusters' "Ghostbusters!" as the test | decided Day 8: borrow C64 features that make OUR machine better (speech in games), not a C64 copy |
 | Phase 18 | **Game tools**: the VS Code extension, asset editors, later a game construction kit | making games easy |
 | Then | **Games**: our own takes on the classic arcade genres (maze chase, rock blasting, invaders, ...), then bigger ones: an Elite-style space trading game | the original goal of the machine |
 | Later | mouse + desktop, hardware helpers (a multiplier, if a game needs it), the debug module, Windows build | see "Later" |
@@ -660,6 +664,33 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
 - **On the board: 23 objects 60 fps, 7% busy; 103 objects 60 fps, 40% busy** (~250 BOBs at 60 fps: four times the 64
   hardware sprites). Logic 69% (+830 cells), BSRAM 51/56, 34.0 MHz.
 
+### SIDPLAY: a menu, and most C64 tunes ✔️ on the board (2026-12-09, Day 8)
+- `RUN "SIDPLAY"` is now a **menu** (`sw/apps/sidplay.s`, $C000) of `MUSIC/`: titles and composers from the files'
+  headers, up/down or the pad, Enter plays, Q back to the menu on the same tune. It carries the **player**
+  (`sw/apps/sidcore.s`, copied to $0320, 21 bytes free) and is loaded again when a tune ends (tunes may use its memory).
+  Grey = doesn't fit (below $0800 or into I/O, worked out from the header and the file size).
+- **RSID tunes**: the player sets up the C64 as its kernel leaves it ($01 = $37, the CIA timer), calls INIT, then
+  plays at what INIT chose (the raster interrupt: once a frame; or the timer) through $0314 or $FFFE.
+- **Tunes in the DOS's memory** ($9B00-$9FFF): parked in banked RAM while loading, swapped in around every call (2.5 KB
+  a beat, so the CPU runs at 25 MHz while parked); between calls the DOS finds its memory as it left it.
+- 14 tunes from the High Voltage SID Collection, kept out of git (`hvsc/`, copyrighted), on the board's card through
+  the new **`make board-link`** (a TCP port passed to the board's serial bridge, so `m64 --port localhost:6465 put`
+  works with the real board). 12 play; **Ghostbusters** waits for its speech (NMI samples through the C64's second CIA)
+  and **Arkanoid**'s first songs never return from INIT (the game's own main loop): both hang (the reset button gets
+  out). Phase 17b.
+- HDMI: the AVI InfoFrame now says the picture is **4:3** (VIC 1): wide monitors that respect it show black bars
+  instead of stretching circles into ovals (the user's small LCD stretches: check its aspect setting).
+
+### Phase 17b — Sampled sound and speech (decided with the user, Day 8; next)
+- Asked "could it run C64 games?": only as a C64 copy (6510 port, cycle-exact timing, a real VIC-II reading main
+  memory, two CIAs, 1541 fast loaders), in practice a second bitstream: **not our goal** (the user). What we take:
+  C64 features that make the Mirage 64 better, without giving anything up.
+- A second timer chip at **$DD00** (timers A and B) on the CPU's **NMI**; the kernel passes NMIs on through a RAM
+  vector ($0318, as on the C64); a **RESTORE-style key** (NMI) as the escape from a program that hangs.
+- The sound chip: the 6581's **volume click** (a change of $D418 is heard), how the C64 plays 4-bit samples and speech.
+- The test: Ghostbusters' speech in SIDPLAY. Then Arkanoid: a "real interrupts" mode in the player for tunes whose
+  INIT never returns (needs room: the player has 21 bytes).
+
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,
   **CC BY 4.0** for the blog; third-party licenses checked (all compatible; README "License").
@@ -676,6 +707,14 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   needed: 4-pixel columns through both data ports at once, texel runs for close walls. Board run: next session.
 
 ### Later — ideas discussed with the user (2026-12-07, not scheduled yet)
+
+**Decided Day 8 (2026-12-09):**
+- **Frame rate**: a per-game setting in the engine (60, 30 or 20 pictures a second, fixed; game logic in 1/60 s
+  steps). At 30 each picture gets twice the CPU and blitter time (flight simulators, crowded scenes); the screen
+  itself always refreshes 60 times a second.
+- **Wide monitors**: the 4:3 InfoFrame first, then the monitor's own setting; last resort, a switchable 1280 x 720
+  mode with black bars (the picture scaled 1.5x: same drawing cost, but a 74.25 MHz pixel clock and a 371 MHz
+  serializer, near the FPGA's limit), chosen by a register and a setting saved on the card.
 
 Talked through at the end of Day 6; each gets its own day (and its own blog chapter when built). Suggested order:
 the video memory in SDRAM first (it unlocks most of this), then the graphics BASIC, the VS Code extension alongside,

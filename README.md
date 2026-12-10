@@ -157,8 +157,10 @@ another): `DIR`, `CD "EXAMPLES"`, `RUN "GUESS"`, `SAVE "MINE"`, `LOAD "MINE"`, `
 **Music:** `RUN "SIDPLAY"` shows a menu of the `.sid` files in `MUSIC/`, with each tune's title and composer: choose
 with up/down (or W/S, or the pad), Enter (or CROSS) plays, N/P change the song, Q goes back to the menu, Q again to
 BASIC. `MUSIC/DEMO` is an original tune; C64 tunes from the [High Voltage SID Collection](https://www.hvsc.c64.org/)
-play too: copy them onto the card (`m64 put Commando.sid MUSIC/`, or *Tools > SD card*). Grey ones can't play yet:
-RSID tunes (they need a whole C64), and tunes that load into the DOS's memory (`$9B00-$9FFF`) or the I/O page.
+play too, RSID tunes included: copy them onto the card (`m64 put Commando.sid MUSIC/`, *Tools > SD card*, or on the
+board `make board-link` then `m64 --port localhost:6465 put ...`). Grey ones don't fit (below `$0800` or into the I/O
+page). Not yet: tunes with sampled speech through the C64's second timer chip (Ghostbusters), and tunes that never
+return from INIT (Arkanoid's first songs); those hang until you press reset.
 
 **From the PC, while it runs** (Mirage Link; start the lab bench, then in another terminal):
 
