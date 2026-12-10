@@ -69,6 +69,7 @@ MENU_SEL  = $0311               ; the menu's: the tune chosen (kept while a tune
 MENU_FLAG = $0312               ; MENU_BACK: the menu was started again by the player
 MENU_BACK = $A5
 MENU_START = $C000              ; (the menu, sw/apps/sidplay.s)
+PALNTSC   = $02A6               ; the C64 kernel's PAL/NTSC flag (ours: a kernel variable)
 
 ; our zero page (BASIC's; the tune's once it runs: used only before and after)
 fb        = $02                 ; copy: the source bank ...
@@ -129,6 +130,13 @@ start:  sei                     ; no interrupts while we play: the beat is polle
         sta banks
         lda #$03                ; (while copying: both ROMs off, the window readable)
         sta BANK
+        lda PALNTSC             ; the C64 kernel's PAL/NTSC flag, which tunes read (1 = PAL):
+        sta old_pal             ; here one of our kernel's variables, kept until the end
+        ldx #1
+        bit banks
+        bpl @pal1
+        dex
+@pal1:  stx PALNTSC
         txa
         and #$30
         cmp #$20
@@ -624,6 +632,8 @@ leave:  jsr silence
         sta NMINV
         lda old_nmi+1
         sta NMINV+1
+        lda old_pal
+        sta PALNTSC
         lda old_rest
         sta RESTOREV
         lda old_rest+1
@@ -635,6 +645,7 @@ leave:  jsr silence
 
 old_nmi:   .word 0
 old_rest:  .word 0
+old_pal:   .byte 0
 port01:    .byte 0
 srow:      .byte 0
 scol:      .byte 0

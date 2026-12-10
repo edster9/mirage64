@@ -188,6 +188,18 @@ int main(int argc, char** argv) {
     m.Run(kMs * 1000);
     const int counted = m.Peek(0xC040);
     Check(counted >= 59 && counted <= 61, Fmt("CINV -> our handler: %ld RASTER interrupts in 1 s (60)", counted));
+    // C64 handlers often acknowledge with INC $D019 (Day 9): the real 6502 writes the old value
+    // first, which clears the flag; ours writes once ($81 -> $82), so the chip must see it too.
+    m.Poke(0xC033, 0xEE);                                  // INC $D019 instead of LDA #1 / STA $D019
+    m.Poke(0xC034, 0x19);
+    m.Poke(0xC035, 0xD0);
+    m.Poke(0xC036, 0xEA);                                  // NOP
+    m.Poke(0xC037, 0xEA);
+    m.Poke(0xC040, 0);
+    m.Run(kMs * 1000);
+    const int counted_inc = m.Peek(0xC040);
+    Check(counted_inc >= 59 && counted_inc <= 61,
+          Fmt("... acknowledged with INC $D019 (C64 style): %ld in 1 s (60, not an endless stream)", counted_inc));
     Type(m, "POKE 53274,0:POKE 788," + std::to_string(cinv0 & 255) + ":POKE 789," + std::to_string(cinv0 >> 8));
 
     // ---- 3b. Timer 2 ($DD00) on the NMI pin (Day 9), through NMINV ($0318) ----------

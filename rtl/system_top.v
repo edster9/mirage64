@@ -164,9 +164,7 @@ module system_top #(
     wire        timer_irq, video_irq;   // ... the chips that may ask
     wire        cia2_nmi;               // (Day 9) the second timer chip: the NMI pin
     wire        restore_press, restore; // (Day 9) RESTORE (Page Up): the NMI pin too
-    // The NMI is taken on a RISING edge: RESTORE pulls the line low for one clock first,
-    // so it gets one even while timer 2 holds the line up
-    wire        nmi_line = restore | (cia2_nmi & ~restore_press);
+    wire        nmi_line;               // (irq_line: timer 2 and RESTORE)
 
     // ========================================================================
     // Reset controller: the reset button, or a BREAK on the serial line
@@ -218,7 +216,11 @@ module system_top #(
     irq_line irq_line (
         .timer (timer_irq),
         .video (video_irq),
-        .irq   (cpu_irq)
+        .irq   (cpu_irq),
+        .timer2        (cia2_nmi),
+        .restore_press (restore_press),
+        .restore       (restore),
+        .nmi           (nmi_line)
     );
 
     // ========================================================================
@@ -227,7 +229,7 @@ module system_top #(
     wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we, sid_we, timer_we, cia2_we, port_we, banked_sel;
     wire       math_we, math_rd, blit_we;
     wire [3:0] rd_src;                 // who answers a read
-    wire       video_re, uart_re, timer_re, cia2_re;   // read commits (dummy-read protection) ...
+    wire       video_re, uart_re, timer_re, cia2_re, rmw_write;   // read commits (dummy-read protection) ...
     wire       video_rd;                      // this CPU cycle reads the video chip
     wire [5:0] re_addr;                // ... of this register
 
@@ -256,6 +258,7 @@ module system_top #(
         .kernal_off(bank[1]),
         .src       (rd_src),
         .video_re  (video_re),
+        .rmw_write (rmw_write),
         .video_rd  (video_rd),
         .uart_re   (uart_re),
         .timer_re  (timer_re),
@@ -514,6 +517,7 @@ module system_top #(
         .re          (video_re),
         .re_addr     (re_addr),
         .we          (video_we),
+        .rmw         (rmw_write),
         .rd          (video_rd),
         .din         (cpu_dout),
         .dout        (video_dout),

@@ -106,6 +106,7 @@ module video #(
     input  wire       re,        // commit a CPU read (one CPU cycle after it; see system_top) ...
     input  wire [5:0] re_addr,   // ... of this register
     input  wire       we,        // the CPU writes this chip in this (enabled) cycle
+    input  wire       rmw,       // (Day 9) ... as the write of a read-modify-write (INC $D019)
     input  wire       rd,        // the CPU reads this chip in this cycle (to make it wait: hold)
     input  wire [7:0] din,
     output reg  [7:0] dout,
@@ -255,8 +256,11 @@ module video #(
     // Acknowledge = write 1s to ISR. A new event in the same clock wins (it is
     // written later), so an interrupt is never lost: the lesson of the timer
     // (Phase 9), where a read cleared a flag that had just been set again.
+    // INC $D019 / ASL $D019 (C64 handlers acknowledge that way): the real 6502 first writes
+    // back what it read, which clears every flag that was set; our CPU writes only the new
+    // value (INC: $81 -> $82, bit 0 clear!), so a read-modify-write clears what was read too.
     always @(posedge clk) begin
-        if (we && addr == 6'd25) isr <= isr & ~{din[3], din[2], 1'b0, din[0]};
+        if (we && addr == 6'd25) isr <= isr & ~({din[3], din[2], 1'b0, din[0]} | (rmw ? isr : 4'd0));
         if (raster_hit) isr[0] <= 1'b1;
         if (vsync_hit)  isr[3] <= 1'b1;
         if (vsync_hit && spr_meeting) isr[2] <= 1'b1;      // sprites met in the picture just finished

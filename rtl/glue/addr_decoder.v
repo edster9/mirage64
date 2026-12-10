@@ -76,6 +76,7 @@ module addr_decoder (
 
     output wire        video_re,    // commit a read of video register re_addr
     output wire        video_rd,    // this CPU cycle reads the video chip (its data ports may make it wait)
+    output wire        rmw_write,   // (Day 9) this write follows a read of the same address: INC, ASL ...
     output wire        uart_re,     // commit a read of UART register re_addr
     output wire        timer_re,    // commit a read of timer register re_addr
     output wire        cia2_re,     // ... of the second timer chip's
@@ -157,6 +158,10 @@ module addr_decoder (
     end
 
     wire read_commit = ce & rd_pending & ~(we & (addr == pend_addr));
+    // A read-modify-write instruction (INC $D019): the real 6502 writes TWICE, the old value
+    // and then the new one; C64 programs count on the first write (it acknowledges what was
+    // read). Our CPU core writes once, the new value: the chips are told, and do both.
+    assign rmw_write = ce & rd_pending & we & (addr == pend_addr);
     assign uart_re  = read_commit & (pend_addr[15:8] == 8'hD1);
     assign video_re = read_commit & (pend_addr[15:8] == 8'hD0);
     assign video_rd = ~we & sel_video;

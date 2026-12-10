@@ -21,6 +21,11 @@
 //
 // Which chip was it? The CPU can't tell: the handler asks each chip in turn
 // (its status register says whether it is requesting).
+//
+// The NMI (Day 9), the 6502's second input, is taken on an EDGE instead (it
+// can't be switched off: one request, one interrupt). Two may ask: timer 2
+// ($DD00) and RESTORE (Page Up). RESTORE first pulls the line low for one
+// clock, so it makes an edge even while timer 2 holds the line up.
 // ============================================================================
 
 `default_nettype none
@@ -28,10 +33,15 @@
 module irq_line (
     input  wire timer,    // the timer ran out (and its interrupt is enabled)
     input  wire video,    // the video chip: a raster line, end of the picture
-    output wire irq       // to the CPU's IRQ input
+    output wire irq,      // to the CPU's IRQ input
+    input  wire timer2,         // (Day 9) timer 2 ($DD00) requests
+    input  wire restore_press,  // RESTORE (Page Up): this clock ...
+    input  wire restore,        // ... and from the next: requesting until cleared
+    output wire nmi             // to the CPU's NMI input
 );
 
     assign irq = timer | video;
+    assign nmi = restore | (timer2 & ~restore_press);
 
 endmodule
 

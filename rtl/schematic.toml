@@ -89,12 +89,13 @@ title    = "IRQ LINE"
 subtitle = "irq_line"
 at = [-12, 46]
 w  = 14
-left  = ["timer", "video"]
-right = ["irq"]
+left  = ["timer", "video", "timer2", "restore_press", "restore"]
+right = ["irq", "nmi"]
 info = """The interrupt request line. Any chip may ask for an interrupt: the timer when
 it runs out, the video chip at a raster line or the end of the picture. On the C64
 this is just a wire with a pull-up resistor ("wired OR": any chip can pull it low);
-in the FPGA an OR gate. The CPU's handler asks each chip whether it was the one."""
+in the FPGA an OR gate. The CPU's handler asks each chip whether it was the one.
+Day 9: the NMI too, from timer 2 ($DD00) and RESTORE (Page Up, the keyboard)."""
 
 [chip.data_mux]
 title    = "DATA SELECTOR"
