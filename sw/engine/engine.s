@@ -28,7 +28,21 @@
 ;   $800C BOX      a rectangle's outline, corners (E_X0, E_Y0) (E_X1, E_Y1)
 ;   $800F FILL     a filled rectangle, the same corners
 ;   $8012 CIRCLE   centre (E_X0, E_Y0), radius E_R, outline
-;   $8015 VERSION  -> A = the engine's version (1)
+;   $8015 VERSION  -> A = the engine's version (2)
+;
+; Sound (version 2, Day 9): sampled sound, the way C64 games talked. A sample
+; (made by sw/tools/wav2smp.py: "SMP", 1, the timer's latch, one 4-bit sample a
+; byte, $FF at the end) lies in banked RAM from the start of a bank ($A000), on
+; into the next banks if it's long. Timer 2 ($DD00) raises an NMI per sample;
+; the handler writes it to the sound chip's volume ($D418): heard through the
+; 6581's DC offset. It runs whatever the program does (BASIC included: it
+; touches no zero page), and stops by itself at the end.
+;
+;   $8018 BLOAD    load a file into banked RAM: A/X = its path (0-terminated),
+;                  Y = the first bank (from $A000, on into the next banks)
+;                  -> C = 1: failed, A = the DOS's error code
+;   $801B SAMPLE   A = the bank where a sample starts: play it (another one
+;                  playing stops); A = 0: stop. (Playing: timer 2's CRA bit 0, $DD0E)
 ; ============================================================================
 .setcpu "6502"
 .include "mirage64.inc"
@@ -79,7 +93,9 @@ cnt     = $9F
         jmp e_fill
         jmp e_circle
         jmp e_version
-        .res 24, $EA            ; (room for 8 more entries)
+        jmp e_bload             ; $8018 (version 2)
+        jmp e_sample            ; $801B
+        .res 18, $EA            ; (room for 6 more entries)
 
 ; ---- The parameter block ($8030) -------------------------------------------------
 E_X0:   .word 0
@@ -107,8 +123,125 @@ fvec    = cxo                   ; (2) where to jump into the run of STAs (zero p
                                 ;     JMP (ind) must not straddle a page)
 
 e_version:
-        lda #1
+        lda #2
         rts
+
+; ============================================================================
+; BLOAD, SAMPLE (version 2)
+; ============================================================================
+e_bload:
+        sta bl_path
+        stx bl_path+1
+        sty bl_bank
+bload_go:                       ; (the graphics BASIC: bl_path, bl_bank set)
+        lda bl_path
+        ldx bl_path+1
+        ldy #0
+        jsr K_OPEN
+        bcs @r
+        lda #$00
+        sta lx0
+        lda #$A0
+        sta lx0+1
+@byte:  jsr K_READ
+        bcs @end                ; (C = 1: the end, A = 0; or an error)
+        ldx bl_bank
+        stx RAMBANK             ; (writes to $A000-$BFFF go to that bank's RAM)
+        ldy #0
+        sta (lx0),y
+        sty RAMBANK
+        inc lx0
+        bne @byte
+        inc lx0+1
+        lda lx0+1
+        cmp #$C0
+        bne @byte
+        lda #$A0                ; the end of the window: the next bank
+        sta lx0+1
+        inc bl_bank
+        bne @byte
+@end:   pha
+        jsr K_CLOSE
+        pla
+        cmp #1                  ; A = 0 (the end): C = 0; an error code: C = 1
+@r:     rts
+
+e_sample:
+        tax
+        lda #$7F                ; timer 2's NMI off while we set up (or: stop)
+        sta CIA2_ICR
+        lda #0
+        sta CIA2_CRA
+        txa
+        beq @r
+        stx sm_bank
+        lda BANK                ; the sample's header: the timer's latch
+        pha
+        ora #1                  ; (the window shows banked RAM to reads with BASIC off)
+        sta BANK
+        stx RAMBANK
+        lda $A004
+        sta CIA2_ALO
+        lda $A005
+        sta CIA2_AHI
+        lda #0
+        sta RAMBANK
+        pla
+        sta BANK
+        lda #<$A006             ; the first sample
+        sta sm_rd+1
+        lda #>$A006
+        sta sm_rd+2
+        lda #<nmi_sample        ; the NMI (through the kernel's vector)
+        sta NMINV
+        lda #>nmi_sample
+        sta NMINV+1
+        lda #$81                ; timer A's run-outs raise the NMI
+        sta CIA2_ICR
+        lda #$11                ; START, LOAD
+        sta CIA2_CRA
+@r:     rts
+
+; One sample per NMI. No zero page: it may come in the middle of anything.
+nmi_sample:
+        pha
+        lda BANK
+        pha
+        ora #1
+        sta BANK
+        lda RAMBANK
+        pha
+        lda sm_bank
+        sta RAMBANK
+sm_rd:  lda $A006               ; (the address moves along: changed in place)
+        cmp #$10
+        bcs @end                ; ($FF: the end)
+        ora sm_hi
+        sta SID+$18             ; the volume: the sample
+        inc sm_rd+1
+        bne @ack
+        inc sm_rd+2
+        lda sm_rd+2
+        cmp #$C0
+        bne @ack
+        lda #$A0                ; the end of the window: the next bank
+        sta sm_rd+2
+        inc sm_bank
+@ack:   lda CIA2_ICR            ; acknowledge (reading does)
+        pla
+        sta RAMBANK
+        pla
+        sta BANK
+        pla
+        rti
+@end:   lda #0                  ; the end: stop
+        sta CIA2_CRA
+        beq @ack
+
+bl_path: .word 0
+bl_bank: .byte 0
+sm_bank: .byte 0
+sm_hi:   .byte 0                ; the volume register's upper bits (the filter's modes)
 
 ; ============================================================================
 ; INIT, CLS

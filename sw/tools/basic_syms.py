@@ -12,7 +12,8 @@
 import sys
 
 NAMES = ["CHRGET", "FRMNUM", "AYINT", "GIVAYF", "CHKCOM", "PARCHK", "SYNERR", "IQERR", "OUTDO",
-         "STROUT", "CLEARC", "GETBYT", "MEMSIZ", "FRETOP", "FAC", "INPUTBUFFER"]
+         "STROUT", "CLEARC", "GETBYT", "MEMSIZ", "FRETOP", "FAC", "INPUTBUFFER",
+         "FRMEVL", "FRESTR", "INDEX", "dos_error"]     # (Day 9: SAMPLE "FILE", a DOS error)
 
 labels = {}
 for line in open(sys.argv[1]):

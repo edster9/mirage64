@@ -16,6 +16,9 @@
 #include <string>
 #include <vector>
 
+#include <cmath>
+
+#include "fat32.h"
 #include "machine.h"
 
 static int g_failures = 0;
@@ -297,6 +300,85 @@ int main(int argc, char** argv) {
     type("10 PRINT \"PLAIN\":LINE 1,1,2,2", 60);
     type("RUN", 500);
     Check(said.find("PLAIN") != std::string::npos, "NEW keeps it installed (only a cold start removes it)");
+
+    // ---- Sampled sound (version 2, Day 9): BLOAD + SAMPLE, from the graphics BASIC ---------
+    // TONE.SMP (sw/tools/wav2smp.py --tone 500): one second of a 500 Hz sine, 8,010 samples a
+    // second, 4 bits each. Loaded from the card into banked RAM, played by timer 2's NMIs
+    // writing the sound chip's volume while BASIC runs on.
+    {
+        std::printf("Sampled sound (version 2): SAMPLE\n");
+        const std::string image = "build/test/engine_card.img";
+        std::string err;
+        if (!CreateCardImage(image, 64, &err)) Check(false, "make a card: " + err);
+        {
+            FileDevice dev;
+            dev.Open(image);
+            Fat32 fs(dev);
+            fs.Mount();
+            std::vector<uint8_t> tone;
+            if (FILE* f = std::fopen("build/samples/tone.smp", "rb")) {
+                int c;
+                while ((c = std::fgetc(f)) != EOF) tone.push_back(uint8_t(c));
+                std::fclose(f);
+            }
+            fs.WriteFile("/TONE.SMP", tone);
+        }
+        char a0[] = "engine_test", a1[] = "--sd";
+        std::vector<char> path(image.begin(), image.end());
+        path.push_back(0);
+        char* av[] = {a0, a1, path.data(), nullptr};
+        Machine s(3, av);
+        s.Reset();
+        s.RunUntilReady();
+        s.Serial().TakeReceived();
+        LoadPrg(s, "build/engine/gbasic.prg");
+        auto say = [&](const std::string& line, int ms) {
+            s.Serial().Send(line + "\r");
+            std::string here;
+            for (int t = 0; t < ms && here.find("READY.") == std::string::npos; ++t) {
+                s.Run(kMs);
+                here += s.Serial().TakeReceived();
+            }
+            return here;
+        };
+        Check(say("SYS 32765", 300).find("GRAPHICS BASIC V1") != std::string::npos, "the graphics BASIC, on a machine with a card");
+        const std::string loaded = say("SAMPLE \"TONE.SMP\",20", 8000);
+        Check(loaded.find("READY.") != std::string::npos && loaded.find("ERROR") == std::string::npos,
+              "SAMPLE \"TONE.SMP\",20: from the card into banked RAM (bank 20)");
+        std::vector<int16_t> sound, part;
+        say("SAMPLE 20", 200);
+        const bool playing = s.Root()->system_top__DOT__cia2__DOT__start;
+        s.Run(100 * kMs);                                 // (settle: the output stage's high-pass)
+        s.TakeAudio(part);
+        const std::string meanwhile = say("PRINT 6*7", 300);
+        s.TakeAudio(part);                                // (what came while BASIC worked: not counted)
+        for (int t = 0; t < 500; ++t) {
+            s.Run(kMs);
+            s.TakeAudio(part);
+            sound.insert(sound.end(), part.begin(), part.end());
+        }
+        double mean = 0, rms = 0;
+        for (int16_t v : sound) mean += v;
+        mean /= double(sound.empty() ? 1 : sound.size());
+        for (int16_t v : sound) rms += (v - mean) * (v - mean);
+        rms = std::sqrt(rms / double(sound.empty() ? 1 : sound.size()));
+        // half-waves, counted with hysteresis (a 4-bit step sitting at the middle mustn't count twice)
+        int crossings = 0, side = 0;
+        for (int16_t v : sound) {
+            const double d = v - mean;
+            if (d > rms * 0.5 && side <= 0) { crossings += side < 0; side = 1; }
+            if (d < -rms * 0.5 && side >= 0) { crossings += side > 0; side = -1; }
+        }
+        Check(playing && std::abs(crossings - 500) <= 6 && rms > 500,
+              "SAMPLE 20: a 500 Hz tone at the audio pins (" + std::to_string(crossings) + " half-waves in 0.5 s, RMS " +
+                  std::to_string(int(rms)) + ")");
+        Check(meanwhile.find("42") != std::string::npos, "BASIC works on while it plays (PRINT 6*7)");
+        s.Run(700 * kMs);
+        Check(!s.Root()->system_top__DOT__cia2__DOT__start, "it stops by itself at the end (timer 2 stopped)");
+        const std::string missing = say("SAMPLE \"NOPE.SMP\",20", 3000);
+        Check(missing.find("?FILE NOT FOUND ERROR") != std::string::npos, "SAMPLE \"NOPE.SMP\",20: ?FILE NOT FOUND ERROR");
+    }
+
     std::printf(g_failures ? "FAILED: %d\n" : "All engine checks passed.\n", g_failures);
     if (argc > 1) {                                  // a picture of the result
         FILE* f = std::fopen(argv[1], "wb");

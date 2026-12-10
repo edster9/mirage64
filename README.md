@@ -163,6 +163,11 @@ page). Sampled speech plays too (Ghostbusters' "Ghostbusters!", through timer 2'
 test of it). Some tunes never return from INIT (they run the game's own main loop: Ghostbusters, Arkanoid's first
 songs): **Page Up** (the C64's RESTORE key) always brings you back to the menu.
 
+**Speech in your own programs** (the way C64 games talked): turn any WAV into 4-bit samples on the PC,
+`python3 sw/tools/wav2smp.py me.wav VOICE.SMP`, copy it onto the card, then in the graphics BASIC (`RUN "GBASIC"`):
+`SAMPLE "VOICE.SMP",20` loads it into banked RAM (bank 20 on), `SAMPLE 20` plays it while your program runs on,
+`SAMPLE 0` stops. `RUN "TALK"` is an example. From assembly: the core engine's BLOAD ($8018) and SAMPLE ($801B).
+
 **From the PC, while it runs** (Mirage Link; start the lab bench, then in another terminal):
 
 ```sh

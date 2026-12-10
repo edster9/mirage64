@@ -748,7 +748,12 @@ test-blit1 test-blit2 test-blit3 test-blit4 test-blit5: test-blit%: $(TBIN)/blit
 	./$(TBIN)/blit_test --part $*
 
 # The core engine's graphics against a model, pixel by pixel (sim/test/engine_test.cpp)
-test-engine: $(TBIN)/engine_test rom examples
+# Sampled sound (Day 9): a test tone made by sw/tools/wav2smp.py
+SAMPLE_BUILD := $(BUILD)/samples
+$(SAMPLE_BUILD)/tone.smp: sw/tools/wav2smp.py
+	@mkdir -p $(SAMPLE_BUILD)
+	python3 sw/tools/wav2smp.py --tone 500 --seconds 1 $@
+test-engine: $(TBIN)/engine_test rom examples $(SAMPLE_BUILD)/tone.smp
 	./$(TBIN)/engine_test $(if $(SHOT),$(SHOT))
 
 # HDMI with sound (boards/primer25k/hdmi_encode.v), decoded like a receiver would

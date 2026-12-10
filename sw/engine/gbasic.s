@@ -13,6 +13,9 @@
 ;     FILL x1,y1,x2,y2[,c]   a filled rectangle
 ;     CIRCLE x,y,r[,c]       a circle (radius up to 255)
 ;     PAD(n)                 pad n's buttons (1 = pressed; see PAD1 in mirage64.inc)
+;     SAMPLE "F.SMP",b       (Day 9) load a sample (sw/tools/wav2smp.py) into banked RAM, bank b on
+;     SAMPLE b               play the sample in bank b (it plays on while the program runs)
+;     SAMPLE 0               stop it
 ;
 ; Coordinates may lie off the screen (-32768..32767): what's outside is cut off.
 ;
@@ -83,8 +86,10 @@ KW:     .byte "GRAPHIC", 'S' | $80      ; 1
         .byte "FIL", 'L' | $80          ; 7
         .byte "CIRCL", 'E' | $80        ; 8
         .byte "PA", 'D' | $80           ; 9: a function
+        .byte "SAMPL", 'E' | $80        ; 10: a statement (Day 9; after PAD: saved programs keep their numbers)
         .byte 0
-NSTMT   = 8                             ; 1..8 statements, 9.. functions
+NSTMT   = 8                             ; 1..8 statements, 9 a function, 10 a statement
+KW_SAMPLE = 10
 
 ; Typing: is the word at INPUTBUFFERX + X one of ours?
 x_token:
@@ -139,7 +144,14 @@ x_list: tax
 ; ============================================================================
 ; Statements: A = the keyword's number
 ; ============================================================================
-x_stmt: cmp #NSTMT + 1
+x_stmt: cmp #KW_SAMPLE
+        bne @old
+        lda #>(s_sample - 1)
+        pha
+        lda #<(s_sample - 1)
+        pha
+        jmp CHRGET
+@old:   cmp #NSTMT + 1
         bcs @syn
         asl
         tax
@@ -216,6 +228,47 @@ s_circle:
         ldy #>e_circle
         jmp ecall
 
+; SAMPLE "FILE",bank: load it there; SAMPLE bank: play (0: stop)
+s_sample:
+        cmp #'"'
+        beq @load
+        jsr GETBYT
+        txa
+        ldx #<e_sample
+        ldy #>e_sample
+        jmp ecall_a
+@load:  jsr FRMEVL              ; the name: a string
+        jsr FRESTR              ; A = its length, X/Y = where
+        stx INDEX
+        sty INDEX+1
+        cmp #47
+        bcc @len
+        lda #47
+@len:   tay
+        lda #0
+        sta pathb,y             ; (0-terminated, for the DOS)
+@cp:    dey
+        bmi @num
+        lda (INDEX),y
+        sta pathb,y
+        jmp @cp
+@num:   jsr CHKCOM
+        jsr GETBYT              ; the bank
+        txa
+        beq @iq
+        stx bl_bank
+        lda #<pathb
+        sta bl_path
+        lda #>pathb
+        sta bl_path+1
+        lda #<bload_go
+        ldy #>bload_go
+        jsr ecall
+        bcs @err
+        rts
+@err:   jmp dos_error           ; (A = the DOS's error code: ?FILE NOT FOUND ERROR ...)
+@iq:    jmp IQERR
+
 ; x, y -> E_X0, E_Y0 (signed 16-bit each)
 xy0:    jsr getint
         sta E_X0
@@ -269,11 +322,13 @@ ecall2: sta ea
         bpl @s
         lda ea
 ejmp:   jsr $FFFF
+        sta ea                  ; (the routine's A and C, back to the caller)
         ldx #31
 @r:     lda ZP_SAVE,x
         sta $80,x
         dex
         bpl @r
+        lda ea
         rts
 
 ; ============================================================================
@@ -304,3 +359,4 @@ xs:     .byte 0
 xn:     .byte 0
 ea:     .byte 0
 gcol:   .byte 1
+pathb:  .res 48

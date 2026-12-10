@@ -709,7 +709,17 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   - Tests: make test-irq (timer 2's NMIs, timer B, RESTORE out of a hang with the ROMs off and the NMI line
     stuck), make test-sound part 4 (`MUSIC/DIGI`, "Sampled Sound": a 4-bit sine through the NMI, 500 Hz measured).
   - In the simulator: **all 14 test tunes play**; Ghostbusters says "Ghostbusters!" then plays its music.
-    Still to do: Arkanoid's raster interrupt comes from our 60 Hz screen (it plays ~20% fast); the board.
+    Still to do: Arkanoid's raster interrupt comes from our 60 Hz screen (it plays ~20% fast).
+  - Fixed after the user listened on the board (speech fine, music garbled): C64 handlers acknowledge with
+    **INC $D019**; a real 6502 writes the old value first (clearing the flag), our CPU core writes once, so the
+    music played 27 times too fast. The decoder now marks read-modify-write writes (`rmw_write`) and the video
+    chip clears what was read. SIDPLAY also sets the C64 kernel's PAL/NTSC flag ($02A6).
+  - **Samples for our own programs** (the user's pick while away): `sw/tools/wav2smp.py` (WAV -> .SMP: "SMP", 1,
+    the timer's latch, one 4-bit sample a byte, $FF; glides from and to full volume, no clicks); the core engine,
+    version 2: **BLOAD** ($8018, a file into banked RAM) and **SAMPLE** ($801B, play from a bank through timer 2's
+    NMI, no zero page: it plays on under BASIC); the graphics BASIC's `SAMPLE "F.SMP",b` / `SAMPLE b` / `SAMPLE 0`
+    (keyword 10: after PAD, so saved programs keep their numbers); `TALK.BAS`. make test-engine: a 500 Hz test tone
+    loaded and played from BASIC, measured at the audio pins; BASIC works on meanwhile. On the board: it runs.
 
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,
