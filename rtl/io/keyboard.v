@@ -16,12 +16,15 @@
 //     on a PC the operating system does it; here this chip does)
 //   - INTR: a flag raised when Ctrl+C is pressed, so BASIC can check for
 //     "stop!" without taking keys out of the FIFO (like the UART's INTR)
+//   - RESTORE (Day 9): Page Up is the C64's RESTORE key (as in the VICE
+//     emulator): it raises the NMI (and sysctl switches the ROMs back on), so
+//     a program that hangs can always be stopped
 //
 // Registers. Unlike the UART, READING never changes anything here — removing
 // an event is a separate WRITE — so 6502 dummy reads are harmless by design.
-//   $D200 STATUS  R: bit 7 EVENT (an event is waiting), bit 4 OVERRUN,
-//                    bit 3 INTR (Ctrl+C was pressed)
-//                 W: a 1 in bit 4 / bit 3 clears OVERRUN / INTR
+//   $D200 STATUS  R: bit 7 EVENT (an event is waiting), bit 6 RESTORE (Page
+//                    Up was pressed: the NMI), bit 4 OVERRUN, bit 3 INTR (Ctrl+C)
+//                 W: a 1 in bit 6 / 4 / 3 clears RESTORE / OVERRUN / INTR
 //   $D201 CODE    R: the oldest event's key code
 //   $D202 EVENT   R: bit 0 = 1 pressed / 0 released, bit 1 = made by typematic
 //                 W: (any value) remove the oldest event: the next one shows
@@ -51,15 +54,20 @@ module keyboard #(
     input  wire [5:0] addr,
     input  wire       we,
     /* verilator lint_off UNUSEDSIGNAL */
-    input  wire [7:0] din,        // (only bits 4, 3 and 0 mean something)
+    input  wire [7:0] din,        // (only bits 6, 4, 3 and 0 mean something)
     /* verilator lint_on UNUSEDSIGNAL */
     output reg  [7:0] dout,
 
     // ---- Key events (pins: from the lab bench, or the USB keyboard core)
     input  wire       key_valid,  // one-clock pulse: an event
     input  wire [7:0] key_code,   // USB HID usage ID
-    input  wire       key_down    // 1 = pressed, 0 = released
+    input  wire       key_down,   // 1 = pressed, 0 = released
+
+    // ---- RESTORE (Day 9)
+    output wire       restore_press,   // one clock: Page Up went down (the ROMs on: sysctl)
+    output reg        restore          // the flag: the NMI request until the CPU clears it
 );
+    assign restore_press = key_valid && key_down && key_code == 8'h4B;   // Page Up
 
     // ========================================================================
     // Key state: 256 "held" bits as 32 bytes (byte = code / 8, bit = code % 8).
@@ -143,6 +151,7 @@ module keyboard #(
             rptr <= 5'd0;
             overrun <= 1'b0;
             intr <= 1'b0;
+            restore <= 1'b0;
             repeat_on <= 1'b1;
         end else begin
             if (push && !full) wptr <= wptr + 5'd1;
@@ -152,6 +161,8 @@ module keyboard #(
             // Ctrl+C: "c" (code 6) pressed while either Ctrl is held
             if (key_valid && key_down && key_code == 8'h06 && (mods[0] | mods[4])) intr <= 1'b1;
             else if (clear && din[3]) intr <= 1'b0;
+            if (restore_press) restore <= 1'b1;
+            else if (clear && din[6]) restore <= 1'b0;
             if (we && addr == 6'h04) repeat_on <= din[0];
         end
     end
@@ -164,7 +175,7 @@ module keyboard #(
             if (addr[5:4] == 2'b01 || addr[5:4] == 2'b10)  // $D210-$D22F: KEYS
                 dout <= held[{addr[5], addr[3:0]}];
             else case (addr)
-                6'h00: dout <= {~empty, 2'b00, overrun, intr, 3'b000};
+                6'h00: dout <= {~empty, restore, 1'b0, overrun, intr, 3'b000};
                 6'h01: dout <= front[7:0];
                 6'h02: dout <= {6'd0, front[17], front[16]};
                 6'h03: dout <= mods;

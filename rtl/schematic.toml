@@ -37,7 +37,7 @@ x1     = 328
 [bus.data]
 label  = "DATA BUS"
 nets   = ["cpu_dout", "ram_dout", "rom_dout", "basic_dout", "sysctl_dout", "uart_dout", "video_dout", "kbd_dout", "spi_dout",
-          "sid_dout", "timer_dout", "pad_dout", "banked_dout", "math_dout", "blit_dout"]
+          "sid_dout", "timer_dout", "pad_dout", "banked_dout", "math_dout", "blit_dout", "cia2_dout"]
 prefix = "D"
 start  = "cpu.DO"
 x1     = 328
@@ -81,7 +81,7 @@ alias = { AB = "A0-A15", DI = "D0-D7 in", DO = "D0-D7 out", WE = "WE (write)" }
 activity = "cpu"
 click = "window:6502 CPU"
 info = """The processor: an NMOS 6502, cycle-exact (Arlet Ottens' core, unmodified).
-RDY is its clock enable: while 0 it waits. IRQ: interrupt requests (irq_line). NMI: not used.
+RDY is its clock enable: while 0 it waits. IRQ: interrupt requests (irq_line). NMI: timer 2 ($DD00).
 WE = 1 means this bus cycle is a write (a real 6502's R/W pin is the opposite: 1 = read)."""
 
 [chip.irq_line]
@@ -102,7 +102,7 @@ subtitle = "data_mux"
 at = [34, 24]
 w  = 16
 left   = ["dout", "src", "ce", "clk"]
-merge  = { bottom = { label = "D0-D7 x14", pins = ["ram", "rom", "basic", "sysctl", "uart", "video", "kbd", "spi", "sid", "timer", "pad", "banked", "math", "blit"] } }
+merge  = { bottom = { label = "D0-D7 x15", pins = ["ram", "rom", "basic", "sysctl", "uart", "video", "kbd", "spi", "sid", "timer", "pad", "banked", "math", "blit", "cia2"] } }
 info = """Picks which chip's data reaches the CPU on a read.
 On a classic board all chips share one data bus and switch their outputs off
 ("tri-state") when not selected. FPGAs have no tri-state wires inside,
@@ -290,9 +290,25 @@ bottom = ["addr", "din", "dout"]
 left   = ["clk", "reset", "en", "we", "re", "re_addr", "tick"]
 right  = ["irq"]
 activity = "src:10"
-info = """The C64 CIA's timer A: counts down on every C64 clock, sets a flag when it runs
-out and starts again from its latch. The beat for music players (50 per second).
-If enabled, the flag also requests an interrupt (irq)."""
+info = """The C64 CIA's timers A and B: count down on every C64 clock (B may count A's
+run-outs instead), set a flag when they run out and start again from their latch.
+The beat for music players (50 per second). If enabled, a flag also requests an
+interrupt (irq)."""
+
+[chip.cia2]
+title    = "TIMER 2"
+subtitle = "timer · $DD00"
+range    = "$DD00-$DDFF"
+at = [326, 64]
+w  = 20
+bottom = ["addr", "din", "dout"]
+left   = ["clk", "reset", "en", "we", "re", "re_addr", "tick"]
+right  = ["irq"]
+activity = "src:15"
+info = """A second copy of the timer chip, as the C64's CIA 2, on the CPU's NMI pin: the
+interrupt that can't be switched off. C64 programs play sampled sound with it
+(speech: "Ghostbusters!"), thousands of NMIs a second, each writing the next
+4-bit sample to the sound chip's volume register."""
 
 [chip.mathu]
 title    = "MATH UNIT"

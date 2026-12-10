@@ -118,7 +118,8 @@ UART_INTR     = %00001000   ; a Ctrl-C ($03) arrived (it is ALSO in the FIFO)
 ; ---- Keyboard controller ($D200) ------------------------------------------
 ; Key events (USB HID key codes). Reading never changes anything; writing
 ; KBD_EVENT removes the oldest event.
-KBD_STATUS  = $D200 ; R    bit 7 EVENT waiting, bit 4 OVERRUN, bit 3 INTR (Ctrl+C)
+KBD_STATUS  = $D200 ; R    bit 7 EVENT waiting, bit 6 RESTORE (Page Up: the NMI; Day 9), bit 4 OVERRUN,
+                    ;      bit 3 INTR (Ctrl+C). W: 1s clear RESTORE / OVERRUN / INTR
                     ; W    a 1 in bit 4 / 3 clears OVERRUN / INTR
 KBD_CODE    = $D201 ; R    the oldest event's key code (4 = A ... 40 = Enter)
 KBD_EVENT   = $D202 ; R    bit 0 = pressed (0 = released), bit 1 = typematic repeat
@@ -129,6 +130,7 @@ KBD_EVMODS  = $D205 ; R    the modifiers held when the oldest event happened
 KBD_KEYS    = $D210 ; R    32 bytes: key N held = bit (N & 7) of KBD_KEYS + N/8
 KBD_EVENT_WAITING = %10000000
 KBD_INTR    = %00001000
+KBD_RESTORE = %01000000
 KMOD_CTRL   = %00010001 ; either Ctrl
 KMOD_SHIFT  = %00100010 ; either Shift
 
@@ -139,6 +141,8 @@ SWITCHES  = $D602   ; R    board switches in bits 2..0
 MACHINE_ID = $D603  ; R    always $64 on a Mirage 64
 BANK      = $D604   ; R/W  bit 0 = BASIC ROM off (RAM at $A000), bit 1 = kernel ROM off (RAM at $E000),
                     ;      bit 7 = NTSC C64 clock (sound chip, timer). Like the C64's $01. (Phase 9)
+                    ;      bit 6 = the 6510 port (Day 9): writes to $0001 set bits 1-0 as the C64's
+                    ;      $01 does (bit 0 LORAM, bit 1 HIRAM: kernel ROM if HIRAM, BASIC if both)
 RAMBANK   = $D605   ; R/W  which 8 KB of banked RAM the window $A000-$BFFF shows: 0 = the ordinary
                     ;      RAM there, 1..255 = banked RAM (2 MB). Reads see it with BASIC off
                     ;      (BANK bit 0); writes always go to it. (Phase 11)
@@ -237,6 +241,18 @@ TIMER_HI  = $DC05   ; W latch / R counter, high byte
 TIMER_ICR = $DC0D   ; R bit 0 = ran out (reading clears it), bit 7 = it requests an interrupt;
                     ; W bit 7 = 1 set / 0 clear the mask bits given (bit 0: interrupt when it runs out)
 TIMER_CRA = $DC0E   ; bit 0 START, bit 3 ONE-SHOT, bit 4 LOAD (copy the latch into the counter)
+TIMER_BLO = $DC06   ; (Day 9) timer B: latch / counter, low byte
+TIMER_BHI = $DC07   ;                  high byte
+TIMER_CRB = $DC0F   ; bit 0 START, 3 ONE-SHOT, 4 LOAD; bits 6-5: 00 count the C64 clock, 10 count A's run-outs
+                    ; (ICR bit 1 = timer B ran out)
+; Timer 2 (Day 9): the same chip again at $DD00, on the CPU's NMI (as the C64's CIA 2)
+CIA2_ALO  = $DD04
+CIA2_AHI  = $DD05
+CIA2_BLO  = $DD06
+CIA2_BHI  = $DD07
+CIA2_ICR  = $DD0D
+CIA2_CRA  = $DD0E
+CIA2_CRB  = $DD0F
 
 ; ---- SPI controller: the SD card ($D500) ----------------------------------
 SPI_DATA   = $D500  ; R/W  write: send a byte (and receive one); read: the byte received
@@ -339,7 +355,7 @@ CH_DOWN  = $1F
 ; $0200-$02DF  kernel variables (monitor input line = LINK_BUF, the screen's line links)
 ; $02E0-$02FF  ZP_SAVE: for programs that need all of zero page (SIDPLAY)
 ; $0300-$0313  free for machine code (SIDPLAY's variables)
-; $0314-$0319  the interrupt vectors (CINV, CBINV), as on the C64
+; $0314-$0319  the interrupt vectors (CINV, CBINV, NMINV), as on the C64; $031A-$031B RESTOREV
 ; $0320-$03FF  free for machine code (call it with SYS) (SIDPLAY: $0320-$07FF)
 ; $0400-$9AFF  BASIC program and variables
 ; $9B00-$9BFF  the DOS's variables
@@ -359,6 +375,9 @@ CH_DOWN  = $1F
 ; with JMP IRQ_RETURN (it pulls Y, X, A and does RTI), like the C64's JMP $EA81.
 CINV      = $0314   ; IRQ: the interrupt handler (power-on: acknowledge every chip, return)
 CBINV     = $0316   ; BRK: the BRK instruction's handler (power-on: the same)
+NMINV     = $0318   ; NMI (Day 9): the NMI handler (power-on: acknowledge timer 2, return)
+RESTOREV  = $031A   ; RESTORE (Page Up, Day 9): where the kernel goes, stack reset, ROMs on
+                    ;   (power-on: sound and interrupts off, then BASIC's READY. with the program kept)
 ZP_SAVE   = $02E0   ; 32 bytes: a program that uses all of zero page may park $E0-$FF here
 
 ; ---- The DOS's memory ($9B00-$9FFF: BASIC's RAM ends at $9B00) ------------------

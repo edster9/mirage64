@@ -13,6 +13,8 @@
 //   $D604  BANK      R/W  bit 0 = BASIC ROM off (RAM at $A000-$BFFF)
 //                         bit 1 = kernel ROM off (RAM at $E000-$FFFF: careful, the
 //                                 kernel and the 6502's vectors are gone then!)
+//                         bit 6 = the 6510 port (Day 9): a CPU write to $0001 sets
+//                                 bits 1-0 as the C64's $01 switches its ROMs
 //                         bit 7 = NTSC: the C64 clock (sound, timer) runs at
 //                                 1,022,727 Hz instead of 985,248 (PAL)
 //                         (Phase 9; like the C64's $01 port. Reset: 0.)
@@ -40,12 +42,14 @@ module sysctl #(
     input  wire       en,         // clock enable: the CPU's cpu_ce
     input  wire [2:0] addr,       // register number (CPU address bits 2..0)
     input  wire       we,         // write strobe: CPU write, this page, clock-enabled
+    input  wire       port_we,    // (Day 9) a CPU write to $0001, clock-enabled: the 6510 port
+    input  wire       restore,    // (Day 9) RESTORE pressed: both ROMs on, the port off (the NMI comes)
     input  wire [7:0] din,
     output reg  [7:0] dout,       // registered: valid one clock after addr, like RAM
 
     output reg  [7:0] leds,
     output reg  [1:0] speed,
-    output reg  [7:0] bank,       // BANK: bit 0 BASIC off, bit 1 kernel off, bit 7 NTSC
+    output reg  [7:0] bank,       // BANK: bit 0 BASIC off, bit 1 kernel off, bit 6 the 6510 port, bit 7 NTSC
     output reg  [7:0] ram_bank,   // RAMBANK (Phase 11): which 8 KB of the banked RAM $A000 shows
     input  wire [2:0] switches
 );
@@ -56,11 +60,19 @@ module sysctl #(
             speed <= RESET_SPEED;
             bank  <= 8'h00;
             ram_bank <= 8'h00;
+        end else if (restore) begin
+            // RESTORE: whatever the program did with the ROMs, the NMI must find our kernel's
+            bank <= {bank[7], 7'd0};
+        end else if (port_we && bank[6]) begin
+            // The 6510 port (Day 9): a C64 program switches the ROMs by writing $01, bit 0
+            // LORAM, bit 1 HIRAM: the kernel ROM is there while HIRAM = 1, BASIC while both
+            // are 1. (The write goes on to the RAM at $0001 too; I/O always stays.)
+            bank[1:0] <= {~din[1], ~(din[0] & din[1])};
         end else if (we) begin
             case (addr)
                 3'd0: leds  <= din;
                 3'd1: speed <= din[1:0];
-                3'd4: bank  <= {din[7], 5'd0, din[1:0]};
+                3'd4: bank  <= {din[7:6], 4'd0, din[1:0]};
                 3'd5: ram_bank <= din;
                 default: ;                    // switches, ID, BUILD and CLOCK are read-only
             endcase

@@ -124,8 +124,8 @@ static double FractionAboveMean(const std::vector<int16_t>& s) {
 }
 
 int main(int argc, char** argv) {
-    // --part N: only one of the three machines (make test runs them side by side):
-    // 1 the chips, 2 SIDPLAY + DEMO.SID, 3 SIDPLAY + DEMO_IRQ.SID; none: all three
+    // --part N: only one of the machines (make test runs them side by side):
+    // 1 the chips, 2 SIDPLAY + DEMO.SID, 3 SIDPLAY + DEMO_IRQ.SID, 4 SIDPLAY + DIGI.SID; none: all
     int part = 0;
     for (int i = 1; i + 1 < argc; ++i) if (std::string(argv[i]) == "--part") part = std::atoi(argv[i + 1]);
     if (part == 0 || part == 1) {
@@ -307,11 +307,14 @@ int main(int argc, char** argv) {
         fs.MakeDir("/MUSIC");
         fs.WriteFile("/MUSIC/DEMO.SID", ReadFile("build/music/demo.sid"));
         fs.WriteFile("/MUSIC/DEMO_IRQ.SID", ReadFile("build/music/demo_irq.sid"));
+        fs.WriteFile("/MUSIC/DIGI.SID", ReadFile("build/music/digi.sid"));
     }
     // The menu lists /MUSIC in the directory's order: DEMO.SID first, DEMO_IRQ.SID second.
     struct Tune { const char* file; const char* lbl; const char* title; int part; int down; };
+    // Part 4 (Day 9): DIGI.SID, 4-bit samples through timer 2's NMI (no "bar": the pitch is measured)
     for (const Tune& tune : {Tune{"MUSIC/DEMO", "build/music/demo.lbl", "First Light", 2, 0},
-                             Tune{"MUSIC/DEMO_IRQ", "build/music/demo_irq.lbl", "First Light (interrupt)", 3, 1}}) {
+                             Tune{"MUSIC/DEMO_IRQ", "build/music/demo_irq.lbl", "First Light (interrupt)", 3, 1},
+                             Tune{"MUSIC/DIGI", nullptr, "Sampled Sound", 4, 2}}) {
         if (part != 0 && part != tune.part) continue;
         std::printf("SIDPLAY + %s.SID\n", tune.file);
         char a0[] = "sound_test", a1[] = "--sd";
@@ -341,6 +344,32 @@ int main(int argc, char** argv) {
             p.Run(20 * kMs);
         }
         p.Serial().Send("\r");
+        const uint16_t nminv = uint16_t(p.Peek(0x0318) | p.Peek(0x0319) << 8);   // (the kernel's)
+        if (!tune.lbl) {
+            // Sampled sound: 16 samples a wave, 8,010 a second (latch 122) = a 500.6 Hz tone,
+            // made by NMIs writing the volume register. Count its zero crossings for 1 s.
+            for (int t = 0; t < 5000 && said.find("  SONG ") == std::string::npos; ++t) {
+                p.Run(kMs);
+                said += p.Serial().TakeReceived();
+            }
+            std::vector<int16_t> sound, part;
+            p.Run(200 * kMs);                              // (settle: the output stage's high-pass)
+            p.TakeAudio(part);
+            for (int t = 0; t < 1000; ++t) {
+                p.Run(kMs);
+                p.TakeAudio(part);
+                sound.insert(sound.end(), part.begin(), part.end());
+            }
+            double mean = 0;
+            for (int16_t v : sound) mean += v;
+            mean /= double(sound.size() ? sound.size() : 1);
+            int crossings = 0;
+            for (size_t i = 1; i < sound.size(); ++i) crossings += (sound[i - 1] < mean) != (sound[i] < mean);
+            Check(said.find(tune.title) != std::string::npos && said.find("AT $1000-$1") != std::string::npos,
+                  std::string("chosen in the menu, ") + tune.file + ": title, loaded at $1000");
+            Check(std::abs(crossings / 2 - 500) <= 5, Fmt("NMIs from timer 2 write samples to the volume: a %.0f Hz tone (500.6)", crossings / 2));
+            Check(Rms(sound) > 500, Fmt("... loud enough to hear: RMS %.0f (the 6581's DC offset)", Rms(sound)));
+        } else {
         // The tune's sequencer counts bars in its variable "bar" (from the label file).
         const int bar_addr = Label(tune.lbl, "bar");
         int changes[4] = {-1, -1, -1, -1}, n = 0, last = -1;
@@ -363,9 +392,11 @@ int main(int argc, char** argv) {
         const int bar_ms = kFull ? (n >= 3 ? (changes[2] - changes[0]) / 2 : -1) : (n >= 2 ? changes[1] - changes[0] : -1);
         Check(std::abs(bar_ms - 1915) <= 3, Fmt("50 beats a second: a bar lasts %.0f ms (96 calls = 1915)", bar_ms));
         Check(Rms(sound) > 1500, Fmt("it makes sound: RMS %.0f", Rms(sound)));
+        }
         p.Serial().Send("Q");                         // Q: back to the menu (loaded again), the tune still chosen ...
         said.clear();
-        Check(menu(said) && p.Peek(0x07) == tune.down && p.Peek(0xD418) == 0,
+        const bool back = menu(said);                 // (first: the message below reads the menu's state)
+        Check(back && p.Peek(0x07) == tune.down && p.Peek(0xD418) == 0,
               Fmt("Q: silence, back to the menu, on the same tune (%.0f)", p.Peek(0x07)));
         p.Serial().Send("Q");                         // ... and Q again: BASIC
         said.clear();
@@ -374,9 +405,11 @@ int main(int argc, char** argv) {
             said += p.Serial().TakeReceived();
         }
         const uint16_t cinv_after = uint16_t(p.Peek(0x0314) | p.Peek(0x0315) << 8);
+        const uint16_t nminv_after = uint16_t(p.Peek(0x0318) | p.Peek(0x0319) << 8);
         Check(said.find("READY.") != std::string::npos && p.Peek(0xD418) == 0 && cinv_after == cinv &&
-                  !p.Root()->system_top__DOT__timer__DOT__mask && p.Peek(0xD00C) == 3,
-              "Q in the menu: back to BASIC; the interrupt vector, the timer's interrupt, the blinking cursor as before");
+                  nminv_after == nminv && !p.Root()->system_top__DOT__timer__DOT__mask &&
+                  !p.Root()->system_top__DOT__cia2__DOT__mask && p.Peek(0xD00C) == 3,
+              "Q in the menu: back to BASIC; the interrupt vectors, the timers' interrupts, the blinking cursor as before");
     }
 
     std::printf(g_failures ? "FAIL (%d)\n" : "PASS\n", g_failures);

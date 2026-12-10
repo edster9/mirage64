@@ -103,7 +103,7 @@ run_after: .res 1               ; bit 7: after a redirected LOAD, "type" RUN
 boot_pending: .res 1            ; bit 7: "type" RUN"BOOT" at the first prompt
 path:   .res 48                 ; the path being worked on, 0-terminated (47 characters at most)
 
-.segment "KERNEL"
+.segment "KERNEL2"      ; (after the C64 corner at $EA31: sw/mirage64.cfg)
 
 ; ===========================================================================
 ; 32-bit helpers. X, Y = variables, as offsets from dv (e.g. ldx #clus-dv).

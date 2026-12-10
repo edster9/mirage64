@@ -223,7 +223,7 @@ int main(int argc, char** argv) {
     static char arg_sd[] = "--sd", arg_card[] = "/sdcard.img";
     static char* args[] = {argv[0], arg_sd, arg_card, nullptr};
     if (!EnsureCard("/sdcard.img", {"/examples"}, 40, &err,
-                    {{"/SIDPLAY.PRG", "/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "/music/demo.sid"},
+                    {{"/SIDPLAY.PRG", "/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "/music/demo.sid"}, {"/MUSIC/DIGI.SID", "/music/digi.sid"},
                      {"/BARS.PRG", "/examples/bars.prg"}, {"/HILLS.PRG", "/examples/hills.prg"},
                      {"/BALLS.PRG", "/examples/balls.prg"},
                      {"/GAMES/PATROL.PRG", "/games/patrol.prg"},

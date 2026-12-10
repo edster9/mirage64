@@ -190,6 +190,61 @@ int main(int argc, char** argv) {
     Check(counted >= 59 && counted <= 61, Fmt("CINV -> our handler: %ld RASTER interrupts in 1 s (60)", counted));
     Type(m, "POKE 53274,0:POKE 788," + std::to_string(cinv0 & 255) + ":POKE 789," + std::to_string(cinv0 >> 8));
 
+    // ---- 3b. Timer 2 ($DD00) on the NMI pin (Day 9), through NMINV ($0318) ----------
+    std::printf("Timer 2: NMI\n");
+    // $C050: INC $C060 / BIT $DD0D (acknowledge) / RTI      (NMINV: count NMIs)
+    const uint8_t nmi_h[] = {0xEE, 0x60, 0xC0, 0x2C, 0x0D, 0xDD, 0x40};
+    for (size_t i = 0; i < sizeof nmi_h; ++i) m.Poke(uint16_t(0xC050 + i), nmi_h[i]);
+    const int nminv0 = m.Peek(0x0318) | m.Peek(0x0319) << 8;
+    Type(m, "POKE 792,80:POKE 793,192:POKE 56580,216:POKE 56581,3");       // (BASIC lines: under ~70 characters)
+    Type(m, "POKE 56589,129:POKE 56590,17");                                 // 984+1 ticks: 1 ms
+    m.Poke(0xC060, 0);
+    m.Run(kMs * 100);
+    const int nmis = m.Peek(0xC060);
+    Check(nmis >= 98 && nmis <= 102, Fmt("timer A, latch 984: %ld NMIs in 100 ms (100)", nmis));
+    Check(Type(m, "PRINT 6*7").find("42") != std::string::npos, "BASIC works on while 1,000 NMIs a second come");
+    // Timer B counts timer A's run-outs (CRB bits 6-5 = 10): latch 9 = every 10th, its flag = ICR bit 1
+    Type(m, "POKE 56589,1:POKE 56582,9:POKE 56583,0");
+    Type(m, "POKE 56589,130:POKE 56591,81");
+    m.Poke(0xC060, 0);
+    m.Run(kMs * 100);
+    const int nmis_b = m.Peek(0xC060);
+    Check(nmis_b >= 9 && nmis_b <= 11, Fmt("timer B counting A's run-outs (every 10th): %ld NMIs in 100 ms (10)", nmis_b));
+    Type(m, "POKE 56590,0:POKE 56591,0:POKE 56589,3");     // both stop, masks off
+    m.Poke(0xC060, 0);
+    m.Run(kMs * 30);
+    Check(m.Peek(0xC060) == 0 && !m.Root()->system_top__DOT__cia2_nmi, "masks off: no more, the NMI pin low");
+    Type(m, "POKE 792," + std::to_string(nminv0 & 255) + ":POKE 793," + std::to_string(nminv0 >> 8));
+
+    // ---- 3c. RESTORE (Page Up, Day 9): out of anything ----------------------------
+    // A program that hangs with both ROMs off (the 6510 port on, $01 = $35) and timer 2
+    // holding the NMI line up, unacknowledged: Page Up must still bring back READY.
+    std::printf("RESTORE (Page Up)\n");
+    // $C070: its own NMI vector in the RAM under the kernel ROM ($FFFA -> the JMP *, which never
+    // acknowledges) / LDA #$40 / STA BANK (the port on) / LDA #$35 / STA $01 (ROMs off) / $C083: JMP *
+    const uint8_t hang[] = {0xA9, 0x83, 0x8D, 0xFA, 0xFF, 0xA9, 0xC0, 0x8D, 0xFB, 0xFF,
+                            0xA9, 0x40, 0x8D, 0x04, 0xD6, 0xA9, 0x35, 0x85, 0x01, 0x4C, 0x83, 0xC0};
+    for (size_t i = 0; i < sizeof hang; ++i) m.Poke(uint16_t(0xC070 + i), hang[i]);
+    Type(m, "POKE 56580,100:POKE 56581,0:POKE 56589,129:POKE 56590,17");   // NMIs, never acknowledged
+    m.Serial().Send("SYS 49264\r");
+    m.Run(kMs * 300);
+    const bool hung = m.Root()->system_top__DOT__bank == 0x43 && m.Root()->system_top__DOT__cia2_nmi;
+    m.Serial().TakeReceived();
+    m.Key(0x4B, true);                                      // Page Up
+    m.Run(kMs * 20);
+    m.Key(0x4B, false);
+    std::string said;
+    for (int t = 0; t < 2000 && said.find("READY.") == std::string::npos; ++t) {
+        m.Run(kMs);
+        said += m.Serial().TakeReceived();
+    }
+    Check(hung, "a program hangs with the ROMs off ($01 = $35, BANK $43) and timer 2's NMI line stuck high");
+    Check(said.find("READY.") != std::string::npos && m.Root()->system_top__DOT__bank == 0 &&
+              !m.Root()->system_top__DOT__cia2_nmi && !m.Root()->system_top__DOT__restore,
+          "Page Up (RESTORE): the ROMs on, the NMI taken anyway, READY. (timer 2 quiet, the flag cleared)");
+    Check(Type(m, "PRINT 6*7").find("42") != std::string::npos, "BASIC works on after RESTORE");
+    Type(m, "POKE 792," + std::to_string(nminv0 & 255) + ":POKE 793," + std::to_string(nminv0 >> 8));
+
     // ---- 4. BARS ------------------------------------------------------------------
     std::printf("BARS.PRG (raster bars)\n");
     const unsigned speed0 = m.Root()->system_top__DOT__cpu_speed;
@@ -290,7 +345,8 @@ int main(int argc, char** argv) {
         const uint8_t sx0 = PeekVram(m, 0x1F802);
         m.Run(kClocksPerFrame * 30);
         Check(m.Peek(0xCC00) != x0 || m.Peek(0xCC40) != y0, "the balls move (VSYNC interrupt)");
-        Check(PeekVram(m, 0x1F802) == m.Peek(0xCC00) && PeekVram(m, 0x1F802) != sx0,
+        // (the variable may already be one move ahead of the sprite: it's written at the next VSYNC)
+        Check(std::abs(PeekVram(m, 0x1F802) - m.Peek(0xCC00)) <= 2 && PeekVram(m, 0x1F802) != sx0,
               "... by writing X and Y into the sprites' attributes ($1F800)");
         for (int f = 0; f < 240 && m.Leds() == 0; f += 10)  // up to 4 seconds: until balls touch
             m.Run(kClocksPerFrame * 10);

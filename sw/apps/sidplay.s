@@ -8,14 +8,21 @@
 ; The menu lists the .sid files in /MUSIC with each tune's title and composer
 ; (read from the files' headers). The player itself (sw/apps/sidcore.s) is
 ; carried in this file and copied to $0320-$07FF, the C64's tape buffer and
-; screen memory, which C64 tunes leave alone; the menu, here at $C000, may be
-; overwritten by a tune, so when you quit one, the player loads this file
-; again from the card (and it remembers where you were).
+; screen memory, which C64 tunes leave alone. Choosing a tune, the menu does
+; everything that needs the card and the kernel: it shows the title, loads the
+; tune's code into banked RAM (banks 1, 2, ...), saves the DOS's memory
+; ($9B00-$9FFF) and itself into bank 9, and starts the player, which copies the
+; code into place and plays with the ROMs off. Quitting, the player copies the
+; DOS's memory and the menu back (the menu remembers where you were).
 ; ============================================================================
 .setcpu "6502"
 .include "mirage64.inc"
 
 CORE      = $0320               ; where the player runs
+TUNE_LEN  = CORE + 3            ; (the player's: how long the tune's code is)
+LOAD_AT   = $0300               ; (the player's: where it goes)
+STAGE     = 1                   ; the tune's code: banks 1, 2, ... from $A000
+SAVED     = 9                   ; the DOS's memory at $A000, the menu at $B000
 MAXTUNES  = 64
 NAMES     = $1000               ; the tunes: file names (13 bytes each) ...
 TITLES    = $1400               ; ... titles (32) ...
@@ -180,27 +187,111 @@ play:   ldx sel
 @any:   lda sel
         sta MENU_SEL
         sta idx
-        jsr header              ; (its header again, into LINK_BUF; lo/hi: where it goes)
-        jsr info
-        ldx #0
-@d:     lda dir,x               ; "/MUSIC/"
-        beq @n
-        sta LINK_BUF,x
-        inx
-        bne @d
-@n:     lda sel
-        jsr name_ptr
-        ldy #0
-@c:     lda (ptr),y
-        sta LINK_BUF,x
-        beq @go
-        inx
-        iny
-        cpy #13
-        bne @c
+        jsr header              ; (its header again, into LINK_BUF, where the player reads it;
+        jsr info                ; lo/hi: where it goes)
+        lda lo                  ; the player's: where, and how long (hi: the byte after the end)
+        sta LOAD_AT
+        lda lo+1
+        sta LOAD_AT+1
+        sec
+        lda hi
+        sbc lo
+        sta TUNE_LEN
+        lda hi+1
+        sbc lo+1
+        sta TUNE_LEN+1
+        jsr stage
+        bcc @save
+        jsr K_CLOSE             ; (the card failed: back to the list)
+        jsr screen
+        jmp keys
+@save:  lda #SAVED              ; the DOS's memory and this menu into bank 9
+        sta RAMBANK             ; (writes to $A000-$BFFF go to that bank's RAM)
+        lda #$9B
+        ldx #$A0
+        ldy #5
+        jsr pcopy               ; $9B00-$9FFF -> $A000-$A4FF
+        lda #$C0
+        ldx #$B0
+        ldy #16
+        jsr pcopy               ; $C000-$CFFF -> $B000-$BFFF
         lda #0
-        sta LINK_BUF,x
-@go:    jmp CORE
+        sta RAMBANK
+        jmp CORE
+
+; The tune's code (after the header, and its load address if that's in the data)
+; into banked RAM: banks STAGE, STAGE+1, ... from $A000, TUNE_LEN bytes. C = 1: failed
+stage:  lda #<pathbuf           ; (header made the path)
+        ldx #>pathbuf
+        ldy #0
+        jsr K_OPEN
+        bcs @r
+        ldx LINK_BUF+7          ; the header's length ...
+        lda LINK_BUF+8
+        ora LINK_BUF+9
+        bne @skip
+        inx                     ; ... and the load address, in the data
+        inx
+@skip:  jsr K_READ              ; (X, Y kept)
+        bcs @r
+        dex
+        bne @skip
+        lda #STAGE
+        sta col                 ; (the bank)
+        lda #0
+        sta ptr
+        lda #$A0
+        sta ptr+1
+        lda TUNE_LEN
+        sta ptr2
+        lda TUNE_LEN+1
+        sta ptr2+1
+        ldy #0
+@byte:  lda ptr2
+        ora ptr2+1
+        beq @done
+        jsr K_READ
+        bcs @done
+        ldx col
+        stx RAMBANK
+        sta (ptr),y
+        sty RAMBANK             ; (Y = 0)
+        inc ptr
+        bne @c
+        inc ptr+1
+        lda ptr+1
+        cmp #$C0
+        bne @c
+        lda #$A0                ; the end of the window: the next bank
+        sta ptr+1
+        inc col
+@c:     lda ptr2
+        bne @d
+        dec ptr2+1
+@d:     dec ptr2
+        jmp @byte
+@done:  jsr K_CLOSE
+        clc
+@r:     rts
+
+; Copy Y pages from A*256 to X*256 (writes to the window go to RAMBANK's RAM)
+pcopy:  sta ptr+1
+        stx ptr2+1
+        lda #0
+        sta ptr
+        sta ptr2
+        tya
+        tax
+        ldy #0
+@l:     lda (ptr),y
+        sta (ptr2),y
+        iny
+        bne @l
+        inc ptr+1
+        inc ptr2+1
+        dex
+        bne @l
+        rts
 
 ; ---- The directory: every .SID in /MUSIC, with its header's title and composer ----
 scan:   lda #0
@@ -710,7 +801,7 @@ t_banner: .byte FF, "SIDPLAY: C64 MUSIC", CR, LF, 0
 t_at:    .byte "  AT $", 0
 t_6581:  .byte ", 6581", CR, LF, 0
 t_8580:  .byte ", 8580", CR, LF, 0
-t_nkeys: .byte "  N/P: SONG  Q: QUIT", CR, LF, 0
+t_nkeys: .byte "  N/P: SONG  Q: QUIT  PAGE UP: STOP (ALWAYS)", CR, LF, 0
 latin:   .byte "AAAAAAACEEEEIIIIDNOOOOOXOUUUUYPS"     ; $C0-$DF (and $E0-$FF)
 pathbuf: .res 24
 t_none:  .byte "NO .SID FILES IN /MUSIC", 0

@@ -45,6 +45,14 @@ reset:
         lda #>irq_default
         sta CINV+1
         sta CBINV+1
+        lda #<nmi_default       ; NMI (Day 9: timer 2 at $DD00): through $0318, as on the C64
+        sta NMINV
+        lda #>nmi_default
+        sta NMINV+1
+        lda #<restore_default   ; RESTORE (Page Up)
+        sta RESTOREV
+        lda #>restore_default
+        sta RESTOREV+1
         cli                     ; interrupts on (every chip's are off after a reset)
         jsr scr_init            ; blue screen, cursor home
         ; The link window (Phase 8b): `m64` resets the Mirage 64 with a BREAK
@@ -64,13 +72,22 @@ reset:
 @basic: jmp BASIC_COLD          ; like a C64: power on straight into BASIC
 
 ; ----------------------------------------------------------------------------
-; Interrupts (Phase 10)
+; Interrupts (Phase 10), in the "C64 corner" ($EA31-$EA86, Day 9)
 ; ----------------------------------------------------------------------------
 ; When a chip requests an interrupt (and the I flag is clear), the 6502 finishes
 ; its instruction, pushes the return address and the flags (P) on the stack, sets
 ; I (no interrupt inside the interrupt) and jumps through $FFFE. A BRK
 ; instruction does the same, with the B bit set in the pushed P: that's how the
 ; two are told apart. (Exactly the C64 kernel's entry at $FF48.)
+;
+; C64 programs end their interrupt handlers by jumping into the C64's kernel:
+; JMP $EA31 (its own work, then out), $EA7E (acknowledge the timer, out) or
+; $EA81 (out: pull Y, X, A; RTI). So this code sits at those very addresses in
+; our ROM too: with the 6510 port on (Day 9, BANK bit 6) a C64 tune switches our
+; kernel ROM in and out through $01 like the C64's, and its handler lands here.
+.segment "C64IRQ"               ; $EA31
+c64_ea31:
+        jmp c64_ea7e            ; $EA31: the C64 kernel's own interrupt work (we have none), then out
 irq:    pha                     ; save A, X, Y: the interrupted program needs them back
         txa
         pha
@@ -82,23 +99,51 @@ irq:    pha                     ; save A, X, Y: the interrupted program needs th
         bne @brk
         jmp (CINV)              ; the interrupt handler (yours, or irq_default)
 @brk:   jmp (CBINV)
-
+; NMI (Day 9): timer 2 at $DD00, through the RAM vector as on the C64; or RESTORE
+; (Page Up), which also switched our ROMs back on, so we are here whatever the
+; program did: the stack reset, through RESTOREV (programs may point it home)
+nmi:    bit KBD_STATUS          ; RESTORE? (bit 6 -> V)
+        bvs @restore
+        jmp (NMINV)
+@restore:
+        lda #KBD_RESTORE        ; (writing 1 clears the flag: the NMI line drops)
+        sta KBD_STATUS
+        ldx #$FF
+        txs
+        cld
+        jmp (RESTOREV)
+nmi_default:
+        bit CIA2_ICR            ; (acknowledge timer 2: reading does)
+        rti
+restore_default:                ; quiet, then BASIC's READY. (the program kept)
+        lda #$7F
+        sta CIA2_ICR            ; the timers' interrupts off
+        sta TIMER_ICR
+        lda #0
+        sta SID+$18             ; the sound's volume
+        sta VID_IEN
+        cli
+        jmp BASIC_WARM
+        .res $EA7E - $EA31 - 5 - (* - c64_ea31), $FF
 ; The power-on handler: nobody is listening, so acknowledge every chip. Without
 ; this, an interrupt switched on with no handler (POKE 53274,1) would hang the
 ; machine: the request stays, and the CPU is interrupted again the moment it
 ; returns. (The C64 kernel's acknowledges only its timer, at $EA7E.)
 irq_default:
-        lda TIMER_ICR           ; the timer: reading acknowledges
         lda #$FF
         sta VID_ISR             ; the video chip: writing 1s does
-irq_return:                     ; the end of every handler (JMP IRQ_RETURN): the C64's $EA81
+c64_ea7e:                       ; $EA7E: the timer: reading acknowledges
+        .assert * - c64_ea31 = $EA7E - $EA31, error, "the C64 corner: $EA7E moved"
+        lda TIMER_ICR
+irq_return:                     ; $EA81: the end of every handler (JMP IRQ_RETURN)
         pla
         tay
         pla
         tax
         pla
-nmi:    rti                     ; (NMI: not connected)
+        rti
 
+.segment "KERNEL"
 ; ----------------------------------------------------------------------------
 ; The jump table: fixed addresses for the kernel's routines.
 ; ----------------------------------------------------------------------------

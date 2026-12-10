@@ -35,6 +35,7 @@ module data_mux (
     input  wire [7:0] banked,
     input  wire [7:0] math,
     input  wire [7:0] blit,
+    input  wire [7:0] cia2,
     output reg  [7:0] dout          // to the CPU's data input
 );
 
@@ -57,6 +58,7 @@ module data_mux (
             4'd12:   dout = banked;
             4'd13:   dout = math;
             4'd14:   dout = blit;
+            4'd15:   dout = cia2;
             default: dout = 8'hFF;                   // nothing there: "open bus"
         endcase
     end

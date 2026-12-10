@@ -25,7 +25,7 @@ story, day by day, is a blog: [How I Used Claude to Build a Retro 64K Computer](
 | **Keyboard** | controller at `$D200` for a USB keyboard: key-event queue, typematic repeat, "key held" bits for games |
 | **Sound chip** | **SID-compatible** (the Commodore 64's) at `$D400`: 3 voices, triangle/saw/pulse/noise, ring mod, sync, ADSR, a resonant filter; on the C64's exact clock, so C64 music plays at the right pitch and tempo. 48 kHz 16-bit out (HDMI audio on the board) |
 | **Gamepads** | two PlayStation pads at `$D700` (the real protocol on the wires) |
-| **Timer** | the C64 CIA's timer A at `$DC00` (the beat for music players); ROMs can be switched off (`$D604`) |
+| **Timers** | the C64 CIA's timers A and B at `$DC00` (the beat for music players, IRQ) and again at `$DD00` on the NMI (sampled sound, speech); ROMs can be switched off (`$D604`), also C64-style through `$01` (the 6510 port, opt-in); Page Up = the C64's RESTORE key |
 | **SD card** | SPI controller at `$D500`; the kernel's DOS reads and writes **FAT32** (folders, 8.3 names), so cards move between the Mirage 64 and any PC |
 | **Kernel** | screen and keyboard drivers, a **C64-style screen editor**, a machine-language monitor, and a **DOS** (files, folders: a jump-table API for programs) |
 | **BASIC** | Microsoft BASIC (from [mist64/msbasic](https://github.com/mist64/msbasic)), 38,655 bytes free, with `LOAD`, `SAVE`, `RUN "X"`, `DIR`, `CD`, `MKDIR`, `DEL`, `REN` |
@@ -159,8 +159,9 @@ with up/down (or W/S, or the pad), Enter (or CROSS) plays, N/P change the song, 
 BASIC. `MUSIC/DEMO` is an original tune; C64 tunes from the [High Voltage SID Collection](https://www.hvsc.c64.org/)
 play too, RSID tunes included: copy them onto the card (`m64 put Commando.sid MUSIC/`, *Tools > SD card*, or on the
 board `make board-link` then `m64 --port localhost:6465 put ...`). Grey ones don't fit (below `$0800` or into the I/O
-page). Not yet: tunes with sampled speech through the C64's second timer chip (Ghostbusters), and tunes that never
-return from INIT (Arkanoid's first songs); those hang until you press reset.
+page). Sampled speech plays too (Ghostbusters' "Ghostbusters!", through timer 2's NMI; `MUSIC/DIGI` is an original
+test of it). Some tunes never return from INIT (they run the game's own main loop: Ghostbusters, Arkanoid's first
+songs): **Page Up** (the C64's RESTORE key) always brings you back to the menu.
 
 **From the PC, while it runs** (Mirage Link; start the lab bench, then in another terminal):
 

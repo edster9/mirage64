@@ -299,7 +299,7 @@ int main(int argc, char** argv) {
     if (!card_given && !dev_shot) {
         std::string err;
         if (EnsureCard(card, {"sw/examples", "build/examples"}, 64, &err,
-                       {{"/SIDPLAY.PRG", "build/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "build/music/demo.sid"},
+                       {{"/SIDPLAY.PRG", "build/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "build/music/demo.sid"}, {"/MUSIC/DIGI.SID", "build/music/digi.sid"},
                         {"/BARS.PRG", "build/examples/bars.prg"}, {"/HILLS.PRG", "build/examples/hills.prg"},
                         {"/BALLS.PRG", "build/examples/balls.prg"},
                         {"/GAMES/PATROL.PRG", "build/games/patrol.prg"},

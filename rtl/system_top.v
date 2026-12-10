@@ -162,6 +162,11 @@ module system_top #(
     wire        math_hold;    // ... or the math unit is still working on a result
     wire        blit_hold;    // ... or a GO waits for the blitter's running job
     wire        timer_irq, video_irq;   // ... the chips that may ask
+    wire        cia2_nmi;               // (Day 9) the second timer chip: the NMI pin
+    wire        restore_press, restore; // (Day 9) RESTORE (Page Up): the NMI pin too
+    // The NMI is taken on a RISING edge: RESTORE pulls the line low for one clock first,
+    // so it gets one even while timer 2 holds the line up
+    wire        nmi_line = restore | (cia2_nmi & ~restore_press);
 
     // ========================================================================
     // Reset controller: the reset button, or a BREAK on the serial line
@@ -203,7 +208,7 @@ module system_top #(
         .DO    (cpu_dout),
         .WE    (cpu_we),
         .IRQ   (cpu_irq),     // the interrupt request line (irq_line below)
-        .NMI   (1'b0),
+        .NMI   (nmi_line),    // timer 2 ($DD00) and RESTORE, as on the C64
         .RDY   (cpu_ce)       // RDY = 0 freezes the CPU: our clock enable
     );
 
@@ -219,10 +224,10 @@ module system_top #(
     // ========================================================================
     // Address decoder: chip selects, write strobes, read commits
     // ========================================================================
-    wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we, sid_we, timer_we, banked_sel;
+    wire       ram_we, video_we, uart_we, kbd_we, sysctl_we, spi_we, sid_we, timer_we, cia2_we, port_we, banked_sel;
     wire       math_we, math_rd, blit_we;
     wire [3:0] rd_src;                 // who answers a read
-    wire       video_re, uart_re, timer_re;   // read commits (dummy-read protection) ...
+    wire       video_re, uart_re, timer_re, cia2_re;   // read commits (dummy-read protection) ...
     wire       video_rd;                      // this CPU cycle reads the video chip
     wire [5:0] re_addr;                // ... of this register
 
@@ -240,6 +245,8 @@ module system_top #(
         .spi_we    (spi_we),
         .sid_we    (sid_we),
         .timer_we  (timer_we),
+        .cia2_we   (cia2_we),
+        .port_we   (port_we),
         .math_we   (math_we),
         .blit_we   (blit_we),
         .math_rd   (math_rd),
@@ -252,12 +259,13 @@ module system_top #(
         .video_rd  (video_rd),
         .uart_re   (uart_re),
         .timer_re  (timer_re),
+        .cia2_re   (cia2_re),
         .re_addr   (re_addr)
     );
 
     // ---- Each chip's data output, gathered by the data selector at the end
     wire [7:0] ram_dout, rom_dout, basic_dout, sysctl_dout, uart_dout, video_dout, kbd_dout, spi_dout,
-               sid_dout, timer_dout, pad_dout, banked_dout, math_dout, blit_dout;
+               sid_dout, timer_dout, pad_dout, banked_dout, math_dout, blit_dout, cia2_dout;
     // The video memory bus (the video chip <-> its memory; the blitter reads the answers too)
     wire        vram_req, vram_ready, vram_we, vram_rvalid;
     wire [16:0] vram_addr;
@@ -334,6 +342,8 @@ module system_top #(
         .en       (cpu_ce),
         .addr     (cpu_addr[2:0]),
         .we       (sysctl_we),
+        .port_we  (port_we),
+        .restore  (restore_press),
         .din      (cpu_dout),
         .dout     (sysctl_dout),
         .leds     (leds),
@@ -370,7 +380,9 @@ module system_top #(
         .dout      (kbd_dout),
         .key_valid (key_valid),
         .key_code  (key_code),
-        .key_down  (key_down)
+        .key_down  (key_down),
+        .restore_press (restore_press),
+        .restore   (restore)
     );
 
     // SPI controller at $D500: the SD card
@@ -417,6 +429,22 @@ module system_top #(
         .dout    (timer_dout),
         .tick    (c64_tick),
         .irq     (timer_irq)
+    );
+
+    // The second timer chip at $DD00 (Day 9), on the CPU's NMI pin as the C64's CIA 2:
+    // C64 programs play sampled sound (speech) with it, thousands of NMIs a second
+    timer cia2 (
+        .clk     (clk),
+        .reset   (sys_reset),
+        .en      (cpu_ce),
+        .addr    (cpu_addr[3:0]),
+        .we      (cia2_we),
+        .re      (cia2_re),
+        .re_addr (re_addr[3:0]),
+        .din     (cpu_dout),
+        .dout    (cia2_dout),
+        .tick    (c64_tick),
+        .irq     (cia2_nmi)
     );
 
     // Math unit at $D300: 16 x 16 multiply, 32 / 16 divide, in 17 clocks
@@ -557,6 +585,7 @@ module system_top #(
         .banked (banked_dout),
         .math   (math_dout),
         .blit   (blit_dout),
+        .cia2   (cia2_dout),
         .dout   (cpu_din)
     );
 

@@ -30,7 +30,7 @@ second, far beyond a C64: the next goals are about **games**.
 | Phase 15 | **MAZE3D**: a minimal Wolfenstein-style raycaster (textured walls, walk a simple maze) | prove that a first-person maze is feasible on a 6502 |
 | Phase 16 | **Graphics BASIC "cartridge"** + BASIC enhancements; character graphics (a graphics key, LIST quote mode, `FONT`) | games in plain BASIC (25x a C64) |
 | Phase 17 | **The blitter** ($D800), in stages, each proven by a mini game: 1 fills/copies/stretched columns (MAZE3DB), 2 lines + spans (SPIN3DB), 3 video-memory sources, 4-bit BOBs, stretched blocks (ARENA): **all three built and on the board** | the last big chip: drawing without the CPU (decided with the user, Day 8) |
-| Phase 17b | **Sampled sound and speech, C64-style**: a second timer chip at $DD00 on the CPU's NMI, a RESTORE-style escape key, the SID's volume clicks (4-bit samples); Ghostbusters' "Ghostbusters!" as the test | decided Day 8: borrow C64 features that make OUR machine better (speech in games), not a C64 copy |
+| Phase 17b | **Sampled sound and speech, C64-style**: a second timer chip at $DD00 on the CPU's NMI, a RESTORE key (Page Up), the 6510 port, the C64 kernel's interrupt exits; Ghostbusters' "Ghostbusters!" as the test: **built Day 9, all 14 test tunes play in the simulator** | decided Day 8: borrow C64 features that make OUR machine better (speech in games), not a C64 copy |
 | Phase 18 | **Game tools**: the VS Code extension, asset editors, later a game construction kit | making games easy |
 | Then | **Games**: our own takes on the classic arcade genres (maze chase, rock blasting, invaders, ...), then bigger ones: an Elite-style space trading game | the original goal of the machine |
 | Later | mouse + desktop, hardware helpers (a multiplier, if a game needs it), the debug module, Windows build | see "Later" |
@@ -681,7 +681,7 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
 - HDMI: the AVI InfoFrame now says the picture is **4:3** (VIC 1): wide monitors that respect it show black bars
   instead of stretching circles into ovals. The user's small LCD ignores it; its own 4:3 setting fixed the picture.
 
-### Phase 17b — Sampled sound and speech (decided with the user, Day 8; next)
+### Phase 17b — Sampled sound and speech ✔️ in the simulator (decided Day 8, built Day 9: 2026-12-10)
 - Asked "could it run C64 games?": only as a C64 copy (6510 port, cycle-exact timing, a real VIC-II reading main
   memory, two CIAs, 1541 fast loaders), in practice a second bitstream: **not our goal** (the user). What we take:
   C64 features that make the Mirage 64 better, without giving anything up.
@@ -690,6 +690,26 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
 - The sound chip: the 6581's **volume click** (a change of $D418 is heard), how the C64 plays 4-bit samples and speech.
 - The test: Ghostbusters' speech in SIDPLAY. Then Arkanoid: a "real interrupts" mode in the player for tunes whose
   INIT never returns (needs room: the player has 21 bytes).
+- **Built (Day 9):**
+  - `rtl/io/timer.v` has timer B (counting the clock or timer A's run-outs, ICR bit 1); a second copy at **$DD00**
+    drives the CPU's NMI pin. The kernel's NMI goes through **NMINV $0318**, as on the C64.
+  - The sound chip needed nothing: it already had the 6581's DC offset, so volume writes are heard.
+  - **The 6510 port** (BANK bit 6, opt-in, so BASIC's own use of $00/$01 is safe): a write to $0001 switches our
+    ROMs as the C64's $01 does (HIRAM: kernel; LORAM and HIRAM: BASIC). Ghostbusters keeps its player in the RAM
+    under the kernel ROM and flips $01 between $35 and $37: without the port it crashed.
+  - **The C64 corner** of the kernel ROM ($EA31-$EA86, `sw/mirage64.cfg`): our interrupt code at the C64 kernel's
+    addresses, so handlers ending in JMP $EA31 / $EA7E / $EA81 land on the real thing (the ROM split in three).
+  - **RESTORE = Page Up** (as in VICE): the ROMs switched on, an NMI that comes even with timer 2's line stuck
+    (the line is pulled low for a clock first), the kernel through **RESTOREV $031A** (power-on: sound and
+    interrupts off, BASIC's READY. with the program kept).
+  - **SIDPLAY rebuilt**: the menu loads the tune into banked RAM and saves the DOS's memory and itself in bank 9;
+    the player copies the tune into place and plays with the 6510 port on, our kernel out of the way (it reads the
+    keys and prints straight to the chips), sets $01 as a C64 player would ($37 RSID; PSID $35/$36/$37 by where
+    the tune lies), and copies everything back on Q or Page Up. No more swapping around every call.
+  - Tests: make test-irq (timer 2's NMIs, timer B, RESTORE out of a hang with the ROMs off and the NMI line
+    stuck), make test-sound part 4 (`MUSIC/DIGI`, "Sampled Sound": a 4-bit sine through the NMI, 500 Hz measured).
+  - In the simulator: **all 14 test tunes play**; Ghostbusters says "Ghostbusters!" then plays its music.
+    Still to do: Arkanoid's raster interrupt comes from our 60 Hz screen (it plays ~20% fast); the board.
 
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,
