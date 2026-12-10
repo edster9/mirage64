@@ -708,6 +708,12 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
 
 ### Later — ideas discussed with the user (2026-12-07, not scheduled yet)
 
+**To fix (the user, end of Day 8): the live schematic's layout.** It has grown cramped as chips were added (the
+blitter, the math unit): zoomed in, chip labels and pin names run into each other, and the title block (the
+project name, author and so on) sits on top of chips. Respace the chips in `rtl/schematic.toml` (and the generator,
+`sw/tools/make_schematic.py`, if labels need room of their own), move the title block clear of the drawing, and make
+`make test-schematic` catch overlapping labels and boxes so it stays fixed.
+
 **Decided Day 8 (2026-12-09):**
 - **Frame rate**: a per-game setting in the engine (60, 30 or 20 pictures a second, fixed; game logic in 1/60 s
   steps). At 30 each picture gets twice the CPU and blitter time (flight simulators, crowded scenes); the screen
