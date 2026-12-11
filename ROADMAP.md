@@ -31,6 +31,7 @@ second, far beyond a C64: the next goals are about **games**.
 | Phase 16 | **Graphics BASIC "cartridge"** + BASIC enhancements; character graphics (a graphics key, LIST quote mode, `FONT`) | games in plain BASIC (25x a C64) |
 | Phase 17 | **The blitter** ($D800), in stages, each proven by a mini game: 1 fills/copies/stretched columns (MAZE3DB), 2 lines + spans (SPIN3DB), 3 video-memory sources, 4-bit BOBs, stretched blocks (ARENA): **all three built and on the board** | the last big chip: drawing without the CPU (decided with the user, Day 8) |
 | Phase 17b | **Sampled sound and speech, C64-style**: a second timer chip at $DD00 on the CPU's NMI, a RESTORE key (Page Up), the 6510 port, the C64 kernel's interrupt exits; Ghostbusters' "Ghostbusters!" as the test: **built Day 9, all 14 test tunes play in the simulator** | decided Day 8: borrow C64 features that make OUR machine better (speech in games), not a C64 copy |
+| **Next (decided Day 9)** | **The road to publishing, in this order:** (A) ✔️ **Graphics BASIC v2** (done Day 9: ROCK RAIN, 60 fps in plain BASIC), the "cartridge": sprites, tile maps, music + sound effects, input, collisions, blitter shapes in BASIC on the core engine, proven by a small arcade game in plain BASIC; (C) the **flagship**: an Elite-style 3D space game of our own (SPIN3DB's tech); (B) the **VS Code extension** v1; (E) **launch prep** (Phase 14: the browser version updated and hosted, docs, the blog) | a launch needs "try it", "wow" and "make your own"; "make your own" was the gap (the user agreed) |
 | Phase 18 | **Game tools**: the VS Code extension, asset editors, later a game construction kit | making games easy |
 | Then | **Games**: our own takes on the classic arcade genres (maze chase, rock blasting, invaders, ...), then bigger ones: an Elite-style space trading game. **First one done Day 9: CIRCUIT CHASE** (maze chase) | the original goal of the machine |
 | Later | mouse + desktop, hardware helpers (a multiplier, if a game needs it), the debug module, Windows build | see "Later" |
@@ -739,6 +740,22 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   has no opaque background here).
 - make test-chase: steering eats dots, the glitches leave home, a chip, a catch, the eyes back, a death, a cleared
   board, ESC to BASIC.
+
+### Graphics BASIC v2: games in BASIC ✔️ (2026-12-10, Day 9)
+- The engine, version 3 (its entry table now full, $8000-$802F): SPRITE ($801E), SPRDEF, HIT, JOY, SOUND, VSYNC.
+  Sprites 16 x 16, 16 colors (the standard ones, or another 16 by a palette offset), 320 x 240 coordinates, between the
+  layers (PRINTed text stays in front); 64 images at video address $16000. SOUND ends its notes with the SID's own
+  envelope (no interrupt handler left behind in RAM for the next program to trip over).
+- The graphics BASIC, version 2: SPRITE, SPRDEF, HIT(), JOY(), KEY(), VSYNC, SOUND, VOLUME, LOCATE, PALETTE (keywords
+  11-20: version 1's keep their numbers). Its BASIC side moved below the engine ($7800-$7FFF, the engine still at
+  $8000 by its rules; `gbasic.cfg` places both): BASIC programs get ~29 KB. `RUN "GBASIC"` or SYS 30720.
+- ROCK RAIN (`sw/examples/rockrain.bas`, ~50 lines): a ship, rocks raining, shots, a gem, score and ships:
+  **60 frames a second in plain BASIC** with 9 sprites and 13 collision tests a frame.
+- make test-engine checks every new command (attributes and pixels in video memory, HIT, JOY/KEY with keys held,
+  SOUND's frequency and waveform in the sound chip, LOCATE, PALETTE, VSYNC's 30 pictures).
+- Lessons: a CMP leaves the carry as it found the comparison (a missing SEC sent every new statement to its
+  neighbour's code); `GO` is no name for a variable in Microsoft BASIC (it starts GOTO); BASIC lines over ~70
+  characters are cut off.
 
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,

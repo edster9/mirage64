@@ -62,6 +62,10 @@ the video chip), then a small BASIC game as the milestone (and its blog chapter)
 
 **Recommendation: A**, with a way to skip it (hold a key at power-on), as a C64 cartridge could be disabled.
 
+**Built so far:** version 1 (2026-12-08) GRAPHICS, CLS, COLOR, PLOT, LINE, BOX, FILL, CIRCLE, PAD(); Day 9: SAMPLE,
+then version 2: SPRITE, SPRDEF, HIT(), JOY(), KEY(), VSYNC, SOUND, VOLUME, LOCATE, PALETTE (see ROADMAP). Still to do from
+this list: TEXT, PAINT, LAYER/SCROLL/TILE, VLOAD, PLAY, and Decision 3 (loading it at power-on, like a cartridge).
+
 ## What it costs
 
 About two sessions: the hooks and 5 commands with their tests first (the proof), then the rest, then a small game.

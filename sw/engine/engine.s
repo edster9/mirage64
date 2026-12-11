@@ -28,7 +28,7 @@
 ;   $800C BOX      a rectangle's outline, corners (E_X0, E_Y0) (E_X1, E_Y1)
 ;   $800F FILL     a filled rectangle, the same corners
 ;   $8012 CIRCLE   centre (E_X0, E_Y0), radius E_R, outline
-;   $8015 VERSION  -> A = the engine's version (2)
+;   $8015 VERSION  -> A = the engine's version (3)
 ;
 ; Sound (version 2, Day 9): sampled sound, the way C64 games talked. A sample
 ; (made by sw/tools/wav2smp.py: "SMP", 1, the timer's latch, one 4-bit sample a
@@ -43,6 +43,27 @@
 ;                  -> C = 1: failed, A = the DOS's error code
 ;   $801B SAMPLE   A = the bank where a sample starts: play it (another one
 ;                  playing stops); A = 0: stop. (Playing: timer 2's CRA bit 0, $DD0E)
+;
+; Games (version 3, Day 9): sprites, input, sound, the beat.
+; Sprites here: 16 x 16, 16 colors (the palette's first 16, or another 16 by a
+; palette offset), coordinates 320 x 240, between the layers (the text stays in
+; front); 64 images of 128 bytes at video address $16000.
+;
+;   $801E SPRITE   A = sprite (0..63): show it at (E_X0, E_Y0) with image E_C
+;                  (0..63) and palette offset E_R (0: the standard 16 colors);
+;                  A + 128: hide it
+;   $8021 SPRDEF   A = image (0..63), X = its row (0..15): the row's 16 pixels
+;                  from 16 characters at E_X1 ("." or "0": see-through, "1".."9",
+;                  "A".."F": colors)
+;   $8024 HIT      A, X = two sprites -> A = 1 (and Z clear) if both are shown and
+;                  overlap (their middles within 14 pixels), else 0
+;   $8027 JOY      A = 1 or 2 -> A = that pad as a C64 joystick: 1 up, 2 down,
+;                  4 left, 8 right, 16 fire (CROSS, SQUARE); joystick 1 is also the
+;                  arrow keys, with SPACE or CTRL as fire
+;   $802A SOUND    A = voice (1..3), X = note (0..83: 12 a octave, 48 = middle C),
+;                  Y = wave (1 triangle, 2 saw, 4 pulse, 8 noise), E_C = length
+;                  (0..15: how long it takes to fade): the SID's own envelope ends it
+;   $802D VSYNC    wait for the next picture (60 a second): the beat of a game
 ; ============================================================================
 .setcpu "6502"
 .include "mirage64.inc"
@@ -95,7 +116,12 @@ cnt     = $9F
         jmp e_version
         jmp e_bload             ; $8018 (version 2)
         jmp e_sample            ; $801B
-        .res 18, $EA            ; (room for 6 more entries)
+        jmp e_sprite            ; $801E (version 3)
+        jmp e_sprdef            ; $8021
+        jmp e_hit               ; $8024
+        jmp e_joy               ; $8027
+        jmp e_sound             ; $802A
+        jmp e_vsync             ; $802D (the table is full: the parameter block follows)
 
 ; ---- The parameter block ($8030) -------------------------------------------------
 E_X0:   .word 0
@@ -123,7 +149,325 @@ fvec    = cxo                   ; (2) where to jump into the run of STAs (zero p
                                 ;     JMP (ind) must not straddle a page)
 
 e_version:
+        lda #3
+        rts
+
+; ============================================================================
+; SPRITE, SPRDEF, HIT, JOY, SOUND, VSYNC (version 3)
+; ============================================================================
+SIMG    = $16000                ; the sprites' 64 images, 128 bytes each
+
+e_sprite:
+        tax
+        and #63
+        sta tmp                 ; the sprite
+        asl                     ; its attributes: $1F800 + n x 8
+        asl
+        asl
+        sta VID_ADDR_L
+        lda tmp
+        lsr
+        lsr
+        lsr
+        lsr
+        lsr
+        clc
+        adc #>(VRAM_SPRITES & $FFFF)
+        sta VID_ADDR_M
+        lda #VID_INCR_1 | ^VRAM_SPRITES
+        sta VID_ADDR_H
+        ldy tmp
+        txa
+        bpl @show
+        lda #0                  ; hide: Z = 0 (off)
+        sta sp_on,y
+        ldx #8
+@z:     sta VID_DATA
+        dex
+        bne @z
+        rts
+@show:  lda #1
+        sta sp_on,y
+        lda E_X0
+        sta sp_xl,y
+        lda E_X0+1
+        sta sp_xh,y
+        lda E_Y0
+        sta sp_yl,y
+        lda E_Y0+1
+        sta sp_yh,y
+        lda E_C                 ; +0: the image's address / 32: (SIMG + image x 128) >> 5
+        and #63
+        asl
+        asl
+        sta VID_DATA            ; (SIMG >> 5 = $B00: its low byte is 0)
+        lda #(SIMG >> 13) & 15  ; +1: address bits 16..13, 4 bits a pixel
+        sta VID_DATA
+        lda E_X0                ; +2..+5: X, Y
+        sta VID_DATA
+        lda E_X0+1
+        sta VID_DATA
+        lda E_Y0
+        sta VID_DATA
+        lda E_Y0+1
+        sta VID_DATA
+        lda #SZ_MIDDLE          ; +6: between the layers
+        sta VID_DATA
+        lda E_R                 ; +7: 16 x 16, the palette offset
+        and #15
+        ora #(SS_16 << 6) | (SS_16 << 4)
+        sta VID_DATA
+        lda #3                  ; the sprites on (320 x 240)
+        sta VID_SPRITES
+        rts
+
+e_sprdef:
+        and #63                 ; video address $16000 + image x 128 + row x 8
+        sta tmp
+        lsr
+        clc
+        adc #$60
+        sta VID_ADDR_M
+        lda tmp
+        ror                     ; (bit 0 -> C -> bit 7)
+        lda #0
+        ror
+        sta tmp
+        txa
+        and #15
+        asl
+        asl
+        asl
+        ora tmp
+        sta VID_ADDR_L
+        lda #VID_INCR_1 | ^SIMG
+        sta VID_ADDR_H
+        lda E_X1
+        sta lx0
+        lda E_X1+1
+        sta lx0+1
+        ldy #0
+@px:    lda (lx0),y             ; two characters -> one byte
+        jsr @nib
+        asl
+        asl
+        asl
+        asl
+        sta tmp
+        iny
+        lda (lx0),y
+        jsr @nib
+        ora tmp
+        sta VID_DATA
+        iny
+        cpy #16
+        bne @px
+        rts
+@nib:   cmp #'A'
+        bcs @hex
+        sec
+        sbc #'0'
+        bcc @zero               ; (".", " ", anything below "0": see-through)
+        cmp #10
+        bcc @r
+@zero:  lda #0
+@r:     rts
+@hex:   sbc #'A' - 10           ; (C = 1)
+        cmp #16
+        bcs @zero
+        rts
+
+e_hit:  and #63
+        tay
+        txa
+        and #63
+        tax
+        lda sp_on,y
+        and sp_on,x
+        beq @no
+        lda sp_xl,y             ; |xa - xb| < 14
+        sec
+        sbc sp_xl,x
+        sta tmp
+        lda sp_xh,y
+        sbc sp_xh,x
+        jsr @near
+        bcs @no
+        lda sp_yl,y
+        sec
+        sbc sp_yl,x
+        sta tmp
+        lda sp_yh,y
+        sbc sp_yh,x
+        jsr @near
+        bcs @no
+        lda #1
+        rts
+@no:    lda #0
+        rts
+@near:  bpl @pos                ; A:tmp = a difference -> C = 0 if within 13 either way
+        cmp #$FF
+        bne @far
+        lda tmp
+        cmp #256 - 13
+        bcc @far
+        clc
+        rts
+@pos:   bne @far
+        lda tmp
+        cmp #14
+        rts
+@far:   sec
+        rts
+
+e_joy:  cmp #2
+        beq @two
+        lda PAD1                ; joystick 1: pad 1 ...
+        sta tmp
+        lda PAD1H
+        sta tmp2
+        lda #0                  ; ... and the keyboard
+        sta lcol
+        lda KBD_KEYS + $52 / 8
+        and #1 << ($52 & 7)     ; up
+        beq @k1
+        lda #$10
+        ora tmp
+        sta tmp
+@k1:    lda KBD_KEYS + $51 / 8
+        and #1 << ($51 & 7)     ; down
+        beq @k2
+        lda #$40
+        ora tmp
+        sta tmp
+@k2:    lda KBD_KEYS + $50 / 8
+        and #1 << ($50 & 7)     ; left
+        beq @k3
+        lda #$80
+        ora tmp
+        sta tmp
+@k3:    lda KBD_KEYS + $4F / 8
+        and #1 << ($4F & 7)     ; right
+        beq @k4
+        lda #$20
+        ora tmp
+        sta tmp
+@k4:    lda KBD_KEYS + $2C / 8  ; space, or left / right CTRL: fire
+        and #1 << ($2C & 7)
+        bne @kf
+        lda KBD_MODS
+        and #%00010001
+        beq @pad
+@kf:    lda #$40
+        ora tmp2
+        sta tmp2
+        bne @pad
+@two:   lda PAD2
+        sta tmp
+        lda PAD2H
+        sta tmp2
+@pad:   lda #0                  ; pad bits (4 UP 5 RIGHT 6 DOWN 7 LEFT) -> 1 2 4 8, fire 16
+        sta lcol
+        lda tmp
+        and #$10
+        beq @j1
+        lda #1
+        sta lcol
+@j1:    lda tmp
+        and #$40
+        beq @j2
         lda #2
+        ora lcol
+        sta lcol
+@j2:    lda tmp
+        and #$80
+        beq @j3
+        lda #4
+        ora lcol
+        sta lcol
+@j3:    lda tmp
+        and #$20
+        beq @j4
+        lda #8
+        ora lcol
+        sta lcol
+@j4:    lda tmp2
+        and #$C0                ; CROSS or SQUARE
+        beq @j5
+        lda #16
+        ora lcol
+        sta lcol
+@j5:    lda lcol
+        rts
+
+e_sound:
+        sec                     ; the voice's registers: SID + (voice - 1) x 7
+        sbc #1
+        and #3
+        cmp #3
+        bcc @v
+        lda #2
+@v:     sta tmp
+        asl
+        asl
+        asl
+        sec
+        sbc tmp
+        sta tmp                 ; (x 7)
+        sty lcol                ; the wave
+        txa                     ; the note: octave and semitone
+        cmp #84
+        bcc @n
+        lda #83
+@n:     ldx #0
+@oct:   cmp #12
+        bcc @semi
+        sbc #12
+        inx
+        bne @oct
+@semi:  tay
+        lda note_lo,y           ; octave 6's frequency, halved (6 - octave) times
+        sta lx1
+        lda note_hi,y
+        sta lx1+1
+@half:  cpx #6
+        bcs @set
+        lsr lx1+1
+        ror lx1
+        inx
+        bne @half
+@set:   ldx tmp
+        lda lx1
+        sta SID+0,x
+        lda lx1+1
+        sta SID+1,x
+        lda #0                  ; pulse width $800
+        sta SID+2,x
+        lda #8
+        sta SID+3,x
+        lda E_C                 ; attack 0, decay = the length; sustain 0, release the same
+        and #15
+        sta SID+5,x
+        sta SID+6,x
+        lda lcol                ; the wave: 1 2 4 8 -> control bits 4..7
+        asl
+        asl
+        asl
+        asl
+        sta SID+4,x             ; (gate off: the envelope starts again)
+        ora #1
+        sta SID+4,x             ; gate on
+        lda SID_VOL_SHADOW      ; (the volume: VOLUME's, 15 at the start)
+        sta SID+$18
+        rts
+SID_VOL_SHADOW = sm_vol
+note_lo: .byte <17822, <18882, <20005, <21195, <22455, <23790, <25205, <26703, <28291, <29974, <31756, <33645
+note_hi: .byte >17822, >18882, >20005, >21195, >22455, >23790, >25205, >26703, >28291, >29974, >31756, >33645
+
+e_vsync:
+        lda VID_FRAME
+@w:     cmp VID_FRAME
+        beq @w
         rts
 
 ; ============================================================================
@@ -242,6 +586,12 @@ bl_path: .word 0
 bl_bank: .byte 0
 sm_bank: .byte 0
 sm_hi:   .byte 0                ; the volume register's upper bits (the filter's modes)
+sm_vol:  .byte 15               ; SOUND's volume (VOLUME)
+sp_on:   .res 64                ; the sprites as SPRITE left them (for HIT)
+sp_xl:   .res 64
+sp_xh:   .res 64
+sp_yl:   .res 64
+sp_yh:   .res 64
 
 ; ============================================================================
 ; INIT, CLS

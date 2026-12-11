@@ -226,7 +226,7 @@ int main(int argc, char** argv) {
     Check(m.Peek(0x8000) == 0x4C, "the entry table is still there (nothing drew into memory)");
 
     // ---- The graphics BASIC: the engine's first client --------------------------------
-    std::printf("The graphics BASIC (GBASIC.PRG: installed with SYS 32765)\n");
+    std::printf("The graphics BASIC (GBASIC.PRG: installed with SYS 30720)\n");
     LoadPrg(m, "build/engine/gbasic.prg");
     std::string said;
     // type a line; run until BASIC says READY. (a program line: until its echo has gone
@@ -247,8 +247,8 @@ int main(int argc, char** argv) {
         said += here;
     };
     said.clear();
-    type("SYS 32765", 300);
-    Check(said.find("GRAPHICS BASIC V1") != std::string::npos, "SYS 32765 installs it: \"GRAPHICS BASIC V1\"");
+    type("SYS 30720", 300);
+    Check(said.find("GRAPHICS BASIC V2") != std::string::npos, "SYS 30720 installs it: \"GRAPHICS BASIC V2\"");
     // a program of random drawing statements (many reaching off the screen), and BASIC's own
     // variables and strings, which must survive hundreds of engine calls (zero page put aside)
     std::vector<std::string> prog = {"10 GRAPHICS 1:A$=\"MIRAGE\":B=1234.5", "20 CLS"};
@@ -301,6 +301,51 @@ int main(int argc, char** argv) {
     type("RUN", 500);
     Check(said.find("PLAIN") != std::string::npos, "NEW keeps it installed (only a cold start removes it)");
 
+    // ---- Version 2 (Day 9): games in BASIC -------------------------------------------
+    std::printf("The graphics BASIC, version 2: sprites, input, sound\n");
+    type("NEW", 200);
+    said.clear();
+    // image 1: a 16 x 16 picture, two rows given (the rest stays as it was: 0)
+    type("SPRDEF 1,0,\".123456789ABCDEF\":SPRDEF 1,15,\"F\"", 200);
+    type("SPRITE 0,100,50,1", 200);
+    uint8_t at[8];
+    for (int i = 0; i < 8; ++i) at[i] = PeekVram(m, 0x1F800 + uint32_t(i));
+    Check(at[0] == 4 && at[1] == 0x0B && at[2] == 100 && at[3] == 0 && at[4] == 50 && at[5] == 0 && at[6] == 8 && at[7] == 0x50,
+          "SPRITE 0,100,50,1: its attributes (image 1 at $16080, 4 bits, x 100, y 50, between the layers, 16 x 16)");
+    Check(PeekVram(m, 0x16080) == 0x01 && PeekVram(m, 0x16081) == 0x23 && PeekVram(m, 0x16087) == 0xEF &&
+              PeekVram(m, 0x16080 + 15 * 8) == 0xF0 && PeekVram(m, 0x16080 + 15 * 8 + 1) == 0x00,
+          "SPRDEF 1,row,\".123..F\": the pixels into video memory (short rows: the rest see-through)");
+    said.clear();
+    type("SPRITE 1,110,60:PRINT HIT(0,1)", 300);          // (BASIC lines: under ~70 characters)
+    type("SPRITE 1,200,60:PRINT HIT(0,1)", 300);
+    type("SPRITE 1:PRINT HIT(1,0)", 300);
+    Check(said.find(" 1 \r") != std::string::npos && said.find("HIT(1,0)\r\n 0 ") != std::string::npos &&
+              said.find("200,60:PRINT HIT(0,1)\r\n 0 ") != std::string::npos,
+          "HIT: overlapping 1, apart 0, hidden 0");
+    m.Key(0x50, true);                                  // left arrow held ...
+    m.Key(0x2C, true);                                  // ... and space
+    said.clear();
+    type("PRINT JOY(1);KEY(44);KEY(4)", 300);
+    m.Key(0x50, false);
+    m.Key(0x2C, false);
+    Check(said.find(" 20  1  0") != std::string::npos, "JOY(1) with the left arrow and space: 4 + 16 = 20; KEY(44) 1, KEY(4) 0");
+    type("VOLUME 9:SOUND 1,48,2,5", 200);
+    auto* r = m.Root();
+    const int freq = r->system_top__DOT__sid__DOT__r[0] | r->system_top__DOT__sid__DOT__r[1] << 8;
+    Check(freq == 17822 / 4 && r->system_top__DOT__sid__DOT__r[4] == 0x21 && r->system_top__DOT__sid__DOT__r[5] == 5 &&
+              (r->system_top__DOT__sid__DOT__r[24] & 15) == 9,
+          "SOUND 1,48,2,5: middle C (" + std::to_string(freq) + "), sawtooth, gate on, fading in 5; VOLUME 9");
+    type("LOCATE 12,7:PRINT \"MIRAGE\";", 200);
+    const int scroll = m.Peek(0xF7);                    // (after: the echo may have scrolled the screen)
+    const uint32_t cellat = uint32_t(((12 + scroll) & 31) * 256 + 7 * 2);
+    Check(PeekVram(m, cellat) == 'M' && PeekVram(m, cellat + 10) == 'E', "LOCATE 12,7: PRINT writes there");
+    type("PALETTE 200,15,8,1", 200);
+    Check(PeekVram(m, 0x1F000 + 400) == 0x81 && PeekVram(m, 0x1F000 + 401) == 0x0F, "PALETTE 200,15,8,1: color 200 = $F81");
+    const int f0 = m.Peek(0xD00E);
+    type("FOR I=1 TO 30:VSYNC:NEXT", 1500);
+    const int frames = (m.Peek(0xD00E) - f0) & 255;
+    Check(frames >= 30 && frames <= 34, "VSYNC x 30: 30 pictures went by (" + std::to_string(frames) + ")");
+
     // ---- Sampled sound (version 2, Day 9): BLOAD + SAMPLE, from the graphics BASIC ---------
     // TONE.SMP (sw/tools/wav2smp.py --tone 500): one second of a 500 Hz sine, 8,010 samples a
     // second, 4 bits each. Loaded from the card into banked RAM, played by timer 2's NMIs
@@ -341,7 +386,7 @@ int main(int argc, char** argv) {
             }
             return here;
         };
-        Check(say("SYS 32765", 300).find("GRAPHICS BASIC V1") != std::string::npos, "the graphics BASIC, on a machine with a card");
+        Check(say("SYS 30720", 300).find("GRAPHICS BASIC V2") != std::string::npos, "the graphics BASIC, on a machine with a card");
         const std::string loaded = say("SAMPLE \"TONE.SMP\",20", 8000);
         Check(loaded.find("READY.") != std::string::npos && loaded.find("ERROR") == std::string::npos,
               "SAMPLE \"TONE.SMP\",20: from the card into banked RAM (bank 20)");

@@ -16,6 +16,20 @@
 ;     SAMPLE "F.SMP",b       (Day 9) load a sample (sw/tools/wav2smp.py) into banked RAM, bank b on
 ;     SAMPLE b               play the sample in bank b (it plays on while the program runs)
 ;     SAMPLE 0               stop it
+; Version 2 (Day 9): games
+;     SPRITE n,x,y[,i[,p]]   show sprite n (0..63, 16 x 16) at x,y (320 x 240) with image i (else n),
+;                            palette offset p (0: the standard 16 colors); SPRITE n: hide it
+;     SPRDEF i,row,"...."    image i (0..63), row (0..15): 16 pixels, "." see-through, 1..9, A..F colors
+;     HIT(a,b)               1 if sprites a and b overlap, else 0
+;     JOY(n)                 pad n as a C64 joystick: 1 up 2 down 4 left 8 right 16 fire
+;                            (JOY(1): the arrow keys too, SPACE or CTRL fire)
+;     KEY(c)                 1 if key c is held (USB key numbers: 4 = A ... 40 = Enter, 44 = space)
+;     VSYNC                  wait for the next picture (1/60 s): the beat of a game
+;     SOUND v,n,w[,l]        voice v (1..3), note n (0..83, 48 = middle C), wave w (1 triangle,
+;                            2 saw, 4 pulse, 8 noise), fading in l (0..15, else 8)
+;     VOLUME v               the sound's volume (0..15)
+;     LOCATE r,c             where PRINT goes next: row r (0..29), column c
+;     PALETTE n,r,g,b        color n (0..255) = red, green, blue (0..15 each)
 ;
 ; Coordinates may lie off the screen (-32768..32767): what's outside is cut off.
 ;
@@ -31,13 +45,12 @@
 .include "basic_syms.inc"       ; BASIC's routines and variables (made from the ROM's labels)
 
 GBASIC = 1
-TOP     = $7FFD                 ; BASIC's memory ends here now
+TOP     = $7800                 ; BASIC's memory ends here now (version 2: the BASIC side below the engine)
 
 .segment "LOADADDR"
         .word TOP
 .segment "CODE"
-        jmp install             ; ($7FFD)
-.include "engine.s"             ; ($8000: the core engine, its rules unchanged)
+        jmp install             ; ($7800)
 
 ; ============================================================================
 ; Install
@@ -72,7 +85,7 @@ install:
         lda #<t_hello
         ldy #>t_hello
         jmp STROUT
-t_hello: .byte 13, 10, "GRAPHICS BASIC V1", 13, 10, 0
+t_hello: .byte 13, 10, "GRAPHICS BASIC V2", 13, 10, 0
 
 ; ============================================================================
 ; The keywords: the names, the last letter marked ($80); then a 0
@@ -87,6 +100,16 @@ KW:     .byte "GRAPHIC", 'S' | $80      ; 1
         .byte "CIRCL", 'E' | $80        ; 8
         .byte "PA", 'D' | $80           ; 9: a function
         .byte "SAMPL", 'E' | $80        ; 10: a statement (Day 9; after PAD: saved programs keep their numbers)
+        .byte "SPRIT", 'E' | $80        ; 11 (version 2: statements 11..17, functions 18..20)
+        .byte "SPRDE", 'F' | $80        ; 12
+        .byte "VSYN", 'C' | $80         ; 13
+        .byte "SOUN", 'D' | $80         ; 14
+        .byte "VOLUM", 'E' | $80        ; 15
+        .byte "LOCAT", 'E' | $80        ; 16
+        .byte "PALETT", 'E' | $80       ; 17
+        .byte "HI", 'T' | $80           ; 18: functions
+        .byte "JO", 'Y' | $80           ; 19
+        .byte "KE", 'Y' | $80           ; 20
         .byte 0
 NSTMT   = 8                             ; 1..8 statements, 9 a function, 10 a statement
 KW_SAMPLE = 10
@@ -144,7 +167,21 @@ x_list: tax
 ; ============================================================================
 ; Statements: A = the keyword's number
 ; ============================================================================
-x_stmt: cmp #KW_SAMPLE
+x_stmt: cmp #11                 ; version 2's statements: 11..17
+        bcc @v1
+        cmp #18
+        bcs @syn2
+        sec                     ; (the CMP left C clear)
+        sbc #11
+        asl
+        tax
+        lda st_tab2+1,x
+        pha
+        lda st_tab2,x
+        pha
+        jmp CHRGET
+@syn2:  jmp SYNERR
+@v1:    cmp #KW_SAMPLE
         bne @old
         lda #>(s_sample - 1)
         pha
@@ -227,6 +264,164 @@ s_circle:
         lda #<e_circle
         ldy #>e_circle
         jmp ecall
+
+st_tab2: .word s_sprite-1, s_sprdef-1, s_vsync-1, s_sound-1, s_volume-1, s_locate-1, s_palette-1
+
+; SPRITE n,x,y[,image[,palette]]  /  SPRITE n: hide it
+s_sprite:
+        jsr GETBYT
+        stx sp_n
+        jsr CHRGOT
+        bne @show
+        lda sp_n
+        ora #$80
+        jmp @call
+@show:  lda sp_n                ; (image: the sprite's own number unless given)
+        sta E_C
+        lda #0
+        sta E_R
+        jsr CHKCOM
+        jsr xy0
+        jsr CHRGOT
+        beq @go
+        jsr CHKCOM
+        jsr GETBYT
+        stx E_C
+        jsr CHRGOT
+        beq @go
+        jsr CHKCOM
+        jsr GETBYT
+        stx E_R
+@go:    lda sp_n
+@call:  ldx #<e_sprite
+        ldy #>e_sprite
+        jmp ecall_a
+
+; SPRDEF image,row,"16 characters"
+s_sprdef:
+        jsr GETBYT
+        stx sp_n
+        jsr CHKCOM
+        jsr GETBYT
+        stx sd_row
+        jsr CHKCOM
+        jsr FRMEVL
+        jsr FRESTR              ; A = length, X/Y = where
+        stx INDEX
+        sty INDEX+1
+        tax
+        ldy #0
+@cp:    lda #'.'                ; (short: the rest see-through)
+        cpy #0
+        dex
+        bmi @pad
+        lda (INDEX),y
+@pad:   sta sd_buf,y
+        iny
+        cpy #16
+        bne @cp
+        lda #<sd_buf
+        sta E_X1
+        lda #>sd_buf
+        sta E_X1+1
+        lda sp_n
+        ldx #<sprdef_go
+        ldy #>sprdef_go
+        jmp ecall_a
+sprdef_go:
+        ldx sd_row
+        jmp e_sprdef
+
+s_vsync:
+        jmp e_vsync             ; (no zero page: no need to put BASIC's aside)
+
+; SOUND voice,note,wave[,length]
+s_sound:
+        jsr GETBYT
+        stx sn_v
+        jsr CHKCOM
+        jsr GETBYT
+        stx sn_n
+        jsr CHKCOM
+        jsr GETBYT
+        stx sn_w
+        lda #8
+        sta E_C
+        jsr CHRGOT
+        beq @go
+        jsr CHKCOM
+        jsr GETBYT
+        stx E_C
+@go:    lda #<sound_go
+        ldy #>sound_go
+        jmp ecall
+sound_go:
+        ldx sn_n
+        ldy sn_w
+        lda sn_v
+        jmp e_sound
+
+s_volume:
+        jsr GETBYT
+        txa
+        and #15
+        sta sm_vol
+        sta SID+$18
+        rts
+
+; LOCATE row,col: the kernel's cursor
+s_locate:
+        jsr GETBYT
+        cpx #30
+        bcs @iq
+        stx scr_row
+        stx VID_CURSOR_Y
+        jsr CHKCOM
+        jsr GETBYT
+        cpx scr_cols
+        bcs @iq
+        stx scr_col
+        stx VID_CURSOR_X
+        rts
+@iq:    jmp IQERR
+
+; PALETTE n,r,g,b
+s_palette:
+        jsr GETBYT
+        stx sp_n
+        jsr CHKCOM
+        jsr GETBYT
+        stx sn_v                ; red
+        jsr CHKCOM
+        jsr GETBYT
+        txa
+        and #15
+        asl
+        asl
+        asl
+        asl
+        sta sn_n                ; green
+        jsr CHKCOM
+        jsr GETBYT
+        txa
+        and #15
+        ora sn_n
+        sta sn_n                ; green, blue
+        lda sp_n                ; video address $1F000 + n x 2
+        asl
+        sta VID_ADDR_L
+        lda #0
+        rol
+        ora #>(VRAM_PALETTE & $FFFF)
+        sta VID_ADDR_M
+        lda #VID_INCR_1 | ^VRAM_PALETTE
+        sta VID_ADDR_H
+        lda sn_n
+        sta VID_DATA
+        lda sn_v
+        and #15
+        sta VID_DATA
+        rts
 
 ; SAMPLE "FILE",bank: load it there; SAMPLE bank: play (0: stop)
 s_sample:
@@ -335,7 +530,16 @@ ejmp:   jsr $FFFF
 ; Functions: TXTPTR is on the escape
 ; ============================================================================
 x_func: jsr CHRGET              ; the number
-        cmp #9
+        cmp #18
+        bne @f1
+        jmp f_hit
+@f1:    cmp #19
+        bne @f2
+        jmp f_joy
+@f2:    cmp #20
+        bne @f3
+        jmp f_key
+@f3:    cmp #9
         bne @syn
         jsr CHRGET              ; PAD(n)
         jsr PARCHK              ; ( expression )
@@ -354,9 +558,80 @@ x_func: jsr CHRGET              ; the number
 @iq:    jmp IQERR
 @syn:   jmp SYNERR
 
+; HIT(a,b)
+f_hit:  jsr CHRGET
+        cmp #'('
+        bne @syn
+        jsr CHRGET
+        jsr GETBYT
+        stx sp_n
+        jsr CHKCOM
+        jsr GETBYT
+        stx sn_n
+        jsr CHRGOT
+        cmp #')'
+        bne @syn
+        jsr CHRGET
+        lda sp_n
+        ldx #<hit_go
+        ldy #>hit_go
+        jsr ecall_a
+        tay
+        lda #0
+        jmp GIVAYF
+@syn:   jmp SYNERR
+hit_go: ldx sn_n
+        jmp e_hit
+
+; JOY(n)
+f_joy:  jsr CHRGET
+        jsr PARCHK
+        jsr AYINT
+        lda FAC_LAST
+        ldx #<e_joy
+        ldy #>e_joy
+        jsr ecall_a
+        tay
+        lda #0
+        jmp GIVAYF
+
+; KEY(code)
+f_key:  jsr CHRGET
+        jsr PARCHK
+        jsr AYINT
+        lda FAC_LAST            ; its byte in KBD_KEYS and its bit
+        lsr
+        lsr
+        lsr
+        tax
+        lda FAC_LAST
+        and #7
+        tay
+        lda #1
+@b:     dey
+        bmi @t
+        asl
+        bne @b
+@t:     and KBD_KEYS,x
+        beq @n
+        lda #1
+@n:     tay
+        lda #0
+        jmp GIVAYF
+
 ; ---- Variables ------------------------------------------------------------------
 xs:     .byte 0
 xn:     .byte 0
 ea:     .byte 0
 gcol:   .byte 1
 pathb:  .res 48
+sp_n:   .byte 0
+sd_row: .byte 0
+sd_buf: .res 16
+sn_v:   .byte 0
+sn_n:   .byte 0
+sn_w:   .byte 0
+
+; ---- The core engine at $8000 (its rules unchanged; gbasic.cfg puts it there) ----------
+.segment "ENGINE"
+.include "engine.s"

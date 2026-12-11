@@ -39,6 +39,7 @@ On the SD card (in the lab bench, the browser and on the board):
 | | |
 | --- | --- |
 | `RUN "GAMES/PATROL"` | **MIRAGE PATROL**: an original side-scrolling shooter: layers, sprites, raster splits, SID music, gamepads |
+| `RUN "GBASIC"`, then `RUN "ROCKRAIN"` | **ROCK RAIN**: a 60 fps arcade game written in plain BASIC (about 50 lines), with the graphics BASIC's sprites, collisions, joystick and sound |
 | `RUN "GAMES/CHASE"` | **CIRCUIT CHASE**: our own maze chase: BLIP, a spark on a circuit board, against four glitches with their own ways of hunting (arrows/WASD/pad; it talks if `CHASE/READY.SMP` and `CHASE/OVER.SMP` are on the card) |
 | `RUN "ZORK"` | **Zork I, II, III** on our own Z-machine |
 | `RUN "DEMOS/SPIN3D"` | **SPIN3D**: a 3D benchmark: wireframe and solid cubes, solids and spaceships, measured as they spin (an Elite-style scene at 60 fps) |
@@ -168,6 +169,13 @@ songs): **Page Up** (the C64's RESTORE key) always brings you back to the menu.
 `python3 sw/tools/wav2smp.py me.wav VOICE.SMP`, copy it onto the card, then in the graphics BASIC (`RUN "GBASIC"`):
 `SAMPLE "VOICE.SMP",20` loads it into banked RAM (bank 20 on), `SAMPLE 20` plays it while your program runs on,
 `SAMPLE 0` stops. `RUN "TALK"` is an example. From assembly: the core engine's BLOAD ($8018) and SAMPLE ($801B).
+
+**Games in BASIC** (the graphics BASIC, version 2): `SPRITE n,x,y[,image[,colors]]` (`SPRITE n` hides it),
+`SPRDEF image,row,"..1199AA.."` (16 pixels a row: `.` see-through, 1-9 and A-F colors), `HIT(a,b)` (do two sprites
+touch?), `JOY(n)` (1 up, 2 down, 4 left, 8 right, 16 fire: the pad, or the arrows and SPACE), `KEY(code)`, `VSYNC` (wait
+for the next picture: 60 a second), `SOUND voice,note,wave[,length]`, `VOLUME v`, `LOCATE row,col`, `PALETTE
+n,r,g,b`, plus `GRAPHICS`, `CLS`, `COLOR`, `PLOT`, `LINE`, `BOX`, `FILL`, `CIRCLE`, `PAD(n)`, `SAMPLE`. `RUN "ROCKRAIN"`
+is a whole game in about 50 lines; it runs at 60 frames a second.
 
 **From the PC, while it runs** (Mirage Link; start the lab bench, then in another terminal):
 
