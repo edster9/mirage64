@@ -181,7 +181,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-chase test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-sound4 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run board-link test-web wave schematic lint clean shell check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-chase test-starlane test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-sound4 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run board-link test-web wave schematic lint clean shell check-env check-emcc
 
 all: sim
 
@@ -267,6 +267,13 @@ $(ZORK_PRG): sw/zmachine/zmachine.s sw/games/game.cfg sw/include/mirage64.inc
 $(GAMES_BUILD)/chase_data.inc: sw/tools/make_chase_data.py
 	@mkdir -p $(GAMES_BUILD)
 	python3 sw/tools/make_chase_data.py $@
+# STARLANE (Day 10): the ships, colors, cockpit characters and sprites made by a script
+$(GAMES_BUILD)/starlane_data.inc: sw/tools/make_starlane_data.py sw/tools/make_spin3d_data.py
+	@mkdir -p $(GAMES_BUILD)
+	python3 sw/tools/make_starlane_data.py $@
+$(GAMES_BUILD)/starlane.prg: sw/games/starlane.s sw/games/game.cfg sw/include/mirage64.inc $(GAMES_BUILD)/starlane_data.inc
+	ca65 -g -I sw/include -I $(GAMES_BUILD) -l $(GAMES_BUILD)/starlane.lst -o $(GAMES_BUILD)/starlane.o $<
+	ld65 -C sw/games/game.cfg -Ln $(GAMES_BUILD)/starlane.lbl -o $@ $(GAMES_BUILD)/starlane.o
 $(GAMES_BUILD)/chase.prg: sw/games/chase.s sw/games/game.cfg sw/include/mirage64.inc $(GAMES_BUILD)/chase_data.inc
 	ca65 -g -I sw/include -I $(GAMES_BUILD) -l $(GAMES_BUILD)/chase.lst -o $(GAMES_BUILD)/chase.o $<
 	ld65 -C sw/games/game.cfg -Ln $(GAMES_BUILD)/chase.lbl -o $@ $(GAMES_BUILD)/chase.o
@@ -629,7 +636,7 @@ TMODEL     := $(TEST)/model
 TMODEL_LIB := $(TMODEL)/libVsystem_top.a
 TCOMMON    := $(TEST)/common
 TBIN       := $(TEST)/bin
-VROOT       = $(shell verilator --getenv VERILATOR_ROOT 2>/dev/null)
+VROOT       = $(or $(VERILATOR_ROOT),$(shell verilator --getenv VERILATOR_ROOT 2>/dev/null))
 TEST_CXXFLAGS = -O3 -march=native -std=c++17 -MMD -MP -I$(COMMON) -I$(GEN) -I$(abspath sim/tools) -I$(TMODEL) \
                 -I$(VROOT)/include -I$(VROOT)/include/vltstd -DVERILATOR=1 -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 \
                 -DVM_DPI=1 -DVM_TRACE=0 -DVM_TRACE_FST=0 -DVM_TRACE_VCD=0 -DVM_TRACE_SAIF=0 -DVM_VPI=0 \
@@ -736,6 +743,8 @@ test-pad: $(TBIN)/pad_test rom
 
 test-chase: $(TBIN)/chase_test rom examples $(BUILD)/samples/tone.smp
 	./$(TBIN)/chase_test
+test-starlane: $(TBIN)/starlane_test rom examples
+	./$(TBIN)/starlane_test
 test-game: $(TBIN)/game_test rom examples
 	./$(TBIN)/game_test
 
@@ -822,7 +831,7 @@ test-sound1 test-sound2 test-sound3 test-sound4: test-sound%: $(TBIN)/sound_test
 # output kept together), every test run even if one fails; the failed ones listed.
 TESTS := test-cpu test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress \
          test-keyboard test-schematic test-programs test-sd test-link test-sound1 test-sound2 test-sound3 test-sound4 \
-         test-irq test-pad test-game test-chase test-zork1 test-zork2 test-zork3 test-sdram test-sdram16 test-board-sys test-hdmi \
+         test-irq test-pad test-game test-chase test-starlane test-zork1 test-zork2 test-zork3 test-sdram test-sdram16 test-board-sys test-hdmi \
          test-hdmi-sound test-engine test-math test-blit1 test-blit2 test-blit3 test-blit4 test-blit5
 test:
 	@start=$$(date +%s); \

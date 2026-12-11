@@ -764,7 +764,7 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   neighbour's code); `GO` is no name for a variable in Microsoft BASIC (it starts GOTO); BASIC lines over ~70
   characters are cut off.
 
-### STARLANE, the flagship: designed (Day 9); the analog sticks first ✔️ in the simulator
+### STARLANE, the flagship: designed (Day 9); milestone 1 (flight + combat) ✔️ on the board (Day 10)
 - Agreed with the user: our own space trading and combat game in the genre (trade, upgrade, dogfights, pirates,
   docking), working title STARLANE. Ours: solid shaded 3D (SPIN3DB) and textured planets (landing: maybe later), a
   docking tube with a guide beam (an auto-dock computer to buy), talking stations and ship computer (SAMPLE), a
@@ -775,6 +775,25 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   games on the card.
 - Milestones: (1) flight + combat, (2) docking + the station + a market, (3) the galaxy, jumps, the map, (4) AI,
   police, legal status, cargo, missiles, (5) the outfitter, ranks, saving, (6) the story, speech, music, polish.
+- **Milestone 1, flight and combat: built Day 10 (2026-12-11), on the board** (`sw/games/starlane.s`, data
+  `sw/tools/make_starlane_data.py`, `make test-starlane`). Decided with the user: the name STARLANE; the cockpit
+  layout (the view 320 x 176 above, a panel with gauges and a scanner below); the left stick pushed forward = nose
+  down. How it works: you stay at the middle and the universe turns and moves round you (each object: a 24-bit place
+  and three 16-bit direction arrows, turned by p += q x angle, q -= p x angle on the math unit; one object's arrows
+  straightened a frame); faces lit by a light that turns with the universe and filled by SPANS jobs, CLIPPED (each
+  edge walked in 16.16 fixed point only over the rows inside the picture, each row's ends held inside it: ships slide
+  off the edges); the cockpit is the text layer with our own characters (gauge bars, the scanner's ellipse); the
+  scanner's dots and stalks and the crosshair are sprites. Ships (our designs, convex hulls): JACKAL (pirate fighter),
+  MANTA (heavier, from wave 3), the station (a hexagonal drum with its docking slot as a decal). Pirates steer towards
+  you (roll and pitch in proportion), fire when lined up within ~3.6 degrees, break away when close; waves of 2..6.
+  Lasers heat up; shields recharge from energy. Flight assist (the default) vs Newtonian (TRIANGLE / N). 60 pictures
+  a second with the station and two pirates (simulated time). An original title theme (A minor, three voices).
+- **The user on the board (Day 10):** "pretty good frame rate". Fixed from the feedback: the pad was in the second
+  port (STARLANE read only pad 1; now whichever answers, pad 1 first); reverse thrust (to a quarter of top speed
+  backwards: backing away from the station); engines with inertia in assist mode (the speed follows the throttle
+  at 1/8 unit a frame a frame: about 4 seconds to full speed and back; sideways drift fades at 1/32 a frame).
+- Not yet: a ship nearer than its own size (a corner behind the eye) is left out rather than cut at the near plane;
+  touching the station bounces you off (docking: milestone 2).
 - **The analog sticks (done Day 9, the board still to try):** `rtl/io/gamepad.v` now asks 9 bytes an exchange and
   switches DualShock pads to analog mode by itself (config mode, analog + lock, back: the PlayStation's own
   commands), again about once a second while a pad answers as digital. $D708-$D70F: both pads' sticks (right X/Y,
