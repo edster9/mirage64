@@ -28,6 +28,9 @@ It's written to be published as a blog (not yet: see below), and it never ends: 
 | 19 | [Choosing the tools for good](19-day-8-gowin.md) | Wed 9 Dec, morning |
 | 20 | [The blitter](20-day-8-blitter.md) | Wed 9 Dec, late morning to early afternoon |
 | 21 | [Music from the past](21-day-8-music.md) | Wed 9 Dec, late afternoon |
+| 22 | [Ghostbusters talks](22-day-9-ghostbusters.md) | Thu 10 Dec, morning |
+| 23 | [Our programs talk, and a spark runs a maze](23-day-9-chase.md) | Thu 10 Dec, afternoon |
+| 24 | [Games in BASIC, a flagship, and two sticks](24-day-9-basic-games.md) | Thu 10 Dec, evening |
 
 How the posts are written (voice, facts, format, pictures): [STYLE.md](STYLE.md). The deep technical version of
 each step is in the lessons, [docs/lessons/](../docs/lessons/); the posts tell the story and link there.
