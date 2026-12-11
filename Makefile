@@ -161,7 +161,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-sound4 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run board-link test-web wave schematic lint clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-chase test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-sound4 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run board-link test-web wave schematic lint clean check-env check-emcc
 
 all: sim
 
@@ -243,6 +243,13 @@ $(ZORK_PRG): sw/zmachine/zmachine.s sw/games/game.cfg sw/include/mirage64.inc
 	ld65 -C sw/games/game.cfg -Ln $(BUILD)/zmachine/zork.lbl -o $@ $(BUILD)/zmachine/zork.o
 
 # Games take over the whole machine: loaded at $1000 (sw/games/game.cfg)
+# CIRCUIT CHASE (Day 9): its maze, tiles and sprites made by a script
+$(GAMES_BUILD)/chase_data.inc: sw/tools/make_chase_data.py
+	@mkdir -p $(GAMES_BUILD)
+	python3 sw/tools/make_chase_data.py $@
+$(GAMES_BUILD)/chase.prg: sw/games/chase.s sw/games/game.cfg sw/include/mirage64.inc $(GAMES_BUILD)/chase_data.inc
+	ca65 -g -I sw/include -I $(GAMES_BUILD) -l $(GAMES_BUILD)/chase.lst -o $(GAMES_BUILD)/chase.o $<
+	ld65 -C sw/games/game.cfg -Ln $(GAMES_BUILD)/chase.lbl -o $@ $(GAMES_BUILD)/chase.o
 $(GAMES_BUILD)/%.prg: sw/games/%.s sw/games/game.cfg sw/include/mirage64.inc
 	@mkdir -p $(GAMES_BUILD)
 	ca65 -g -I sw/include -l $(GAMES_BUILD)/$*.lst -o $(GAMES_BUILD)/$*.o $<
@@ -707,6 +714,8 @@ test-irq: $(TBIN)/irq_test rom examples
 test-pad: $(TBIN)/pad_test rom
 	./$(TBIN)/pad_test
 
+test-chase: $(TBIN)/chase_test rom examples $(BUILD)/samples/tone.smp
+	./$(TBIN)/chase_test
 test-game: $(TBIN)/game_test rom examples
 	./$(TBIN)/game_test
 
@@ -793,7 +802,7 @@ test-sound1 test-sound2 test-sound3 test-sound4: test-sound%: $(TBIN)/sound_test
 # output kept together), every test run even if one fails; the failed ones listed.
 TESTS := test-cpu test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress \
          test-keyboard test-schematic test-programs test-sd test-link test-sound1 test-sound2 test-sound3 test-sound4 \
-         test-irq test-pad test-game test-zork1 test-zork2 test-zork3 test-sdram test-sdram16 test-board-sys test-hdmi \
+         test-irq test-pad test-game test-chase test-zork1 test-zork2 test-zork3 test-sdram test-sdram16 test-board-sys test-hdmi \
          test-hdmi-sound test-engine test-math test-blit1 test-blit2 test-blit3 test-blit4 test-blit5
 test:
 	@start=$$(date +%s); \

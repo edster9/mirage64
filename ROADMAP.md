@@ -32,7 +32,7 @@ second, far beyond a C64: the next goals are about **games**.
 | Phase 17 | **The blitter** ($D800), in stages, each proven by a mini game: 1 fills/copies/stretched columns (MAZE3DB), 2 lines + spans (SPIN3DB), 3 video-memory sources, 4-bit BOBs, stretched blocks (ARENA): **all three built and on the board** | the last big chip: drawing without the CPU (decided with the user, Day 8) |
 | Phase 17b | **Sampled sound and speech, C64-style**: a second timer chip at $DD00 on the CPU's NMI, a RESTORE key (Page Up), the 6510 port, the C64 kernel's interrupt exits; Ghostbusters' "Ghostbusters!" as the test: **built Day 9, all 14 test tunes play in the simulator** | decided Day 8: borrow C64 features that make OUR machine better (speech in games), not a C64 copy |
 | Phase 18 | **Game tools**: the VS Code extension, asset editors, later a game construction kit | making games easy |
-| Then | **Games**: our own takes on the classic arcade genres (maze chase, rock blasting, invaders, ...), then bigger ones: an Elite-style space trading game | the original goal of the machine |
+| Then | **Games**: our own takes on the classic arcade genres (maze chase, rock blasting, invaders, ...), then bigger ones: an Elite-style space trading game. **First one done Day 9: CIRCUIT CHASE** (maze chase) | the original goal of the machine |
 | Later | mouse + desktop, hardware helpers (a multiplier, if a game needs it), the debug module, Windows build | see "Later" |
 
 ---
@@ -724,6 +724,21 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
     ~3 s: the handler plays only when the raster flag ($D019 bit 7) is up; SIDPLAY's beat (an NTSC frame, 59.83/s)
     outran the board's screen (59.52/s at 25.0 MHz) once every 1 / 0.31 = 3.2 s. New **$D02F ISRSET** (Mirage only:
     1s set flags): the player raises the raster flag on its own beat. (TALK's Q: the USB keyboard gives "q".)
+
+### Games, the first: CIRCUIT CHASE ✔️ in the simulator (2026-12-10, Day 9)
+- The user's pick for "one more major item" on Day 9: a first arcade game, in the maze-chase genre, all our own
+  (name, theme, maze, characters, sounds). `sw/games/chase.s`, data by `sw/tools/make_chase_data.py`.
+- BLIP, a spark, eats the energy dots of a circuit board (the maze designed for it: checked by the script, every
+  dot reachable, no dead ends, a wrap-round tunnel); four GLITCHES hunt it, each its own way: CRASH straight at it,
+  LAG 4 cells ahead of it, LOOP from afar but shy close up, STUCK at BLIP's mirror image; scatter/chase phases;
+  DEBUG CHIPS turn them green (catch them: 200, 400, 800, 1600), their eyes run home along a precomputed path
+  (the greedy rule alone circled under the home box forever: a breadth-first search in the script fixes it).
+- Layer 0 tiles (a green board with copper traces, each wall drawn from its neighbours), 16 x 16 sprites in
+  palette variants, text for the score; SID effects and a start jingle in the VSYNC interrupt; speech (Day 9's
+  SAMPLE) if CHASE/READY.SMP and CHASE/OVER.SMP are on the card. Messages punch a hole in the board (the text layer
+  has no opaque background here).
+- make test-chase: steering eats dots, the glitches leave home, a chip, a catch, the eyes back, a death, a cleared
+  board, ESC to BASIC.
 
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,

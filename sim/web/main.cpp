@@ -226,7 +226,7 @@ int main(int argc, char** argv) {
                     {{"/SIDPLAY.PRG", "/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "/music/demo.sid"}, {"/MUSIC/DIGI.SID", "/music/digi.sid"},
                      {"/BARS.PRG", "/examples/bars.prg"}, {"/HILLS.PRG", "/examples/hills.prg"},
                      {"/BALLS.PRG", "/examples/balls.prg"},
-                     {"/GAMES/PATROL.PRG", "/games/patrol.prg"},
+                     {"/GAMES/PATROL.PRG", "/games/patrol.prg"}, {"/GAMES/CHASE.PRG", "/games/chase.prg"},
                      {"/GBASIC.PRG", "/engine/gbasic.prg"},   // RUN "GBASIC": the graphics BASIC
                      {"/DEMOS/SPIN3D.PRG", "/demos/spin3d.prg"}, {"/DEMOS/MAZE3D.PRG", "/demos/maze3d.prg"}, {"/DEMOS/MAZE3DB.PRG", "/demos/maze3db.prg"}, {"/DEMOS/SPIN3DB.PRG", "/demos/spin3db.prg"}, {"/DEMOS/ARENA.PRG", "/demos/arena.prg"},   // RUN "DEMOS/SPIN3D", "DEMOS/MAZE3D"
                      {"/ZORK.PRG", "/zork/zork.prg"},

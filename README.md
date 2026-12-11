@@ -39,6 +39,7 @@ On the SD card (in the lab bench, the browser and on the board):
 | | |
 | --- | --- |
 | `RUN "GAMES/PATROL"` | **MIRAGE PATROL**: an original side-scrolling shooter: layers, sprites, raster splits, SID music, gamepads |
+| `RUN "GAMES/CHASE"` | **CIRCUIT CHASE**: our own maze chase: BLIP, a spark on a circuit board, against four glitches with their own ways of hunting (arrows/WASD/pad; it talks if `CHASE/READY.SMP` and `CHASE/OVER.SMP` are on the card) |
 | `RUN "ZORK"` | **Zork I, II, III** on our own Z-machine |
 | `RUN "DEMOS/SPIN3D"` | **SPIN3D**: a 3D benchmark: wireframe and solid cubes, solids and spaceships, measured as they spin (an Elite-style scene at 60 fps) |
 | `RUN "DEMOS/MAZE3D"` | **MAZE3D**: a Wolfenstein 3D-style first-person maze with textured walls (a raycaster, ~28 fps) |

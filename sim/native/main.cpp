@@ -302,7 +302,7 @@ int main(int argc, char** argv) {
                        {{"/SIDPLAY.PRG", "build/apps/sidplay.prg"}, {"/MUSIC/DEMO.SID", "build/music/demo.sid"}, {"/MUSIC/DIGI.SID", "build/music/digi.sid"},
                         {"/BARS.PRG", "build/examples/bars.prg"}, {"/HILLS.PRG", "build/examples/hills.prg"},
                         {"/BALLS.PRG", "build/examples/balls.prg"},
-                        {"/GAMES/PATROL.PRG", "build/games/patrol.prg"},
+                        {"/GAMES/PATROL.PRG", "build/games/patrol.prg"}, {"/GAMES/CHASE.PRG", "build/games/chase.prg"},
                         {"/GBASIC.PRG", "build/engine/gbasic.prg"},   // RUN "GBASIC": the graphics BASIC
                         {"/DEMOS/SPIN3D.PRG", "build/demos/spin3d.prg"}, {"/DEMOS/MAZE3D.PRG", "build/demos/maze3d.prg"}, {"/DEMOS/MAZE3DB.PRG", "build/demos/maze3db.prg"}, {"/DEMOS/SPIN3DB.PRG", "build/demos/spin3db.prg"}, {"/DEMOS/ARENA.PRG", "build/demos/arena.prg"},   // RUN "DEMOS/SPIN3D", "DEMOS/MAZE3D"
                         {"/ZORK.PRG", "build/zmachine/zork.prg"},          // Phase 11: RUN "ZORK"
