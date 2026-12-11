@@ -774,6 +774,10 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   left X/Y, 0-255, 128 the middle). The simulated pads (`sim/common/gamepads.h`) speak the same commands; make
   test-pad checks the switch, the sticks, a digital pad, a DualShock plugged in later. (A bug found: the first bit
   of each command byte was sent as "is it $01?", right only for $01 and $42: $43 went out as $42.)
+- **On the board (Day 9, with the user):** the real pad entered config mode but never left it (ID $F3): the exit
+  command's third byte went out as $5A instead of $00, and the simulated pad didn't check it. Fixed; the simulated
+  pad now ignores a command whose third byte isn't $00, as a real one does; the chip also repeats the exit while a
+  pad answers $F3. Then: ID $73, every button, both sticks over 0..255 (resting at 123) on the user's DualShock.
 
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,

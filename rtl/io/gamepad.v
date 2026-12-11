@@ -106,6 +106,7 @@ module gamepad #(
         if (i == 4'd0)      command = 8'h01;                       // "pad, listen"
         else if (i == 4'd1) command = (k == 2'd0) ? 8'h42 :        // "read the buttons"
                                       (k == 2'd2) ? 8'h44 : 8'h43; // "set the mode" / "config"
+        else if (i == 4'd2) command = 8'h00;                       // (always: the exit too)
         else if (i == 4'd3) command = (k == 2'd1 || k == 2'd2) ? 8'h01 : 8'h00;
         else if (i == 4'd4) command = (k == 2'd2) ? 8'h03 : (k == 2'd3) ? 8'h5A : 8'h00;
         else                command = (k == 2'd3) ? 8'h5A : 8'h00;
@@ -182,15 +183,18 @@ module gamepad #(
                     4'd8: begin
                         if (kind == 2'd0) begin
                             // The sticks: only from an analog pad ($73); else the middle
-                            stick[{pad, 2'd0}] <= (id_rx == 8'h73) ? an_rx[0] : 8'd128;
-                            stick[{pad, 2'd1}] <= (id_rx == 8'h73) ? an_rx[1] : 8'd128;
-                            stick[{pad, 2'd2}] <= (id_rx == 8'h73) ? an_rx[2] : 8'd128;
-                            stick[{pad, 2'd3}] <= (id_rx == 8'h73) ? rx : 8'd128;
+                            stick[{pad, 2'd0}] <= (id_rx == 8'h73 || id_rx == 8'hF3) ? an_rx[0] : 8'd128;
+                            stick[{pad, 2'd1}] <= (id_rx == 8'h73 || id_rx == 8'hF3) ? an_rx[1] : 8'd128;
+                            stick[{pad, 2'd2}] <= (id_rx == 8'h73 || id_rx == 8'hF3) ? an_rx[2] : 8'd128;
+                            stick[{pad, 2'd3}] <= (id_rx == 8'h73 || id_rx == 8'hF3) ? rx : 8'd128;
                             // A digital pad that answered: switch it to analog now and then
                             if (sig_rx == 8'h5A && id_rx == 8'h41) begin
                                 retry[pad] <= retry[pad] - 7'd1;
                                 if (retry[pad] == 7'd0) cfg[pad] <= 2'd1;
                             end
+                            // Still in config mode ($F3: a real pad on the board ignored the
+                            // first "back to normal"): say it again, until it listens
+                            if (id_rx == 8'hF3) cfg[pad] <= 2'd3;
                         end else begin
                             cfg[pad] <= (kind == 2'd3) ? 2'd0 : kind + 2'd1;   // the next step
                         end

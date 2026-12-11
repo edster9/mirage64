@@ -66,7 +66,8 @@ private:
     void Received(uint8_t b) {
         if (byte_ == 0 && b != 0x01) ok_ = false;
         if (byte_ == 1) command_ = b;
-        if (byte_ == 3 && dualshock[sel_]) {
+        if (byte_ == 2 && b != 0x00) ok_ = false;                     // (a real pad ignores a command
+        if (byte_ == 3 && dualshock[sel_] && ok_) {                   //  whose third byte isn't $00)
             if (command_ == 0x43) config_[sel_] = (b == 0x01);          // into / out of config mode
             if (command_ == 0x44 && config_[sel_]) analog[sel_] = (b & 1) != 0;   // analog or digital
         }
