@@ -492,7 +492,7 @@ module system_top #(
         .reset   (sys_reset),
         .en      (cpu_ce),
         .tick    (c64_tick),
-        .addr    (cpu_addr[2:0]),
+        .addr    (cpu_addr[3:0]),
         .dout    (pad_dout),
         .att_n   (pad_att_n),
         .pad_clk (pad_clk),

@@ -201,6 +201,14 @@ PAD2H     = $D703
 PAD_STATUS = $D704  ; R    bit 0: pad 1 answers (is connected), bit 1: pad 2
 PAD_ID1   = $D705   ; R    $41 digital pad, $73 analog (0: none)
 PAD_ID2   = $D706
+PAD1_RX   = $D708   ; R    (Day 9) pad 1's sticks: right X, right Y, left X, left Y: 0..255,
+PAD1_RY   = $D709   ;      128 = the middle, up / left = 0 (128 when the pad is digital).
+PAD1_LX   = $D70A   ;      The chip switches DualShock pads to analog mode by itself.
+PAD1_LY   = $D70B
+PAD2_RX   = $D70C   ;      pad 2's: the same
+PAD2_RY   = $D70D
+PAD2_LX   = $D70E
+PAD2_LY   = $D70F
 
 ; ---- Blitter ($D800): draws into video memory by itself (Phase 17) --------------------
 ; A job: HEIGHT rows of WIDTH bytes. Each byte: video[d] = FILL: VALUE / COPY: RAM[s >> 8];

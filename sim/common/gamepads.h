@@ -5,8 +5,13 @@
 // CLK and CMD from the Mirage 64, and they answer on DAT. They speak the real
 // PlayStation protocol (rtl/io/gamepad.v describes it): bits least significant
 // first, a pad puts its bit on DAT when CLK falls and reads CMD when it rises.
-// To a poll ($01 $42 $00 $00 $00) a pad answers: -, $41 (digital pad), $5A,
-// then its 16 buttons, 0 = pressed.
+// To a poll ($01 $42 $00 ...) a pad answers: -, its ID, $5A, its 16 buttons
+// (0 = pressed), and in analog mode 4 more bytes: the sticks (right X, right Y,
+// left X, left Y: 0..255, 128 in the middle, up = 0).
+//
+// Analog mode (Day 9), as a DualShock does it: $43 with 1 = "config mode"
+// (the ID becomes $F3), $44 with 1 = analog (3 = locked), $43 with 0 = back.
+// After that, ID $73 and the sticks. A pad with dualshock = false stays digital.
 //
 // What the buttons are: Buttons(n) = 16 bits, 1 = pressed, in the order the
 // Mirage 64's $D700/$D701 show them (so a test or the lab bench can set them).
@@ -17,7 +22,10 @@
 class Gamepads {
 public:
     uint16_t buttons[2] = {0, 0};      // 1 = pressed: bit 0 SELECT ... 7 LEFT, 8 L2 ... 15 SQUARE
+    uint8_t sticks[2][4] = {{128, 128, 128, 128}, {128, 128, 128, 128}};   // RX, RY, LX, LY
     bool connected[2] = {true, true};
+    bool dualshock[2] = {true, true};  // can be switched to analog mode
+    bool analog[2] = {false, false};   // in analog mode now (the Mirage 64 switches it)
     uint64_t polls[2] = {0, 0};        // complete, correct exchanges (for the lab bench and tests)
 
     // One master clock: the pins as the Mirage 64 drives them -> DAT (1 = nobody pulls it low)
@@ -30,6 +38,7 @@ public:
             byte_ = bit_ = 0;
             rx_ = 0;
             ok_ = true;
+            command_ = 0;
             tx_ = Answer(0);
             dat_ = 1;
         }
@@ -41,9 +50,7 @@ public:
                 } else {
                     rx_ |= uint8_t((cmd ? 1 : 0) << bit_);   // rising edge: the Mirage 64's bit
                     if (++bit_ == 8) {
-                        static const uint8_t kPoll[5] = {0x01, 0x42, 0x00, 0x00, 0x00};
-                        if (byte_ < 5 && rx_ != kPoll[byte_]) ok_ = false;
-                        if (++byte_ == 5 && ok_) ++polls[sel_];
+                        Received(rx_);
                         bit_ = 0;
                         rx_ = 0;
                         tx_ = Answer(byte_);
@@ -55,20 +62,35 @@ public:
     }
 
 private:
+    // A byte from the Mirage 64 has come in (byte_ is its number)
+    void Received(uint8_t b) {
+        if (byte_ == 0 && b != 0x01) ok_ = false;
+        if (byte_ == 1) command_ = b;
+        if (byte_ == 3 && dualshock[sel_]) {
+            if (command_ == 0x43) config_[sel_] = (b == 0x01);          // into / out of config mode
+            if (command_ == 0x44 && config_[sel_]) analog[sel_] = (b & 1) != 0;   // analog or digital
+        }
+        ++byte_;
+        if (command_ == 0x42 && ok_ && byte_ == (analog[sel_] ? 9 : 5)) ++polls[sel_];
+    }
     uint8_t Answer(int i) const {
         if (sel_ < 0) return 0xFF;
+        const bool an = analog[sel_];
         switch (i) {
-            case 1: return 0x41;                                  // "a digital pad"
-            case 2: return 0x5A;                                  // "here come the buttons"
-            case 3: return uint8_t(~buttons[sel_]);               // 0 = pressed
-            case 4: return uint8_t(~(buttons[sel_] >> 8));
+            case 1: return config_[sel_] ? 0xF3 : an ? 0x73 : 0x41;    // the ID
+            case 2: return 0x5A;                                         // "here come the data"
+            case 3: return config_[sel_] ? 0x00 : uint8_t(~buttons[sel_]);   // 0 = pressed
+            case 4: return config_[sel_] ? 0x00 : uint8_t(~(buttons[sel_] >> 8));
+            case 5: case 6: case 7: case 8:
+                if (config_[sel_]) return 0x00;
+                return an ? sticks[sel_][i - 5] : 0xFF;                 // (a digital pad stops talking)
             default: return 0xFF;
         }
     }
-
     uint8_t att_ = 3;
     bool clk_ = true;
     int sel_ = -1, byte_ = 0, bit_ = 0;
-    uint8_t rx_ = 0, tx_ = 0xFF, dat_ = 1;
+    uint8_t rx_ = 0, tx_ = 0xFF, dat_ = 1, command_ = 0;
     bool ok_ = true;
+    bool config_[2] = {false, false};
 };

@@ -757,6 +757,24 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   neighbour's code); `GO` is no name for a variable in Microsoft BASIC (it starts GOTO); BASIC lines over ~70
   characters are cut off.
 
+### STARLANE, the flagship: designed (Day 9); the analog sticks first ✔️ in the simulator
+- Agreed with the user: our own space trading and combat game in the genre (trade, upgrade, dogfights, pirates,
+  docking), working title STARLANE. Ours: solid shaded 3D (SPIN3DB) and textured planets (landing: maybe later), a
+  docking tube with a guide beam (an auto-dock computer to buy), talking stations and ship computer (SAMPLE), a
+  story thread with an end goal (find the MIRAGE, a ghost station that moves between systems), SID music. Two flight
+  modes: assisted (like a plane in space, the default) and Newtonian (assist off: drift, turn, thrust).
+- Files: its own folder on the card; everything loaded into banked RAM at the start (no waiting for the card while
+  playing); rarely used screens as overlays copied in from banked RAM; the galaxy generated from a seed; saved
+  games on the card.
+- Milestones: (1) flight + combat, (2) docking + the station + a market, (3) the galaxy, jumps, the map, (4) AI,
+  police, legal status, cargo, missiles, (5) the outfitter, ranks, saving, (6) the story, speech, music, polish.
+- **The analog sticks (done Day 9, the board still to try):** `rtl/io/gamepad.v` now asks 9 bytes an exchange and
+  switches DualShock pads to analog mode by itself (config mode, analog + lock, back: the PlayStation's own
+  commands), again about once a second while a pad answers as digital. $D708-$D70F: both pads' sticks (right X/Y,
+  left X/Y, 0-255, 128 the middle). The simulated pads (`sim/common/gamepads.h`) speak the same commands; make
+  test-pad checks the switch, the sticks, a digital pad, a DualShock plugged in later. (A bug found: the first bit
+  of each command byte was sent as "is it $01?", right only for $01 and $42: $43 went out as $42.)
+
 ### Phase 14 — First publication
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,
   **CC BY 4.0** for the blog; third-party licenses checked (all compatible; README "License").

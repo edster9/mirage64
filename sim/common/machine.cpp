@@ -290,8 +290,9 @@ uint8_t Machine::Peek(uint16_t addr) const {
         }
         if ((addr & 0xFF00) == 0xD400) return ReadSidRegister(*this, addr & 0x1F);
         if ((addr & 0xFF00) == 0xDC00) return ReadTimerRegister(*this, addr & 0x0F);
-        if ((addr & 0xFF00) == 0xD700) {             // gamepads (8 registers, mirrored)
+        if ((addr & 0xFF00) == 0xD700) {             // gamepads (16 registers, mirrored)
             const auto* g = root_;
+            if (addr & 8) return g->system_top__DOT__gamepad__DOT__stick[addr & 7];   // (Day 9) the sticks
             switch (addr & 7) {
                 case 0: return uint8_t(g->system_top__DOT__gamepad__DOT__buttons[0]);
                 case 1: return uint8_t(g->system_top__DOT__gamepad__DOT__buttons[0] >> 8);

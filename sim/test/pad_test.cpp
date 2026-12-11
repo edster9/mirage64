@@ -60,12 +60,13 @@ int main(int argc, char** argv) {
             last_clk = clk;
         }
         const double polls = double(m.Pads().polls[0] - polls0);
-        Check(polls >= 90 && polls <= 100 && m.Pads().polls[1] - polls1 == m.Pads().polls[0] - polls0,
+        const int64_t diff = int64_t(m.Pads().polls[1] - polls1) - int64_t(m.Pads().polls[0] - polls0);
+        Check(polls >= 88 && polls <= 100 && diff >= -1 && diff <= 1,   // (the window may cut one exchange)
               Fmt("each pad asked ~90 times a second: %.0f exchanges (pad 2: the same)", polls));
-        // (the window can cut one exchange in two: up to 40 clocks either way)
-        const double want = polls * 40.0;
-        Check(double(edges) > want - 40.0 && double(edges) < want + 40.0,
-              Fmt("5 bytes x 8 clocks per exchange (%.0f clocks for %.0f)", double(edges), polls));
+        // (the window can cut one exchange in two: up to 72 clocks either way)
+        const double want = polls * 72.0;
+        Check(double(edges) >= want - 80.0 && double(edges) <= want + 80.0,
+              Fmt("9 bytes x 8 clocks per exchange (%.0f clocks for %.0f): buttons and sticks", double(edges), polls));
         Check(both_low == 0, "never both pads selected at once");
         // the bit clock: 16 ticks of the C64 clock per bit
         const double khz = 985.248 / 16.0;
@@ -75,8 +76,8 @@ int main(int argc, char** argv) {
     // ---- 2. The buttons -------------------------------------------------------------
     std::printf("The buttons ($D700-$D703: 1 = pressed)\n");
     m.Run(kMs * 25);
-    Check(m.Peek(0xD704) == 3 && m.Peek(0xD705) == 0x41 && m.Peek(0xD706) == 0x41,
-          "both pads answered: STATUS 3, IDs $41 (digital pads)");
+    Check(m.Peek(0xD704) == 3 && m.Peek(0xD705) == 0x73 && m.Peek(0xD706) == 0x73 && m.Pads().analog[0] && m.Pads().analog[1],
+          "both pads answered: STATUS 3, IDs $73 (switched to analog mode at power-on, by the chip itself)");
     bool all = true;
     for (int pad = 0; pad < 2; ++pad)
         for (int bit = 0; bit < 16; ++bit) {
@@ -96,6 +97,31 @@ int main(int argc, char** argv) {
     m.Run(kMs * 25);
     const std::string heard = Type(m, "PRINT PEEK(55040);PEEK(55041);PEEK(55042);PEEK(55043)");
     Check(heard.find(" 249  0  0  64") != std::string::npos, "BASIC: PEEK(55040..55043) = 249 0 0 64");
+
+    // ---- 2b. The analog sticks (Day 9) -------------------------------------------------
+    std::printf("The analog sticks ($D708-$D70F)\n");
+    const uint8_t want[2][4] = {{0, 255, 17, 200}, {128, 64, 250, 3}};
+    for (int pad = 0; pad < 2; ++pad)
+        for (int k = 0; k < 4; ++k) m.Pads().sticks[pad][k] = want[pad][k];
+    m.Run(kMs * 25);
+    bool sticks_ok = true;
+    for (int pad = 0; pad < 2; ++pad)
+        for (int k = 0; k < 4; ++k) sticks_ok &= m.Peek(uint16_t(0xD708 + pad * 4 + k)) == want[pad][k];
+    Check(sticks_ok, "both pads' sticks (right X, right Y, left X, left Y) in $D708-$D70F");
+    const std::string st = Type(m, "PRINT PEEK(55048);PEEK(55049);PEEK(55050);PEEK(55051)");
+    Check(st.find(" 0  255  17  200") != std::string::npos, "BASIC: PEEK(55048..55051) = 0 255 17 200");
+    m.Pads().dualshock[1] = false;                          // pad 2 swapped for a pad without sticks
+    m.Pads().analog[1] = false;
+    m.Run(kMs * 25);
+    Check(m.Peek(0xD706) == 0x41 && m.Peek(0xD70C) == 128 && m.Peek(0xD70F) == 128,
+          "a digital pad: ID $41, its sticks read 128 (the middle)");
+    m.Pads().dualshock[1] = true;                           // ... and a DualShock plugged in again
+    bool switched = false;
+    for (int t = 0; t < 2500 && !switched; t += 25) {
+        m.Run(kMs * 25);
+        switched = m.Peek(0xD706) == 0x73;
+    }
+    Check(switched && m.Peek(0xD70E) == 250, "a DualShock plugged in later: switched to analog within ~1.5 s, sticks read");
 
     // ---- 3. Unplugging -----------------------------------------------------------------
     std::printf("Unplugging\n");
