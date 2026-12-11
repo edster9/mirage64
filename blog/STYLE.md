@@ -5,6 +5,19 @@ working with Claude (Anthropic's AI, used through Claude Code), designed and bui
 in Verilog, in a few days, day by day: "this is what we set out to do", then what happened. It's not published yet
 (platform: see README.md). Every post is plain Markdown that reads well on GitHub as it is.
 
+## The story it tells (decided 2026-12-11)
+
+**What if the Commodore 64 had kept going?** The C64 (1982) became the C128 (1985); the C65 (1990-91, 256 colors
+from 4,096, a blitter, 3.54 MHz) was cancelled as a prototype, and Commodore went bankrupt in April 1994. The
+Mirage 64 is the machine that line could have become: the same soul (a 6502, BASIC at power-on, the SID, the chips at
+`$D000`), a few steps further (a faster CPU, 128 KB of video memory of its own, a blitter, banked memory), and still
+a machine of its time, not a modern PC ("the only thing we're really cheating here is that we took it to 25
+megahertz"). The prologue opens with that history; later chapters may point back to it where a decision fits it (the
+video memory, the C64 features we borrowed), but **the day-by-day story stays true**: this framing was written down
+on 11 December, after day 9, so a chapter never claims we said it earlier than we did. The sibling series, the
+Mirage 2000, tells the same story for the Amiga (after AAA and Hombre). Historical facts need a source like any other
+fact: the prologue's come from Wikipedia's Commodore 64, 128 and 65 articles and the C65's 1991 system specification.
+
 ## The reader
 
 Curious hobbyists: people who like retro computers, the Commodore 64, Ben Eater's 6502 videos, FPGAs, homebrew games.
@@ -75,7 +88,7 @@ cover: images/01-color-bars.png
 
 | # | File | Day | Phases / commits | Working title |
 |---|---|---|---|---|
-| 0 | `00-prologue.md` | before | the idea, the plan (ROADMAP) | What we set out to build |
+| 0 | `00-prologue.md` | before | the C64/C128/C65 history and the what-if, the idea, the plan (ROADMAP) | What if the Commodore 64 had kept going? |
 | 1 | `01-day-1-color-bars.md` | Tue 1 Dec, evening | 0, 1, speed, start of 2 | From nothing to color bars |
 | 2 | `02-day-2-a-cpu-wakes-up.md` | Wed 2 Dec, morning | 2 (part 2), 2b, 3 | A 6502 wakes up (and a debugger to watch it) |
 | 3 | `03-day-2-ready.md` | Wed 2 Dec, afternoon/evening | 4, 5, 6 (+ the hardware decisions) | READY. — BASIC, a screen, a keyboard |

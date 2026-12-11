@@ -1,12 +1,15 @@
 # How I Used Claude to Build a Retro 64K Computer
 
-The true story of building the Mirage 64 with Claude, day by day: what we set out to do, what worked, what broke,
-with pictures.
+What if Commodore's 8-bit line had kept going after the Commodore 64, the 128 and the cancelled 65? The Mirage 64
+is our answer: a 6502 computer with BASIC at power-on and a SID-compatible sound chip, grown the way that line was
+heading (a faster CPU, 128 KB of video memory of its own, 256 colors from 4,096, a blitter). This is the true story of
+building it with Claude, day by day: what we set out to do, what worked, what broke, with pictures. Its big sibling,
+the [Mirage 2000](../../mirage-2000/blog/README.md), asks the same question of the Amiga.
 It's written to be published as a blog (not yet: see below), and it never ends: every working day adds to it.
 
 | # | Post | Day |
 |---|---|---|
-| 0 | [What we set out to build](00-prologue.md) | before the first line of code |
+| 0 | [What if the Commodore 64 had kept going?](00-prologue.md) | the history, and before the first line of code |
 | 1 | [From nothing to color bars](01-day-1-color-bars.md) | Tue 1 Dec 2026, evening |
 | 2 | [A 6502 wakes up (and a debugger to watch it)](02-day-2-a-cpu-wakes-up.md) | Wed 2 Dec, morning |
 | 3 | [READY. — BASIC, a screen, a keyboard](03-day-2-ready.md) | Wed 2 Dec, afternoon/evening |

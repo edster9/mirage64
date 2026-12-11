@@ -40,6 +40,10 @@ kilobyte video buffer somehow added to it, but it's not like they would have had
 The 4-color mode at 640 x 480 made me think of something else. "I remember the Amiga Intuition was literally a
 4-color display at that same resolution, and it looked pretty good." A mode for a desktop one day. So: "I don't think I want to shoot for more resolution." The video memory stays at 128 KB.
 
+Looking back, that answer already held the Mirage 64's whole story: not a modern machine dressed up as an old one,
+but what Commodore's 8-bit line could have grown into if it had kept going. The next day I asked for the blog to be
+told that way, starting with the [prologue](00-prologue.md).
+
 ## Where do we go from here?
 
 Then came the real question. "Do we make more games, or do we do more productive stuff and get into our game

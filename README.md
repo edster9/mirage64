@@ -7,6 +7,9 @@ with HDMI, an SD card, a USB keyboard, two gamepads and 2 MB of SDRAM.
 
 ![Mirage 64 running BASIC](docs/lessons/img/phase-06-keyboard.png)
 
+The idea behind it: **what if Commodore's 8-bit line had kept going** past the Commodore 64, the 128 and the
+cancelled 65? The same soul (a 6502, BASIC at power-on, a SID), a few steps further.
+
 It's also a **teaching project**: every phase comes with a lesson that explains what was built and why
 ([docs/lessons/](docs/lessons/)), and the [roadmap](ROADMAP.md) keeps the plan and every design decision. The whole
 story, day by day, is a blog: [How I Used Claude to Build a Retro 64K Computer](blog/README.md).

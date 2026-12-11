@@ -40,6 +40,10 @@ the code:
 The Mirage 64 and the X16 are cousins: same kind of video chip, same 4,096-color palette, the same two layers. The X16
 has twice the sprites and a set of drawing helpers. We have a CPU three times as fast.
 
+*(Looking back, a fourth machine belongs in this table: Commodore's own cancelled C65 of 1991, the C64's successor
+that never shipped. Its video chip had the same 256 colors from 4,096 that we and the X16 have, and it had a blitter,
+which the Mirage 64 got on day 8. The [prologue](00-prologue.md) tells that story.)*
+
 ## A benchmark on the real board
 
 Numbers on paper are one thing; Claude wrote a benchmark program, **BENCH**, and ran it on the board. Each test is

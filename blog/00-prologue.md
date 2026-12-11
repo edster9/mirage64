@@ -1,26 +1,99 @@
 ---
-title: "Prologue: What we set out to build"
+title: "Prologue: What if the Commodore 64 had kept going?"
 series: "How I Used Claude to Build a Retro 64K Computer"
 date: 2026-12-01
 chapter: 0
-phases: "the idea and the plan"
-summary: "A hobbyist with a folder of unfinished FPGA experiments decides to build a 6502 computer in software, with Claude as the partner. The first conversation, the one rule, and the plan."
+phases: "the history, the idea and the plan"
+summary: "Commodore's 8-bit line ended with a cancelled prototype in 1991 and a bankruptcy in 1994. What if it had kept going? A hobbyist and Claude set out to build their own 6502 computer, and it became an answer: the Mirage 64. The history, the first conversation, the one rule, and the plan."
 cover: images/00-zork.png
 ---
 
 # How I Used Claude to Build a Retro 64K Computer
 
-## Prologue: What we set out to build
+## Prologue: What if the Commodore 64 had kept going?
 
-*On a Tuesday evening in December 2026, at 8:24 pm, I typed one line into Claude Code: "virtual computer is what we
-are going to build." Less than forty minutes later we had a name, a step-by-step plan and one rule we would never
-break. This series is the true story of what came next: the Mirage 64, a 6502 computer I designed together with
-Claude, written in the same language real chips are written in, and running, for now, only inside my PC.*
+*Let me take you back in time first. In 1982 Commodore put a 6502-family CPU, 64 KB of memory, a video chip with
+sprites and a sound chip that could almost sing into one keyboard-shaped box, and by most counts sold more of it than
+of any other single computer model ever made. Then, a few years later, its line stopped growing, and in 1994 it
+stopped altogether. This series is the true story of how I built, together with Claude, the machine that could have
+come next: the Mirage 64.*
 
 ![Zork I running on the Mirage 64](images/00-zork.png)
 
-*Where this is going: Zork I, played on the Mirage 64's own screen. The picture is from day 4; this post is about the
-forty minutes before the first line of code.*
+*Where this is going: Zork I, played on the Mirage 64's own screen. The picture is from day 4.*
+
+## Back to 1982
+
+In January 1982 Commodore showed a new computer at the Consumer Electronics Show in Las Vegas, and in August it went
+on sale for $595: the **Commodore 64**. Inside were a 6510 CPU (a 6502 with a small built-in port for switching
+memory around) running at about 1 MHz, 64 KB of RAM, the **VIC-II** video chip (320 x 200 pixels, 16 fixed colors,
+eight sprites, and a raster interrupt), and the **SID**, a three-voice synthesizer on a chip that musicians still
+write for today. It switched on straight into BASIC: `READY.` and a blinking cursor. Independent estimates put the
+number sold between 12.5 and 17 million, and it was made until April 1994.
+
+The video chip shared the computer's 64 KB and could see only 16 KB of it at a time. Every trick a C64 game pulled,
+from smooth scrolling to splitting the screen with raster interrupts, was squeezed out of those limits, by
+programmers who knew every cycle of the machine.
+
+## What came after, and what never did
+
+**1985: the Commodore 128.** Shown at CES in January 1985, for about $300. Twice the memory, an 8502 CPU that could
+run at 2 MHz, a Z80 for CP/M, and a complete C64 inside. It shows both where the 8-bit line was going and where it
+hurt: the VIC-II could only work at 1 MHz, so in the faster mode the 40-column screen turned to garbage. Commodore's
+answer was a second video chip, the VDC, with **16 KB of video memory of its own**, for an 80-column screen. About
+2.5 million were sold before it was discontinued in 1989.
+
+**The Amiga.** By then Commodore's spotlight had moved to the Amiga, its 16/32-bit machine from 1985, and the 8-bit
+line got less of the company's attention every year.
+
+**1990-1991: the Commodore 65.** One more 8-bit machine got as far as working prototypes: the **C65**, also called the
+C64DX, meant as the C64's successor. A 4510 CPU (a descendant of the 6502) at 3.54 MHz, 128 KB of RAM, a built-in
+3.5-inch floppy drive, two SIDs for stereo, BASIC 10, and the **VIC-III** video chip: up to 1280 x 400 pixels, and
+**256 colors at once from a palette of 4,096**. It even had a DMA chip, the DMAgic, that could copy, fill and mix
+blocks of memory without the CPU: a **blitter**. Commodore's chairman, Irving Gould, cancelled it in 1991. When
+Commodore went bankrupt in April 1994 and everything was sold off, somewhere between 50 and 2,000 prototypes ended
+up on the open market. Today a working one sells for tens of thousands of dollars.
+
+That's where the history ends. As far as we could find, nothing after the C65 ever got past ideas. The Amiga's own
+line ended the same way: its next chipset, AAA, was shelved, and the 3D one planned after it, Hombre, died on paper
+with the company.
+
+## What if it had kept going?
+
+Picture Commodore's 8-bit line carrying on past 1991. It would have kept its soul: a 6502 at heart, BASIC the moment
+you switch it on, the SID, joysticks, the chips' registers at `$D000`. And it would have kept growing the way the C128
+and the C65 had begun to: a faster CPU, a video chip with memory of its own, more colors, a chip that draws while the
+CPU thinks, more memory reached through banks.
+
+That machine is the Mirage 64:
+
+| | Commodore 64 (1982) | Commodore 128 (1985) | Commodore 65 (1991, cancelled) | Mirage 64 |
+|---|---|---|---|---|
+| CPU | 6510, about 1 MHz | 8502, 1 or 2 MHz (+ a Z80) | 4510, 3.54 MHz | 6502, 3.15 MHz at power-on, up to 25 MHz |
+| Memory | 64 KB | 128 KB | 128 KB | 64 KB + 2 MB in banks |
+| Video memory | shared with the CPU; sees 16 KB at a time | shared for the 40-column screen; 16 KB of the VDC's own for 80 columns | shared with the CPU | **128 KB of its own** |
+| Colors | 16, fixed | 16 | 256 from 4,096 | 256 from 4,096 |
+| Drawing help | none | the VDC copies and fills blocks | the DMAgic blitter | a blitter (lines, shapes, scaled copies) and a math unit |
+| Sound | SID | SID | two SIDs | a SID-compatible chip, plus sampled sound and speech |
+| What became of it | 12.5 to 17 million sold | about 2.5 million sold | a few prototypes | runs on a real FPGA board |
+
+The Mirage 64 isn't a C64 copy, and it doesn't try to run C64 programs as they are. It's what a later chapter of the
+same family could have looked like: the same kind of machine, a few steps further on.
+
+I didn't put it in those words on the first evening. I only knew I wanted my own 64K computer, and the decisions came
+one at a time. But they kept pointing the same way. On day 9, when I could have given the video chip megabytes of
+memory, I said no: "A computer in the 80s might have had a 128 kilobyte video buffer somehow added to it, but it's
+not like they would have had megabytes." And I knew where we bend history: "The only thing we're really cheating here
+is that we took it to 25 megahertz." On 11 December, after day 9, I asked for the whole story to be told the way this
+prologue tells it, at the same time as its big sibling got its own: the **Mirage 2000**, a 32-bit machine in the spirit of the Amiga
+that would have come after AAA and Hombre.
+
+## Back to December 2026
+
+On a Tuesday evening in December 2026, at 8:24 pm, I typed one line into Claude Code: "virtual computer is what we
+are going to build." Less than forty minutes later we had a name, a step-by-step plan and one rule we would never
+break. What came next was the Mirage 64: a 6502 computer I designed together with Claude, written in the same
+language real chips are written in, and running, at first, only inside my PC.
 
 ## The computer I never finished
 

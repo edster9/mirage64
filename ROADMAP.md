@@ -2,6 +2,13 @@
 
 *Mirage 64*: a 64K machine that, for now, exists only as a mirage on the screen, until we put it on an FPGA one day.
 
+**The story (decided with the user 2026-12-11): what if the Commodore 64 had kept going?** The C64 (1982) became the
+C128 (1985); its successor, the C65 (3.54 MHz, 256 colors from 4,096, a blitter), was cancelled in 1991, and Commodore
+went bankrupt in 1994. The Mirage 64 is the machine that line could have become: the same soul (a 6502, BASIC at
+power-on, the SID, the chips at `$D000`), a few steps further (a faster CPU, 128 KB of video memory of its own, a
+blitter, banked memory), still a machine of its time. A guide for choices (e.g. Day 9: the video memory stays at 128
+KB), and how the blog tells it (its prologue). The sibling, the Mirage 2000, does the same for the Amiga.
+
 **This is a teaching project.** Every phase is explained step by step: the hardware concept, the Verilog, the simulator side
 and the 6502 software. Each phase gets a lesson write-up in `docs/lessons/`. Big design choices are discussed together when we
 reach them.
