@@ -1,8 +1,12 @@
 # ============================================================================
 # Mirage 64 — top-level Makefile
 # ============================================================================
-# First, put the toolchains (OSS CAD Suite, cc65, optionally Emscripten) on your PATH,
-# once per terminal: see docs/GETTING_STARTED.md (e.g. source ~/tools/mirage64-env.sh).
+# The toolchains (OSS CAD Suite, cc65, Emscripten) load themselves: if verilator isn't on
+# your PATH, make sources ../env.sh (the shared toolchains script next to this folder) for
+# its own commands. Elsewhere: make ENV_SH=/path/to/env.sh, or source it yourself
+# (docs/GETTING_STARTED.md).
+#
+#   make shell        a terminal with the toolchains loaded (exit to leave it)
 #
 #   make rom          assemble kernel + BASIC (sw/rom, sw/basic -> build/sw/rom.hex, basic.hex)
 #   make              build the native simulator   (same as: make sim; builds the ROM too)
@@ -28,6 +32,22 @@
 #                                                    └─ em++ ─▶ build/web/index.html + .wasm
 #   (sim/web/main.cpp instead of sim/native/main.cpp)
 # ============================================================================
+
+# ---- Toolchains: loaded automatically -----------------------------------------
+# If verilator isn't on the PATH, take PATH and the tools' variables from env.sh
+# (sourced in bash, for make's own commands only: your terminal is unchanged).
+ENV_SH ?= $(abspath $(CURDIR)/../env.sh)
+ifeq ($(shell command -v verilator 2>/dev/null),)
+ifneq ($(wildcard $(ENV_SH)),)
+env_var = $(shell bash -c 'source "$(ENV_SH)" >/dev/null 2>&1; printf "%s" "$$$(1)"')
+export PATH           := $(call env_var,PATH)
+export VERILATOR_ROOT := $(call env_var,VERILATOR_ROOT)
+export CC65_HOME      := $(call env_var,CC65_HOME)
+export EMSDK          := $(call env_var,EMSDK)
+export EMSDK_NODE     := $(call env_var,EMSDK_NODE)
+export GHDL_PREFIX    := $(call env_var,GHDL_PREFIX)
+endif
+endif
 
 TOP       := system_top
 RTL       := $(abspath rtl/system_top.v $(wildcard rtl/*/*.v))
@@ -161,7 +181,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-chase test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-sound4 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run board-link test-web wave schematic lint clean check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-chase test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-sound4 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run board-link test-web wave schematic lint clean shell check-env check-emcc
 
 all: sim
 
@@ -902,6 +922,11 @@ board-run: $(PYENV)/bin/pyterm.py
 
 clean:
 	rm -rf $(BUILD)
+
+# A terminal with the toolchains loaded (the PATH above), in your own shell. exit to leave.
+shell: check-env
+	@echo "Toolchains loaded (verilator, ca65, em++). Type exit to leave this shell."
+	@MIRAGE_ENV=1 exec $${SHELL:-bash} -i
 
 # Friendly errors if the toolchains aren't loaded in this shell.
 check-env:
