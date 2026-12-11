@@ -94,7 +94,7 @@ Check: `verilator --version`, `yosys -V` and `ca65 --version` all answer.
 **Or let make do it.** If `verilator` isn't on your PATH, the Makefile sources an `env.sh` itself, for its own
 commands, so plain `make run` works in a fresh terminal. By default it looks for `env.sh` in the folder above the
 Mirage 64's (the layout used while building it); anywhere else, name your script: `make run
-ENV_SH=~/tools/mirage64-env.sh`. `make shell` opens a terminal with the tools loaded (`exit` leaves it).
+ENV_SH=$HOME/tools/mirage64-env.sh`. `make shell` opens a terminal with the tools loaded (`exit` leaves it).
 
 ### 2.7 Get the code and run it
 
