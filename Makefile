@@ -281,7 +281,7 @@ $(GAMES_BUILD)/chase_data.inc: sw/tools/make_chase_data.py
 $(GAMES_BUILD)/starlane_data.inc: sw/tools/make_starlane_data.py sw/tools/make_spin3d_data.py
 	@mkdir -p $(GAMES_BUILD)
 	python3 sw/tools/make_starlane_data.py $@
-$(GAMES_BUILD)/starlane.prg: sw/games/starlane.s sw/games/starlane/station.s sw/games/game.cfg sw/include/mirage64.inc $(GAMES_BUILD)/starlane_data.inc
+$(GAMES_BUILD)/starlane.prg: sw/games/starlane.s sw/games/starlane/station.s sw/games/starlane/galaxy.s sw/games/game.cfg sw/include/mirage64.inc $(GAMES_BUILD)/starlane_data.inc
 	ca65 -g -I sw/include -I sw/games -I $(GAMES_BUILD) -l $(GAMES_BUILD)/starlane.lst -o $(GAMES_BUILD)/starlane.o $<
 	ld65 -C sw/games/game.cfg -Ln $(GAMES_BUILD)/starlane.lbl -o $@ $(GAMES_BUILD)/starlane.o
 $(GAMES_BUILD)/chase.prg: sw/games/chase.s sw/games/game.cfg sw/include/mirage64.inc $(GAMES_BUILD)/chase_data.inc

@@ -37,12 +37,12 @@ bump_t   = $8740                ; frames before the hull can hurt you again
 st_s     = $8741                ; (2 each) you, in the station's frame
 st_r     = $8743
 st_n     = $8745
-btn2     = $8747                ; more buttons: bit 0 sell, bit 1 docking computer
+btn2     = $8747                ; more buttons: bit 0 sell, bit 1 docking computer, bit 2 jump
 btn2_new = $8748
 btn2_old = $8749
 numbuf   = $874A                 ; (4) a number (BCD)
 nshown   = $874E                 ; put_bcdnum: a digit shown yet
-PAGES    = 4
+PAGES    = 5                    ; market, equipment, status, chart, launch
 
 ; ============================================================================
 ; The station in flight: where you are in its frame, docking, bumps
@@ -774,8 +774,15 @@ start_dock:
         sta state
         lda #70
         sta stimer
+        jsr tube_start
+        lda #<t_docking
+        ldx #>t_docking
+        jmp message
+; (docking or a hyperspace jump: the view and the panel cleared, the engines off)
+tube_start:
         lda #0
         sta autodock
+        sta hyp_t               ; (a countdown running when we dock: stopped)
         sta lbeam
         jsr hide_sprites
         jsr clear_view_text
@@ -784,12 +791,9 @@ start_dock:
         ldy #C_PANEL
         jsr clear_rows
         jsr sfx_engine_off
-        jsr sfx_whoosh
-        lda #<t_docking
-        ldx #>t_docking
-        jmp message
+        jmp sfx_whoosh
 
-; every frame while docked, docking or launching
+; every frame while docked, docking or launching (or between systems)
 dock_frame:
         jsr clear_view
         lda state
@@ -807,6 +811,9 @@ dock_frame:
         cmp #S_DOCKING
         bne :+
         jmp enter_station
+:       cmp #S_HYPER
+        bne :+
+        jmp arrive
 :       jmp launched
 @draw:  jsr blt_wait
         lda #5
@@ -815,10 +822,13 @@ dock_frame:
         lda stimer
         asl
         asl
-        sta tmp
-        lda state
-        cmp #S_DOCKING
-        beq :+
+        ldx state
+        cpx #S_HYPER
+        bne :+
+        asl                     ; (the jump: twice as fast)
+:       sta tmp
+        cpx #S_LAUNCH
+        bne :+
         lda #0
         sec
         sbc tmp
@@ -850,12 +860,20 @@ dock_frame:
         lsr
         clc
         adc #PAL_FIRST + HUE_STEEL * 16
-        sta lcol
+        ldx state               ; (the jump: violet and cyan rings)
+        cpx #S_HYPER
+        bne :+
+        and #15
+        ldx tmp3
+        ora hyp_hue - 1,x
+:       sta lcol
         jsr tube_rect
         dec tmp3
         bne @r
         rts
 
+hyp_hue: .byte PAL_FIRST + HUE_VIOLET * 16, PAL_FIRST + HUE_CYAN * 16, PAL_FIRST + HUE_VIOLET * 16
+         .byte PAL_FIRST + HUE_CYAN * 16, PAL_FIRST + HUE_VIOLET * 16
 ; a rectangle round the middle: half width tmp2, half height tmp
 tube_rect:
         sec                     ; top
@@ -980,23 +998,8 @@ enter_station:
         sta sel
         sta hitflash
         sta msg_t
-        jsr rnd                 ; today's prices and stock
-        and #3
-        tax
-        lda #0
-:       cpx #0
-        beq :+
-        clc
-        adc #NGOODS
-        dex
-        jmp :-
-:       sta pset
-        ldx #NGOODS - 1
-:       jsr rnd
-        and #31
-        sta stock,x
-        dex
-        bpl :-
+        jsr sys_prices          ; this system's prices and stock today
+        jsr chart_calc          ; how far every system is from here
         jsr clear_msg           ; ("DOCKING" gone)
         jsr music_start
         lda #1
@@ -1014,6 +1017,10 @@ station_frame:
         jsr station_page
         lda #0
         sta sdirty
+:       lda page
+        cmp #P_CHART
+        bne :+
+        jmp draw_chart
 :       jsr update_objects      ; (the hangar ship turns)
         jsr blt_wait
         jmp draw_objects
@@ -1082,7 +1089,10 @@ station_input:
 :       cmp #1
         bne :+
         jmp buy_equip
-:       cmp #3
+:       cmp #P_CHART
+        bne :+
+        jmp set_course
+:       cmp #P_LAUNCH
         bne @r
         jmp launch
 @sell:  lda btn2_new
@@ -1099,17 +1109,13 @@ page_rows:
         ldx page
         lda rows_t,x
         rts
-rows_t: .byte NGOODS, NEQUIP, 1, 1
+rows_t: .byte NGOODS, NEQUIP + 1, 1, NSYS, 1
 
-; the price of good X (today's set) -> tmp:tmp2
+; the price of good X (today's, here) -> tmp:tmp2
 good_price:
-        txa
-        clc
-        adc pset
-        tay
-        lda PRICE_L,y
+        lda price_l,x
         sta tmp
-        lda PRICE_H,y
+        lda price_h,x
         sta tmp2
         rts
 
@@ -1149,7 +1155,10 @@ sell_good:
 @r:     rts
 buy_equip:
         ldx sel
-        lda has_scoop,x
+        cpx #NEQUIP
+        bne :+
+        jmp buy_fuel
+:       lda has_scoop,x
         bne @have
         lda EQUIP_PL,x
         sta tmp
@@ -1170,7 +1179,11 @@ buy_equip:
 
 ; ---- Drawing a page ---------------------------------------------------------------
 station_page:
-        lda #0                  ; the menus, over the view (rows 0..20; 3: messages)
+        lda page                ; (the chart's cursor: only on the chart)
+        cmp #P_CHART
+        beq :+
+        jsr hide_sprites
+:       lda #0                  ; the menus, over the view (rows 0..20; 3: messages)
         ldx #3
         ldy #$01
         jsr clear_rows
@@ -1210,6 +1223,9 @@ station_page:
 :       cmp #2
         bne :+
         jmp page_status
+:       cmp #P_CHART
+        bne :+
+        jmp page_chart
 :       lda #8
         ldx #4
         jsr txt_at
@@ -1218,8 +1234,8 @@ station_page:
         lda #<t_launch
         ldx #>t_launch
         jmp puts_ax
-stab_l: .byte <t_tab0, <t_tab1, <t_tab2, <t_tab3
-stab_h: .byte >t_tab0, >t_tab1, >t_tab2, >t_tab3
+stab_l: .byte <t_tab0, <t_tab1, <t_tab2, <t_tab4, <t_tab3
+stab_h: .byte >t_tab0, >t_tab1, >t_tab2, >t_tab4, >t_tab3
 
 page_market:
         lda #4
@@ -1349,7 +1365,46 @@ page_equip:
         inx
         cpx #NEQUIP
         bne @e
-        lda #19
+        lda #6 + 2 * NEQUIP     ; fuel: what's in the tank, the price to fill it
+        ldx #0
+        jsr txt_at
+        ldx #NEQUIP
+        jsr row_color
+        lda #' '
+        cpx sel
+        bne :+
+        lda #'>'
+:       jsr putc
+        lda #<t_fuel
+        ldx #>t_fuel
+        jsr puts_ax
+        lda fuel
+        jsr put_tenths
+        lda #<t_ly
+        ldx #>t_ly
+        jsr puts_ax
+        lda #6 + 2 * NEQUIP
+        ldx #19
+        jsr txt_at
+        lda #FUEL_MAX
+        sec
+        sbc fuel
+        bne :+
+        lda #<t_tfull
+        ldx #>t_tfull
+        jsr puts_ax
+        jmp @h
+:       asl                     ; (FUEL_PRICE: 2)
+        sta u16
+        lda #0
+        sta u16+1
+        jsr bin_bcd
+        lda numbuf
+        sta tmp
+        lda numbuf+1
+        sta tmp2
+        jsr put_price
+@h:     lda #19
         ldx #1
         jsr txt_at
         lda #C_LABEL
@@ -1359,26 +1414,53 @@ page_equip:
         jmp puts_ax
 
 page_status:
-        lda #C_LABEL
+        lda #2                  ; where we are
+        jsr st_label
+        lda #C_TITLE
         sta pcolor
-        lda #5
-        ldx #1
-        jsr txt_at
-        lda #<t_skills
-        ldx #>t_skills
+        ldy cursys
+        jsr put_sysname
+        lda #3
+        jsr st_label
+        ldy cursys
+        jsr put_ecosec
+        lda #4                  ; fuel, the course
+        jsr st_label
+        lda #$01
+        sta pcolor
+        lda fuel
+        jsr put_tenths
+        lda #<t_ly
+        ldx #>t_ly
         jsr puts_ax
+        lda #5
+        jsr st_label
+        lda #$01
+        sta pcolor
+        ldy dest
+        cpy cursys
+        beq :+
+        jsr put_sysname
+        jmp :++
+:       lda #<t_none
+        ldx #>t_none
+        jsr puts_ax
+:       lda #6                  ; kills, waves
+        jsr st_label
+        lda #$01
+        sta pcolor
         lda kills+1
         jsr put_bcd
         lda kills
         jsr put_bcd
         lda #7
-        ldx #1
-        jsr txt_at
-        lda #<t_swave
-        ldx #>t_swave
-        jsr puts_ax
+        jsr st_label
+        lda #$01
+        sta pcolor
         lda wave
         jsr put_dec2
+        lda #C_LABEL
+        sta pcolor
         lda #9                  ; the cargo
         ldx #1
         jsr txt_at
@@ -1413,6 +1495,23 @@ page_status:
         bne @c
         rts
 
+; row A's label (from st_lab_l/h by row - 2), in grey at column 1
+st_label:
+        pha
+        ldx #1
+        jsr txt_at
+        lda #C_LABEL
+        sta pcolor
+        pla
+        tax
+        lda st_lab_l - 2,x
+        ldy st_lab_h - 2,x
+        tax
+        tya
+        jmp puts_xa
+st_lab_l: .byte <t_ssys, <t_seco, <t_sfuel, <t_scourse, <t_skills, <t_swave
+st_lab_h: .byte >t_ssys, >t_seco, >t_sfuel, >t_scourse, >t_skills, >t_swave
+
 spaces: lda #' '
         jsr putc
         dex
@@ -1438,6 +1537,11 @@ station_panel:
         sta pcolor
         lda #<t_docked
         ldx #>t_docked
+        jsr puts_ax
+        ldy cursys
+        jsr put_sysname
+        lda #<t_station
+        ldx #>t_station
         jsr puts_ax
         lda #25
         ldx #2
@@ -1627,6 +1731,7 @@ launch: lda #S_LAUNCH
         sta state
         lda #70
         sta stimer
+        jsr hide_sprites
         jsr music_stop
         jsr clear_world
         jsr clear_view_text
@@ -1672,6 +1777,7 @@ launched:
         lda #$FF
         sta wz+2
         jsr store_w
+        jsr planet_launch       ; (its planet, behind the station)
         ldx #0                  ; dust
 @d:     stx vi
         lda #1
@@ -1714,6 +1820,8 @@ new_commander:
         bpl :-
         lda #$10                ; 100.0 = 1000 tenths: BCD $00 $10 $00 $00
         sta credits+1
+        lda #FUEL_MAX           ; (cursys, dest: 0 = HAVEN)
+        sta fuel
         rts
 
 ; ============================================================================
@@ -1731,9 +1839,10 @@ t_nodock:   .byte "NO DOCKING COMPUTER", 0
 t_ad_on:    .byte "DOCKING COMPUTER ON", 0
 t_ad_off:   .byte "DOCKING COMPUTER OFF", 0
 t_tab0:     .byte "MARKET", 0
-t_tab1:     .byte "EQUIPMENT", 0
+t_tab1:     .byte "EQUIP", 0
 t_tab2:     .byte "STATUS", 0
 t_tab3:     .byte "LAUNCH", 0
+t_tab4:     .byte "CHART", 0
 t_launch:   .byte "CROSS / SPACE / ENTER: LAUNCH", 0
 t_mhead:    .byte "GOODS        PRICE  HERE  HOLD", 0
 t_mhelp:    .byte "CROSS/SPACE: BUY  SQUARE/BKSP: SELL", 0
@@ -1742,11 +1851,16 @@ t_of20:     .byte " OF 20 T", 0
 t_ehead:    .byte "EQUIPMENT            PRICE", 0
 t_ehelp:    .byte "CROSS/SPACE: BUY", 0
 t_fitted:   .byte "FITTED", 0
-t_skills:   .byte "KILLS  ", 0
-t_swave:    .byte "WAVE   ", 0
+t_ssys:     .byte "SYSTEM    ", 0
+t_seco:     .byte "ECONOMY   ", 0
+t_sfuel:    .byte "FUEL      ", 0
+t_scourse:  .byte "COURSE    ", 0
+t_skills:   .byte "KILLS     ", 0
+t_swave:    .byte "WAVES     ", 0
+t_none:     .byte "NONE", 0
 t_scargo:   .byte "CARGO", 0
 t_tons:     .byte " T ", 0
-t_docked:   .byte "DOCKED AT HAVEN STATION", 0
+t_docked:   .byte "DOCKED AT ", 0
 t_credits:  .byte "CREDITS ", 0
 t_shelp1:   .byte "LEFT/RIGHT: PAGE  UP/DOWN: CHOOSE", 0
 t_shelp2:   .byte "START/ENTER: LAUNCH  SELECT/ESC: QUIT", 0

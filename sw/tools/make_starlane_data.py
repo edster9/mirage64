@@ -140,6 +140,13 @@ HUES = [                                    # ramps: palette entries 32 + 16 x h
     ('violet', (0.82, 0.45, 1.00)),
     ('cyan', (0.30, 0.95, 0.95)),
     ('ember', (1.00, 0.55, 0.12)),          # engines, explosions
+    # the planets' (milestone 3): palette entries 160..255
+    ('ocean', (0.25, 0.50, 1.00)),
+    ('jungle', (0.35, 0.85, 0.30)),
+    ('desert', (1.00, 0.78, 0.45)),
+    ('rust', (0.95, 0.42, 0.25)),
+    ('ice', (0.80, 0.92, 1.00)),
+    ('ash', (0.72, 0.66, 0.58)),
 ]
 HUE = {name: i for i, (name, _) in enumerate(HUES)}
 PAL_FIRST = 32
@@ -290,12 +297,13 @@ def stick_curve():
 # Ten goods of our own. Prices in tenths of a credit (shown 12.5), kept as BCD
 # (the 6502's decimal mode adds and subtracts them digit by digit). For now one
 # station, an industrial one: four sets of prices, one picked at each docking.
-GOODS = [  # name, base price (tenths), how much an industrial economy changes it (-: cheaper)
+GOODS = [  # name, base price (tenths), (milestone 2's industrial change: not used now)
     ('FOOD', 52, 0.35), ('WATER', 31, 0.25), ('MEDICINE', 186, 0.10), ('ORE', 70, -0.30),
     ('ALLOYS', 118, -0.25), ('MACHINERY', 290, -0.20), ('CIRCUITS', 462, -0.15),
     ('LUXURIES', 705, 0.10), ('CRYSTALS', 538, 0.05), ('RELICS', 1240, 0.0),
 ]
 EQUIP = [('FUEL SCOOP', 2000), ('DOCKING COMPUTER', 5000)]       # tenths
+FUEL_PRICE = 2                                                    # tenths of a credit a tenth of a light year
 BOUNTY = {'jackal': 250, 'manta': 500}                            # tenths
 
 
@@ -307,17 +315,134 @@ def bcd(v, nbytes=2):
     return out
 
 
-def price_sets():
+# ---------------------------------------------------------------- the galaxy ----
+# Milestone 3: 64 star systems, made here (when the game is built) from a fixed seed,
+# so every game has the same galaxy and the game itself carries only the tables.
+# A system: a place on the chart (x 0..255, y 0..127; one unit = 0.2 light years), an
+# economy (what it makes cheaply and pays well for), its security (how many pirates),
+# a name, and a planet (its colour, bands or not, its size and where it hangs).
+# The distance in tenths of a light year is isqrt(4 x (dx^2 + dy^2)): the game works it
+# out the same way. A full tank is 7.0 light years: every system must be reachable.
+NSYS = 64
+FUEL_MAX = 70                                     # tenths of a light year
+
+# Our economies: (name, {good: price factor}, the planet's hues). A factor below 1: made
+# here, cheap and plentiful; above 1: wanted here, dear and scarce.
+ECONOMIES = [
+    ('FARMING', {'FOOD': 0.55, 'WATER': 0.75, 'MEDICINE': 1.3, 'MACHINERY': 1.35, 'CIRCUITS': 1.3,
+                 'LUXURIES': 1.25}, ['jungle', 'ocean']),
+    ('MINING', {'ORE': 0.5, 'CRYSTALS': 0.7, 'FOOD': 1.4, 'WATER': 1.6, 'MACHINERY': 1.3,
+                'MEDICINE': 1.3}, ['rust', 'ash']),
+    ('INDUSTRIAL', {'ALLOYS': 0.7, 'MACHINERY': 0.55, 'ORE': 1.45, 'FOOD': 1.3, 'WATER': 1.2,
+                    'CRYSTALS': 1.25}, ['ash', 'rust']),
+    ('HIGH TECH', {'CIRCUITS': 0.55, 'MEDICINE': 0.7, 'ALLOYS': 1.35, 'ORE': 1.3, 'LUXURIES': 1.3,
+                   'RELICS': 1.3}, ['ice', 'ocean']),
+    ('OCEAN WORLD', {'WATER': 0.45, 'FOOD': 0.75, 'ORE': 1.35, 'ALLOYS': 1.3, 'MACHINERY': 1.3,
+                     'CIRCUITS': 1.2}, ['ocean']),
+    ('CAPITAL', {'LUXURIES': 0.7, 'MEDICINE': 0.8, 'FOOD': 1.5, 'WATER': 1.3, 'RELICS': 1.6,
+                 'CRYSTALS': 1.3}, ['jungle', 'ocean', 'desert']),
+    ('FRONTIER', {'RELICS': 0.5, 'CRYSTALS': 0.75, 'MEDICINE': 1.6, 'FOOD': 1.3, 'MACHINERY': 1.4,
+                  'CIRCUITS': 1.35, 'LUXURIES': 1.4}, ['desert', 'rust', 'ice']),
+    ('REFINERY', {'ALLOYS': 0.55, 'CRYSTALS': 0.8, 'ORE': 1.6, 'WATER': 1.3, 'MACHINERY': 1.2,
+                  'FOOD': 1.25}, ['ash', 'desert']),
+]
+# Security: how often pirates come and how many (the game's tables: chance in 4, most a wave)
+SECURITY = ['LAWLESS', 'DANGEROUS', 'UNSETTLED', 'PATROLLED', 'SECURE']
+SEC_CHANCE = [4, 4, 3, 2, 1]
+SEC_MAXWAVE = [6, 5, 4, 3, 2]
+
+# Names: our own syllables, put together
+SYL_START = ['AR', 'BEL', 'COR', 'DAL', 'EN', 'FAL', 'GOR', 'HAL', 'IS', 'JUN', 'KEL', 'LOR', 'MAR',
+             'NOV', 'OS', 'PRA', 'QUA', 'RAN', 'SEL', 'TOR', 'UL', 'VEN', 'WEX', 'YR', 'ZAN', 'TAL',
+             'BRE', 'CAS', 'DRA', 'MIR', 'SOL', 'VAR', 'KAR', 'THE', 'ORI', 'ALA']
+SYL_MID = ['A', 'E', 'I', 'O', 'U', 'AN', 'EL', 'OR', 'IS', 'AR', 'EN', 'ON', 'IR', 'US', 'AL']
+SYL_END = ['DA', 'RIS', 'TON', 'VEL', 'NOR', 'MIS', 'GAR', 'LUX', 'TIS', 'DON', 'RA', 'NA', 'SAR',
+           'TH', 'X', 'N', 'S', 'RA', 'VE', 'KA', 'LIA', 'DOS', 'MUN', 'TAR', 'BIS', 'ZEN']
+
+
+def isqrt(n):
+    import math
+    return math.isqrt(n)
+
+
+def sys_dist(a, b):
+    return isqrt(4 * ((a['x'] - b['x']) ** 2 + (a['y'] - b['y']) ** 2))
+
+
+def make_name(rng, used):
+    while True:
+        k = rng.random()
+        n = rng.choice(SYL_START)
+        if k < 0.35:
+            n += rng.choice(SYL_MID)
+        n += rng.choice(SYL_END)
+        import re
+        if (4 <= len(n) <= 9 and n not in used and n[-1] != n[-2] and 'MIRAGE' not in n
+                and not re.search('[^AEIOUY]{3}', n.replace('TH', 'T'))):
+            used.add(n)
+            return n
+
+
+def make_galaxy():
     import random
-    rng = random.Random(7)
-    sets = []
-    for k in range(4):
-        row = []
-        for name, base, ind in GOODS:
-            p = base * (1 + ind) * (1 + rng.uniform(-0.08, 0.08))
-            row.append(max(1, int(round(p))))
-        sets.append(row)
-    return sets
+    for seed in range(1, 1000):
+        rng = random.Random(seed * 7919)
+        pts = [(128, 64)]                                  # HAVEN, where it starts: the middle
+        tries = 0
+        while len(pts) < NSYS and tries < 20000:
+            tries += 1
+            p = (rng.randint(6, 249), rng.randint(6, 121))
+            if all((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 >= 13 ** 2 for q in pts):
+                pts.append(p)
+        if len(pts) < NSYS:
+            continue
+        systems = [{'x': x, 'y': y} for x, y in pts]
+        # all reachable from HAVEN with a full tank?
+        seen, todo = {0}, [0]
+        while todo:
+            a = todo.pop()
+            for b in range(NSYS):
+                if b not in seen and sys_dist(systems[a], systems[b]) <= FUEL_MAX:
+                    seen.add(b)
+                    todo.append(b)
+        if len(seen) < NSYS:
+            continue
+        used = {'HAVEN'}
+        for i, sy in enumerate(systems):
+            sy['name'] = 'HAVEN' if i == 0 else make_name(rng, used)
+            sy['eco'] = 2 if i == 0 else rng.randrange(len(ECONOMIES))
+            if i == 0:
+                sy['sec'] = 2                                  # unsettled: pirates, not too many
+            else:
+                e = ECONOMIES[sy['eco']][0]
+                bias = {'CAPITAL': 1.5, 'HIGH TECH': 1.0, 'FRONTIER': -1.5, 'MINING': -0.7}.get(e, 0)
+                sy['sec'] = max(0, min(4, int(round(rng.uniform(0, 4) + bias))))
+            hues = ECONOMIES[sy['eco']][2]
+            sy['hue'] = HUE[rng.choice(hues)]
+            sy['bands'] = 1 if rng.random() < 0.4 else 0
+            r = rng.randint(24, 36)                          # radius / 256 units
+            d = r * rng.uniform(2.7, 3.4)                    # from the station / 256
+            import math
+            ang = rng.uniform(-0.9, 0.9)
+            el = rng.uniform(-0.35, 0.35)
+            sy['pr'] = r
+            sy['px'] = int(round(d * math.sin(ang) * math.cos(el)))
+            sy['py'] = int(round(d * math.sin(el)))
+            sy['pz'] = int(round(d * math.cos(ang) * math.cos(el)))
+            assert max(abs(sy['px']), abs(sy['py']), abs(sy['pz'])) <= 127
+        return seed, systems
+    raise SystemExit('no galaxy: every seed left a system out of reach')
+
+
+def eco_prices():
+    """the price (binary tenths) and the stock base of each good in each economy"""
+    pl, st = [], []
+    for name, fac, _ in ECONOMIES:
+        for g, base, _ in GOODS:
+            f = fac.get(g, 1.0)
+            pl.append(max(1, int(round(base * f))))
+            st.append(max(0, min(40, int(round(16 / f ** 2)) - 6)))
+    return pl, st
 
 # ---------------------------------------------------------------- the title theme ----
 # Our own tune (A minor, about 128 beats a minute): a sixteenth note = TICK frames.
@@ -468,9 +593,29 @@ def main():
         out.append(f'g_name{i}: .byte "{name}", 0')
     out.append('GOOD_L: .byte ' + ', '.join(f'<g_name{i}' for i in range(len(GOODS))))
     out.append('GOOD_H: .byte ' + ', '.join(f'>g_name{i}' for i in range(len(GOODS))))
-    ps = price_sets()
-    out += rows('PRICE_L', [bcd(p)[0] for row in ps for p in row])    # set k: entries k x NGOODS ..
-    out += rows('PRICE_H', [bcd(p)[1] for row in ps for p in row])
+    seed, galaxy = make_galaxy()
+    pl, st = eco_prices()
+    out += rows('ECOP_L', [p & 255 for p in pl]) + rows('ECOP_H', [p >> 8 for p in pl])   # economy x NGOODS + good
+    out += rows('ECOSTOCK', st)
+    out.append(f'NSYS = {NSYS}')
+    out.append(f'FUEL_MAX = {FUEL_MAX}')
+    out.append(f'FUEL_PRICE = {FUEL_PRICE}')
+    for field in ('x', 'y', 'eco', 'sec', 'bands', 'pr', 'px', 'py', 'pz'):
+        out += rows(f'SYS_{field.upper()}', [sy[field] for sy in galaxy])
+    out += rows('SYS_HUE', [PAL_FIRST + 16 * sy['hue'] for sy in galaxy])
+    for i, sy in enumerate(galaxy):
+        out.append(f's_name{i}: .byte "{sy["name"]}", 0')
+    out.append('SYS_NL: .byte ' + ', '.join(f'<s_name{i}' for i in range(NSYS)))
+    out.append('SYS_NH: .byte ' + ', '.join(f'>s_name{i}' for i in range(NSYS)))
+    for i, (name, _, _) in enumerate(ECONOMIES):
+        out.append(f'eco_name{i}: .byte "{name}", 0')
+    out.append('ECO_NL: .byte ' + ', '.join(f'<eco_name{i}' for i in range(len(ECONOMIES))))
+    out.append('ECO_NH: .byte ' + ', '.join(f'>eco_name{i}' for i in range(len(ECONOMIES))))
+    for i, name in enumerate(SECURITY):
+        out.append(f'sec_name{i}: .byte "{name}", 0')
+    out.append('SEC_NL: .byte ' + ', '.join(f'<sec_name{i}' for i in range(len(SECURITY))))
+    out.append('SEC_NH: .byte ' + ', '.join(f'>sec_name{i}' for i in range(len(SECURITY))))
+    out += rows('SEC_CHANCE', SEC_CHANCE) + rows('SEC_MAXWAVE', SEC_MAXWAVE)
     out.append(f'NEQUIP = {len(EQUIP)}')
     for i, (name, _) in enumerate(EQUIP):
         out.append(f'e_name{i}: .byte "{name}", 0')
@@ -491,6 +636,9 @@ def main():
     for s in SHAPES:
         print(f'  {s["name"]}: {len(s["verts"])} corners, {len(s["faces"])} faces, radius {s["radius"]}')
     print(f'  {len(glyphs)} characters, {len(allb)} bytes of sprites')
+    near = [sum(1 for b in galaxy if a is not b and sys_dist(a, b) <= FUEL_MAX) for a in galaxy]
+    print(f'  galaxy (seed {seed}): {NSYS} systems, {min(near)}..{max(near)} within a tank, '
+          f'HAVEN has {near[0]}')
 
 
 if __name__ == '__main__':

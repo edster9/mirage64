@@ -5,7 +5,8 @@
 ;
 ; Milestone 1: flight and combat. Pirates attack near a station; shoot them,
 ; wave after wave. Milestone 2 (starlane/station.s): docking, the station, the
-; market, cargo. (The galaxy and the story come later.)
+; market, cargo. Milestone 3 (starlane/galaxy.s): 64 star systems, the chart,
+; fuel and hyperspace, planets, prices and pirates by system. (The story later.)
 ;
 ; Controls (pad 1, analog sticks; or the keyboard):
 ;   left stick / arrows      pitch (push forward: nose down) and roll
@@ -14,6 +15,7 @@
 ;   R1 or CROSS / SPACE      fire
 ;   TRIANGLE / N             flight assist on and off (Newtonian flight)
 ;   CIRCLE / C               the docking computer (once bought)
+;   L1 / H                   the hyperspace jump (a course set on the station's chart)
 ;   SQUARE / BACKSPACE       sell (at the station's market)
 ;   START / ENTER            start          SELECT / ESC / Q: quit
 ;
@@ -217,9 +219,10 @@ pnum    = $9C                   ; the pad we listen to: 0 or 1
 pboff   = $9D                   ; (x 2: its buttons)
 psoff   = $9E                   ; (x 4: its sticks)
 
-; ---- RAM ($7000-$9AFF: above the program, below the DOS) ------------------------
-XLL     = $7000                 ; a face's left and right ends, row by row (set 0) ...
-XLL2    = $7400                 ; ... and set 1 (the blitter reads one while the next is made)
+; ---- RAM ($7800-$9AFF: above the program, below the DOS) ------------------------
+XLL     = $9000                 ; a face's left and right ends, row by row (set 0) ...
+XLL2    = $9400                 ; ... and set 1 (the blitter reads one while the next is made)
+                                ; (moved up from $7000 in milestone 3: the program grew)
 VXL     = $7800                 ; the shape's corners, turned and moved (view space) ...
 VXH     = $7820
 VYL     = $7840
@@ -573,6 +576,12 @@ read_input:
         lda #2
         ora tmp4
         sta tmp4
+:       lda PAD1H,y
+        and #$04                ; L1: the hyperspace jump
+        beq :+
+        lda #4
+        ora tmp4
+        sta tmp4
 :       lda PAD1,y
         and #$01                ; SELECT: quit
         beq @keys
@@ -646,13 +655,13 @@ read_input:
         rts
 ; USB key numbers: byte = n / 8, bit = n % 8. Arrows (up: nose down), W S, A D, Space,
 ; N, Enter, Esc, Q
-; (and Backspace: sell, C: the docking computer)
-KEYN = 15
-key_byte: .byte 82/8, 81/8, 80/8, 79/8, 26/8, 22/8, 4/8, 7/8, 44/8, 17/8, 40/8, 41/8, 20/8, 42/8, 6/8
+; (and Backspace: sell, C: the docking computer, H: the hyperspace jump)
+KEYN = 16
+key_byte: .byte 82/8, 81/8, 80/8, 79/8, 26/8, 22/8, 4/8, 7/8, 44/8, 17/8, 40/8, 41/8, 20/8, 42/8, 6/8, 11/8
 key_bit:  .byte 1<<(82&7), 1<<(81&7), 1<<(80&7), 1<<(79&7), 1<<(26&7), 1<<(22&7), 1<<(4&7), 1<<(7&7)
-          .byte 1<<(44&7), 1<<(17&7), 1<<(40&7), 1<<(41&7), 1<<(20&7), 1<<(42&7), 1<<(6&7)
-key_var:  .byte pitch_in, pitch_in, roll_in, roll_in, thr_in, thr_in, yaw_in, yaw_in, 0, 0, 0, 0, 0, 1, 1
-key_val:  .byte <-40, 40, <-40, 40, 40, <-40, <-24, 24, 1, 2, 4, 8, 8, 1, 2
+          .byte 1<<(44&7), 1<<(17&7), 1<<(40&7), 1<<(41&7), 1<<(20&7), 1<<(42&7), 1<<(6&7), 1<<(11&7)
+key_var:  .byte pitch_in, pitch_in, roll_in, roll_in, thr_in, thr_in, yaw_in, yaw_in, 0, 0, 0, 0, 0, 1, 1, 1
+key_val:  .byte <-40, 40, <-40, 40, 40, <-40, <-24, 24, 1, 2, 4, 8, 8, 1, 2, 4
 
 ; ============================================================================
 ; Flight: your turn rates and your velocity -> this frame's angles and move
@@ -1278,7 +1287,11 @@ update_objects:
         jsr sub_disp
 @own:   ldx obj
         lda O_TYPE,x
-        cmp #T_PIRATE
+        cmp #T_PLANET
+        bne :+
+        jsr planet_logic
+        jmp @keep
+:       cmp #T_PIRATE
         bne @np
         jsr pirate
         jmp @mv
@@ -1304,7 +1317,8 @@ update_objects:
         cmp tidy_i
         bne :+
         jsr tidy
-:       jsr store_w
+:
+@keep:  jsr store_w
 @next:  ldx obj
         inx
         cpx #MAXOBJ
@@ -2468,8 +2482,9 @@ draw_objects:
         lda tmp2
         sta O_ORD+1,y
         jmp @j
-@put:   lda tmp
-        sta O_ORD+1,y
+@put:   iny                     ; (from the top, Y = $FF: O_ORD+1,y would be 255 bytes on)
+        lda tmp
+        sta O_ORD,y
         inx
         jmp @i
 @drw:   lda #0
@@ -2481,7 +2496,13 @@ draw_objects:
         lda O_ORD,y
         sta obj
         jsr load_w
-        jsr draw_obj
+        ldx obj
+        lda O_TYPE,x
+        cmp #T_PLANET
+        bne :+
+        jsr draw_planet
+        jmp :++
+:       jsr draw_obj
         ldx obj                 ; the station, while flying: its guide beam
         lda O_TYPE,x
         cmp #T_STATION
@@ -3226,6 +3247,16 @@ fill_face:
         cpx fcnt
         bne @ed
         ; the job: rows rtop..rbot
+        ldx xllp+1
+        jsr spans_go
+        lda tset                ; the other set of tables for the next face
+        eor #1
+        sta tset
+        jmp set_tabs
+@none:  rts
+
+; a SPANS job: rows rtop..rbot, color fcol, the ends from the tables at page X
+spans_go:
         ldy rtop
         clc
         lda YLO,y
@@ -3239,8 +3270,7 @@ fill_face:
         lda #0
         sta BLT_SRC
         sty BLT_SRC+1
-        lda xllp+1
-        sta BLT_SRC+2
+        stx BLT_SRC+2
         sec
         lda rbot
         sbc rtop
@@ -3263,11 +3293,7 @@ fill_face:
         lda #BM_SPANS
         sta BLT_MODE
         sta BLT_GO
-        lda tset                ; the other set of tables for the next face
-        eor #1
-        sta tset
-        jmp set_tabs
-@none:  rts
+        rts
 
 set_tabs:
         lda #0
@@ -3807,6 +3833,11 @@ game_logic:
         and #8
         beq :+
         jmp title_start
+:       jsr hyper_logic
+        lda state
+        cmp #S_PLAY
+        beq :+
+        rts
 :       ldx #lcool              ; the laser: cooling down
         jsr dec_dt
         ldx #lbeam
@@ -3871,7 +3902,7 @@ game_logic:
         lda #0
 :       sta stimer
         bne @r
-        jmp spawn_wave
+        jmp wave_due
 @r:     rts
 
 msg_tick:
@@ -4071,9 +4102,11 @@ spawn_wave:
         lda wave
         clc
         adc #1
-        cmp #7
+        ldx cursys              ; (at most the system's security allows)
+        ldy SYS_SEC,x
+        cmp SEC_MAXWAVE,y
         bcc :+
-        lda #6
+        lda SEC_MAXWAVE,y
 :       sta tmp3
         lda #0
         sta tmp4                ; (which one of the wave)
@@ -4203,48 +4236,7 @@ facing_us:
 ; ---- Start a game ---------------------------------------------------------------
 begin_game:
         jsr new_commander
-        jsr clear_world
-        lda #0                  ; the station, ahead and a little to the right
-        sta obj
-        tax
-        lda #T_STATION
-        sta O_TYPE,x
-        lda #SH_STATION
-        sta O_SHAPE,x
-        lda #0
-        sta O_SPD,x
-        lda #255
-        sta O_HP,x
-        jsr facing_us
-        lda #<600
-        sta wx
-        lda #>600
-        sta wx+1
-        lda #0
-        sta wx+2
-        lda #<-250
-        sta wy
-        lda #>-250
-        sta wy+1
-        lda #$FF
-        sta wy+2
-        lda #<4500
-        sta wz
-        lda #>4500
-        sta wz+1
-        lda #0
-        sta wz+2
-        jsr store_w
-        ldx #0                  ; dust
-@d:     stx vi
-        lda #1
-        sta P_K,x
-        jsr new_dust
-        jsr store_pk
-        ldx vi
-        inx
-        cpx #NDUST
-        bne @d
+        jsr enter_system
         lda #255
         sta shield
         sta energy
@@ -4259,23 +4251,7 @@ begin_game:
         sta newton
         sta overheat
         sta hitflash
-        ldx #8
-:       sta vel,x               ; (vel, frac)
-        dex
-        bpl :-
-        lda #$08                ; 8 units a frame to start with
-        sta thr+1
-        sta vel+5
-        lda #0
-        sta thr
-        jsr set_light
-        lda #S_PLAY
-        sta state
-        lda #60
-        sta stimer
-        jsr cockpit_static
         jsr music_stop
-        jsr sfx_engine_on
         lda #<t_start
         ldx #>t_start
         jmp message
@@ -4488,11 +4464,11 @@ cockpit:
         jsr put_bcd
         lda kills
         jsr put_bcd
-        lda #29                 ; wave
-        ldx #34
+        lda #29                 ; fuel (light years)
+        ldx #33
         jsr txt_at
-        lda wave
-        jsr put_dec2
+        lda fuel
+        jsr put_tenths
         lda #29                 ; the flight mode
         ldx #6
         jsr txt_at
@@ -4993,11 +4969,11 @@ title_screen:
         inx
         jmp @l
 @r:     rts
-tt_row:   .byte 2, 4, 19, 23, 24, 25, 26, 27, 28, 0
-tt_col:   .byte 12, 5, 10, 2, 2, 2, 2, 2, 2
-tt_color: .byte C_TITLE, C_SUB, $0F, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL
-tt_txt_l: .byte <t_title, <t_sub, <t_press, <t_h1, <t_h2, <t_h3, <t_h4, <t_h5, <t_h6
-tt_txt_h: .byte >t_title, >t_sub, >t_press, >t_h1, >t_h2, >t_h3, >t_h4, >t_h5, >t_h6
+tt_row:   .byte 2, 4, 19, 23, 24, 25, 26, 27, 28, 29, 0
+tt_col:   .byte 12, 8, 10, 2, 2, 2, 2, 2, 2, 2
+tt_color: .byte C_TITLE, C_SUB, $0F, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL
+tt_txt_l: .byte <t_title, <t_sub, <t_press, <t_h1, <t_h2, <t_h3, <t_h4, <t_h5, <t_h7, <t_h6
+tt_txt_h: .byte >t_title, >t_sub, >t_press, >t_h1, >t_h2, >t_h3, >t_h4, >t_h5, >t_h7, >t_h6
 
 ; ============================================================================
 ; Sound: the SID. Voice 1 the laser, voice 2 bangs and hits, voice 3 the engine
@@ -5262,7 +5238,12 @@ video_setup:
 :       lda PALDATA,x
         sta VID_DATA
         inx
-        cpx #<PALBYTES
+        bne :-
+        ldx #0
+:       lda PALDATA + 256,x
+        sta VID_DATA
+        inx
+        cpx #<(PALBYTES - 256)
         bne :-
         ldx #0
 @cp:    lda COCKPIT_PAL,x
@@ -5411,7 +5392,7 @@ rnd:    tya
 ; Text
 ; ============================================================================
 t_title:  .byte "S T A R L A N E", 0
-t_sub:    .byte "MILESTONE 1: FLIGHT AND COMBAT", 0
+t_sub:    .byte "MILESTONE 3: THE GALAXY", 0
 t_press:  .byte "PRESS FIRE OR ENTER", 0
 t_h1:     .byte "LEFT STICK / ARROWS    PITCH, ROLL", 0
 t_h2:     .byte "RIGHT STICK / W S      THROTTLE", 0
@@ -5419,6 +5400,7 @@ t_h3:     .byte "RIGHT STICK / A D      YAW", 0
 t_h4:     .byte "R1 / CROSS / SPACE     FIRE", 0
 t_h5:     .byte "TRIANGLE / N           FLIGHT ASSIST", 0
 t_h6:     .byte "SELECT / ESC           QUIT", 0
+t_h7:     .byte "L1 / H                 HYPERSPACE JUMP", 0
 t_spd:    .byte "SPD", 0
 t_thr:    .byte "THR", 0
 t_las:    .byte "LAS", 0
@@ -5426,7 +5408,7 @@ t_mode:   .byte "FLY", 0
 t_shd:    .byte "SHD", 0
 t_nrg:    .byte "NRG", 0
 t_kil:    .byte "KILLS", 0
-t_wav:    .byte "WAVE", 0
+t_wav:    .byte "FUEL", 0
 t_assist: .byte "ASSIST", 0
 t_newton: .byte "NEWTON", 0
 t_assist_on:  .byte "FLIGHT ASSIST ON", 0
@@ -5444,4 +5426,8 @@ t_wave_d: .byte "0: PIRATES INBOUND", 0
 ; Data (sw/tools/make_starlane_data.py)
 ; ============================================================================
 .include "starlane/station.s"
+.include "starlane/galaxy.s"
 .include "starlane_data.inc"
+
+; the program must end below its RAM tables (VXL: the first one)
+.assert * <= VXL, error, "STARLANE: the program runs into its RAM tables at $7800"

@@ -764,7 +764,7 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   neighbour's code); `GO` is no name for a variable in Microsoft BASIC (it starts GOTO); BASIC lines over ~70
   characters are cut off.
 
-### STARLANE, the flagship: designed (Day 9); milestones 1 (flight + combat) ✔️ on the board and 2 (docking, the station, the market) ✔️ in the simulator (Day 10)
+### STARLANE, the flagship: designed (Day 9); milestones 1 (flight + combat) and 2 (docking, the station, the market) ✔️ on the board (Day 10, 11); 3 (the galaxy) ✔️ in the simulator (Day 11)
 - Agreed with the user: our own space trading and combat game in the genre (trade, upgrade, dogfights, pirates,
   docking), named STARLANE (the name confirmed by the user on Day 10). Ours: solid shaded 3D (SPIN3DB) and textured planets (landing: maybe later), a
   docking tube with a guide beam (an auto-dock computer to buy), talking stations and ship computer (SAMPLE), a
@@ -808,6 +808,34 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   kept whole units only; turning slowly moves a point 1-2 units a frame, so the cut-off fraction added up (a station
   2.5% nearer after 5 s of turning; in its own frame, the axis seemed to swing 2 degrees a second). Places now keep a
   fraction byte (1/256 of a unit) per coordinate (the work area 27 -> 30 bytes) that the turning steps carry.
+- **The user on the board (Day 11, 2026-12-12):** docking by hand works, trading and the menus are good. Asked for:
+  turns with ease-in and ease-out ("a little bit of ramp up and ramp down", like the throttle, "but not too much").
+  Done: the stick sets the turn rate wanted; the rate flown follows it by 3 a 60th (roll, pitch; yaw 2): full rate
+  in about a third of a second, the same to stop (the docking computer's rates pass straight through).
+- **Milestone 3, the galaxy: built Day 11 (2026-12-12), in the simulator** (`sw/games/starlane/galaxy.s`). The user
+  left the choices to me ("you might as well do the milestone 3"); decided: **64 systems**, made when the game is
+  built (make_starlane_data.py, a fixed seed, checked that every system can be reached on a full tank), each with a
+  name of our own syllables, a place on a 256 x 128 chart (a unit = 0.2 light years), one of **8 economies** of our
+  own (FARMING, MINING, INDUSTRIAL, HIGH TECH, OCEAN WORLD, CAPITAL, FRONTIER, REFINERY: each makes some goods cheaply
+  and pays well for others, so there are trade routes), a **security** level (LAWLESS .. SECURE: how often pirates
+  come and how many) and a **planet** (6 new colour ramps; plain or banded; its size and place). The start: HAVEN,
+  in the middle, industrial, unsettled. **Fuel**: 7.0 light years a tank, 0.2 credits a tenth at any station
+  (the EQUIP page). The distance: isqrt(4 x (dx^2 + dy^2)) tenths (the math unit adds the squares, a 12-step root).
+  **The CHART page** at the station: a dot a system in its planet's colour, the fuel's reach as a circle, the course
+  as a line, a cursor (the crosshair sprite); UP/DOWN goes through the systems nearest first, FIRE sets the course.
+  **The jump**: L1 (or H) in flight, if a course is set, the fuel is there and nothing big is within 2048 units
+  (the station or a pirate); 3 seconds' countdown (L1 again stops it); the tube in violet and cyan; the new system:
+  its station ahead, its planet beyond, its own prices (the economy's, moved by -8..+7 sixty-fourths at each docking)
+  and stock. **The planet**: one object drawn, not turned (a ball looks the same from everywhere): projected like a
+  far object (its place / 256), then two SPANS jobs (or one a band): the disc dark, then the lit part over it: the
+  disc cut by a second disc moved towards the light by r x (1 + light.z) (light behind you: full; behind the planet:
+  a sliver). A row's half width from a table made per frame (x^2 + d^2 <= r^2, walked down: no square roots).
+  Flying into it (nearer than 1.5 radii) is the end. The cockpit shows FUEL where WAVE was.
+- **Bugs found on the way:** the far-to-near sort (milestone 1) put an object that belonged first at O_ORD+255
+  instead of O_ORD+0 (a 6502 index of $FF is +255, not -1): it wasn't drawn that frame and a particle's byte was
+  overwritten; rare before (a pirate farther than the station), every frame with a planet. And the program outgrew
+  its space: 25 KB now, past $7000 where the face tables were; they moved to $9000 and an `.assert` stops the build
+  if the program reaches its RAM tables again.
 - **The analog sticks (done Day 9, the board still to try):** `rtl/io/gamepad.v` now asks 9 bytes an exchange and
   switches DualShock pads to analog mode by itself (config mode, analog + lock, back: the PlayStation's own
   commands), again about once a second while a pad answers as digital. $D708-$D70F: both pads' sticks (right X/Y,

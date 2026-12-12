@@ -4,7 +4,10 @@
 // `make test-starlane`. Runs the space game (sw/games/starlane.s) from a card and
 // plays it the way you would, with the pad's sticks and buttons and the keyboard:
 // the title, a start, turning (the station swings round), a pirate wave, a pirate
-// put in the crosshair and shot down, being shot at, flight assist off, quitting.
+// put in the crosshair and shot down, being shot at, flight assist off, quitting;
+// docking, the market, equipment, launching, scooping, the docking computer
+// (milestone 2); the planet, the chart, a course, the jump, another system's prices,
+// fuel (milestone 3).
 // STARLANE_SHOT=dir saves pictures along the way (dir/starlane-*.ppm).
 // ============================================================================
 #include <cstdio>
@@ -41,12 +44,15 @@ enum : uint16_t {
     kObjW = 0x7A00, kType = 0x7BE0, kShape = 0x7BF0, kSpd = 0x7C00, kHp = 0x7C10, kAi = 0x7C20, kTmr = 0x7C30,
     kFire = 0x7C40,
 };
-enum { S_TITLE, S_PLAY, S_DEAD, S_DOCKING, S_STATION, S_LAUNCH };
-enum { T_NONE, T_STATION, T_PIRATE, T_DEMO, T_CARGO };
+enum { S_TITLE, S_PLAY, S_DEAD, S_DOCKING, S_STATION, S_LAUNCH, S_HYPER };
+enum { T_NONE, T_STATION, T_PIRATE, T_DEMO, T_CARGO, T_PLANET };
 enum { SH_JACKAL, SH_MANTA, SH_STATION, SH_KESTREL, SH_CANISTER };
 // milestone 2 (sw/games/starlane/station.s)
 enum : uint16_t { kCredits = 0x8720, kCargo = 0x8724, kStock = 0x872E, kScoop = 0x8739, kDockC = 0x873A,
                   kPage = 0x873C, kAuto = 0x873E, kStimer = 0x1E };
+// milestone 3 (sw/games/starlane/galaxy.s)
+enum : uint16_t { kCurSys = 0x8755, kDest = 0x8756, kFuel = 0x8757, kHypT = 0x8758, kDestD = 0x8759,
+                  kPriceL = 0x8790, kPriceH = 0x879A, kSel = 0x873B };
 constexpr int kMaxObj = 16;
 
 int main() {
@@ -103,8 +109,9 @@ int main() {
     };
     auto bcd = [](int lo, int hi) { return (hi >> 4) * 1000 + (hi & 15) * 100 + (lo >> 4) * 10 + (lo & 15); };
 
-    auto clear_pirates = [&] {
-        for (int i = 1; i < kMaxObj; ++i) m.Poke(kType + i, T_NONE);
+    auto clear_pirates = [&] {                           // (pirates and canisters: the planet stays)
+        for (int i = 1; i < kMaxObj; ++i)
+            if (m.Peek(kType + i) == T_PIRATE || m.Peek(kType + i) == T_CARGO) m.Poke(kType + i, T_NONE);
         m.Poke(kLive, 0);
         m.Poke(kStimer, 250);                            // (no new wave for a while)
     };
@@ -212,6 +219,22 @@ int main() {
           "the station ahead (z " + std::to_string(coord(0, 2)) + "), shields and energy full, assist on");
     m.Run(400 * kMs);
     shot("start");
+    // the planet: object 1, beyond the station, drawn in its own colors (palette 160..255)
+    auto planet_pixels = [&] {
+        int best = 0;
+        for (uint32_t buf : {0x02000u, 0x0FC00u}) {
+            int n = 0;
+            for (uint32_t i = 0; i < 320 * 176; i += 3) n += PeekVram(m, buf + i) >= 160;
+            best = std::max(best, n * 3);
+        }
+        return best;
+    };
+    {
+        const int px = planet_pixels();
+        Check(m.Peek(kType + 1) == T_PLANET && coord(1, 2) > coord(0, 2) && px > 500,
+              "HAVEN's planet beyond the station (z " + std::to_string(coord(1, 2)) + "), " + std::to_string(px) +
+                  " pixels of it");
+    }
     const int z0 = coord(0, 2);
     m.Run(500 * kMs);
     const int z1 = coord(0, 2);
@@ -439,6 +462,64 @@ int main() {
                                                ", z " + std::to_string(coord(5, 2)) + ")");
     dock_computer();
     Check(run_until(3000, [&] { return m.Peek(kState) == S_STATION; }), "docked again");
+
+    // ---- Milestone 3: the galaxy ----
+    m.Run(300 * kMs);
+    Check(m.Peek(kCurSys) == 0 && m.Peek(kFuel) == 70, "at HAVEN, a full tank (7.0 light years)");
+    int prices0[10];
+    for (int g = 0; g < 10; ++g) prices0[g] = bcd(m.Peek(kPriceL + g), m.Peek(kPriceH + g));
+    press2(5);                                           // RIGHT x 3: the chart
+    press2(5);
+    press2(5);
+    Check(m.Peek(kPage) == 3, "RIGHT, RIGHT, RIGHT: the chart");
+    press2(6);                                           // DOWN: the nearest system
+    press2(11);                                          // R1: the course
+    const int dest = m.Peek(kDest), dd = m.Peek(kDestD);
+    Check(dest != 0 && dd > 0 && dd <= 70, "DOWN, R1: a course to the nearest system (" + std::to_string(dest) +
+                                               ", " + std::to_string(dd / 10) + "." + std::to_string(dd % 10) +
+                                               " light years)");
+    m.Run(300 * kMs);
+    shot("chart");
+    press2(3);                                           // START: launch
+    Check(run_until(3000, [&] { return m.Peek(kState) == S_PLAY; }), "launched");
+    m.Run(200 * kMs);
+    Check(m.Peek(kType + 1) == T_PLANET && coord(1, 2) < coord(0, 2), "... the planet behind us, past the station");
+    press2(10);                                          // L1, the station just behind: no jump
+    Check(m.Peek(kHypT) == 0 && m.Peek(kState) == S_PLAY, "L1 next to the station: the drive won't start");
+    clear_pirates();
+    place_station(0, 0, -6000, 0.0);                     // (far behind us now)
+    m.Poke(kStimer, 250);
+    press2(10);                                          // L1: the countdown
+    Check(m.Peek(kHypT) > 100, "L1 away from the station: the countdown (" + std::to_string(m.Peek(kHypT)) + ")");
+    Check(run_until(4000, [&] { return m.Peek(kState) == S_HYPER; }), "... 3 seconds: into hyperspace");
+    m.Run(600 * kMs);
+    shot("hyperspace");
+    const bool arrived = run_until(4000, [&] { return m.Peek(kState) == S_PLAY; });
+    Check(arrived && m.Peek(kCurSys) == dest && m.Peek(kFuel) == 70 - dd && m.Peek(kType) == T_STATION &&
+              m.Peek(kType + 1) == T_PLANET,
+          "arrived: in system " + std::to_string(m.Peek(kCurSys)) + ", fuel " + std::to_string(m.Peek(kFuel)) +
+              ", its station and planet");
+    m.Run(500 * kMs);
+    shot("arrived");
+    {
+        const int px = planet_pixels();
+        Check(px > 300, "... its planet drawn (" + std::to_string(px) + " pixels)");
+    }
+    dock_computer();
+    Check(run_until(3000, [&] { return m.Peek(kState) == S_STATION; }), "docked in the new system");
+    m.Run(300 * kMs);
+    int differ = 0;
+    for (int g = 0; g < 10; ++g) differ += bcd(m.Peek(kPriceL + g), m.Peek(kPriceH + g)) != prices0[g];
+    Check(differ >= 5, "its own prices (" + std::to_string(differ) + " of 10 differ from HAVEN's)");
+    shot("market2");
+    press2(5);                                           // RIGHT: equipment; DOWN x 2: fuel; R1: fill
+    press2(6);
+    press2(6);
+    const int crf = credits();
+    press2(11);
+    Check(m.Peek(kFuel) == 70 && crf - credits() == dd * 2,
+          "the tank filled: " + std::to_string(crf - credits()) + " tenths of a credit");
+    shot("fuel");
     key(0x29, 60);                                       // ESC on the station: the title
     Check(run_until(500, [&] { return m.Peek(kState) == S_TITLE; }), "ESC at the station: the title");
     key(0x28, 60);                                       // (a game again, to leave it as before)

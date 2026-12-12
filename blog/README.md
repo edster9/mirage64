@@ -41,6 +41,7 @@ ends: every working day adds to it.
 | 24 | [Games in BASIC, a flagship, and two sticks](24-day-9-basic-games.md) | Thu 10 Dec, evening |
 | 25 | [What if, and STARLANE flies](25-day-10-starlane-flies.md) | Fri 11 Dec, morning to afternoon |
 | 26 | [A place to land](26-day-10-a-place-to-land.md) | Fri 11 Dec, evening |
+| 27 | [Going public, and a galaxy](27-day-11-the-galaxy.md) | Sat 12 Dec |
 
 How the posts are written (voice, facts, format, pictures): [STYLE.md](STYLE.md). The deep technical version of
 each step is in the lessons, [docs/lessons/](../docs/lessons/); the posts tell the story and link there.
