@@ -4,7 +4,8 @@
 ;     RUN "GAMES/STARLANE"
 ;
 ; Milestone 1: flight and combat. Pirates attack near a station; shoot them,
-; wave after wave. (Docking, trading, the galaxy and the story come later.)
+; wave after wave. Milestone 2 (starlane/station.s): docking, the station, the
+; market, cargo. (The galaxy and the story come later.)
 ;
 ; Controls (pad 1, analog sticks; or the keyboard):
 ;   left stick / arrows      pitch (push forward: nose down) and roll
@@ -12,6 +13,8 @@
 ;   right stick sideways / A D  yaw (a slow turn)
 ;   R1 or CROSS / SPACE      fire
 ;   TRIANGLE / N             flight assist on and off (Newtonian flight)
+;   CIRCLE / C               the docking computer (once bought)
+;   SQUARE / BACKSPACE       sell (at the station's market)
 ;   START / ENTER            start          SELECT / ESC / Q: quit
 ;
 ; How it works:
@@ -307,6 +310,10 @@ frame:  jsr read_input
         lda state               ; docking, docked, launching: their own frame
         cmp #S_DOCKING
         bcc @world
+        lda #0                  ; (out of the tube, the ship starts from still)
+        sta rot_r
+        sta rot_r+1
+        sta rot_r+2
         jsr dock_frame
         jsr msg_tick
         jsr blt_wait
@@ -664,6 +671,9 @@ flight: lda state
         sta vel+4
         sta vel+5
         sta roll_in
+        sta rot_r
+        sta rot_r+1
+        sta rot_r+2
         lda state
         beq :+
         jmp @mv
@@ -673,7 +683,13 @@ flight: lda state
         lda #1
         sta pitch_in
         jmp @mv
-@play:  jsr autopilot            ; (the docking computer may take the controls)
+@play:  jsr ease_turn            ; the turn rates follow the stick, eased
+        jsr autopilot            ; (the docking computer may take the controls:
+        ldx #2                   ;  its rates are ours then, so letting go is smooth)
+:       lda roll_in,x
+        sta rot_r,x
+        dex
+        bpl :-
         lda btn_new             ; flight assist on / off
         and #2
         beq @thr
@@ -1013,6 +1029,48 @@ mul24:  lda m24+1
 :       adc d24+2
         sta d24+2
         rts
+
+; ---- Easing the turns ---------------------------------------------------------
+; The stick says how fast you WANT to turn; the rate you fly (rot_r, rot_p, rot_y)
+; moves towards it by a fixed step a 60th of a second (x dt): a steady angular
+; acceleration, so a turn builds up and dies away instead of starting and stopping
+; at once. Roll and pitch: 3 a 60th (full rate, 64, in about a third of a second);
+; yaw (half as fast to start with): 2. Small stick movements (fine aiming) arrive
+; in a frame or two. The docking computer isn't eased: it sets the rates itself.
+rot_r   = $8752                 ; (3) roll, pitch, yaw as flown (the order of roll_in..yaw_in)
+ease_turn:
+        ldx #2
+@l:     ldy dt                  ; tmp = the step x dt
+        lda #0
+:       clc
+        adc ease_step,x
+        dey
+        bne :-
+        sta tmp
+        lda roll_in,x           ; the stick's rate (signed): +$80 makes a signed compare unsigned
+        eor #$80
+        sta tmp2
+        lda rot_r,x
+        eor #$80
+        cmp tmp2
+        beq @set
+        bcs @down
+        adc tmp                 ; (C = 0) up by a step ...
+        cmp tmp2
+        bcc @set
+        lda tmp2                ; ... not past the stick
+        jmp @set
+@down:  sbc tmp                 ; (C = 1) down by a step ...
+        cmp tmp2
+        bcs @set
+        lda tmp2                ; ... not past the stick
+@set:   eor #$80
+        sta rot_r,x
+        sta roll_in,x
+        dex
+        bpl @l
+        rts
+ease_step: .byte 3, 3, 2        ; roll, pitch, yaw
 
 ; ---- This frame's three angles (x 16 for the math unit): rate x factor x dt ----------
 angR    = $8708                 ; (2 each) roll, pitch, yaw

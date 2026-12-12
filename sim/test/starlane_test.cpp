@@ -220,9 +220,21 @@ int main() {
 
     // The left stick: pulled back (nose up) turns the station down the screen; pushed right rolls
     const int y0 = coord(0, 1);
+    // (and the turn eases in and out: the rate flown follows the stick by steps)
+    const auto rot_p = [&] { return int(int8_t(m.Peek(0x8753))); };
     m.Pads().sticks[0][3] = 255;                         // LY: pulled back
-    m.Run(400 * kMs);
+    m.Run(50 * kMs);
+    const int p_early = rot_p();
+    m.Run(350 * kMs);
+    const int p_full = rot_p();
     m.Pads().sticks[0][3] = 128;
+    m.Run(50 * kMs);
+    const int p_let = rot_p();
+    m.Run(400 * kMs);
+    const int p_rest = rot_p();
+    Check(p_early > 0 && p_early < 32 && p_full == 64 && p_let > 0 && p_let < p_full && p_rest == 0,
+          "the turn eases: pitch rate " + std::to_string(p_early) + " after 50 ms, " + std::to_string(p_full) +
+              " held, " + std::to_string(p_let) + " 50 ms after letting go, " + std::to_string(p_rest) + " later");
     const int y1 = coord(0, 1);
     Check(y1 < y0 - 200, "left stick back, nose up: the station drops (y " + std::to_string(y0) + " -> " +
                              std::to_string(y1) + ")");
