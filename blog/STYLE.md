@@ -113,5 +113,7 @@ cover: images/01-color-bars.png
 | 22 | `22-day-9-ghostbusters.md` | Thu 10 Dec, morning | 17b: timer 2 + NMI, the 6510 port, RESTORE; Ghostbusters' bugs | Ghostbusters talks |
 | 23 | `23-day-9-chase.md` | Thu 10 Dec, afternoon | samples for our programs (TALK), CIRCUIT CHASE, porting games | Our programs talk, and a spark runs a maze |
 | 24 | `24-day-9-basic-games.md` | Thu 10 Dec, evening | resolutions, the plan, graphics BASIC v2 + ROCK RAIN, STARLANE, analog sticks | Games in BASIC, a flagship, and two sticks |
+| 25 | `25-day-10-starlane-flies.md` | Fri 11 Dec, morning to afternoon | the 'what if' story, make loads the tools, STARLANE milestone 1, the board feedback | What if, and STARLANE flies |
+| 26 | `26-day-10-a-place-to-land.md` | Fri 11 Dec, evening | STARLANE milestone 2: docking, the station, the market, the docking computer and the turning bug | A place to land |
 
 From now on, each working day adds a post (or more) to this list.

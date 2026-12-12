@@ -34,6 +34,8 @@ It's written to be published as a blog (not yet: see below), and it never ends: 
 | 22 | [Ghostbusters talks](22-day-9-ghostbusters.md) | Thu 10 Dec, morning |
 | 23 | [Our programs talk, and a spark runs a maze](23-day-9-chase.md) | Thu 10 Dec, afternoon |
 | 24 | [Games in BASIC, a flagship, and two sticks](24-day-9-basic-games.md) | Thu 10 Dec, evening |
+| 25 | [What if, and STARLANE flies](25-day-10-starlane-flies.md) | Fri 11 Dec, morning to afternoon |
+| 26 | [A place to land](26-day-10-a-place-to-land.md) | Fri 11 Dec, evening |
 
 How the posts are written (voice, facts, format, pictures): [STYLE.md](STYLE.md). The deep technical version of
 each step is in the lessons, [docs/lessons/](../docs/lessons/); the posts tell the story and link there.
