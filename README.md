@@ -89,9 +89,10 @@ The short version, on Ubuntu or in WSL 2 on Windows:
 
 ```sh
 sudo apt install -y build-essential git python3 libsdl2-dev xxd zip   # (+ clang lld llvm: optional, ~5% faster)
-# + the OSS CAD Suite (Verilator, Yosys) and cc65 on your PATH: see the guide, sections 2.3-2.6
 git clone --recurse-submodules https://github.com/edster9/mirage64.git
 cd mirage64
+tools/setup-toolchains.sh   # the OSS CAD Suite (Verilator, Yosys) and cc65, next to the repo (~3 GB)
+make doctor                 # checks everything; says what is missing and how to get it
 make run
 ```
 

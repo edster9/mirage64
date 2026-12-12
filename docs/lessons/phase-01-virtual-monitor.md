@@ -213,8 +213,7 @@ Tang Nano 20K.
 ## 10. Try it yourself
 
 ```sh
-cd ~/projects/electronics/virtual_computer
-source ~/projects/electronics/env.sh
+cd mirage64              # your clone
 make run                 # native window
 make web && make serve   # then open http://localhost:8064 in your Windows browser
 make screenshots         # PNGs of all 8 patterns in build/shots/

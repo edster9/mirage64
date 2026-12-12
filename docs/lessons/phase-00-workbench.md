@@ -132,7 +132,7 @@ third_party/imgui/*.cpp ──────────────────�
 | `make synth` | **Would this build on a real FPGA?** Yosys synthesizes for Gowin and prints what it would use |
 | `make clean` | Delete `build/` |
 
-Every new terminal first needs: `source ~/projects/electronics/env.sh`.
+make finds the toolchains itself (`tools/env.sh`; [Getting started](../GETTING_STARTED.md), section 2.4).
 
 ## 7. What `make synth` told us
 
@@ -161,8 +161,7 @@ work and the number will drop. This was the main risk in the roadmap, and from n
 ## 9. Try it yourself
 
 ```sh
-cd ~/projects/electronics/virtual_computer
-source ~/projects/electronics/env.sh
+cd mirage64              # your clone
 make run
 ```
 

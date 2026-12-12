@@ -1,12 +1,16 @@
 # ============================================================================
 # Mirage 64 — top-level Makefile
 # ============================================================================
-# The toolchains (OSS CAD Suite, cc65, Emscripten) load themselves: if verilator isn't on
-# your PATH, make sources ../env.sh (the shared toolchains script next to this folder) for
-# its own commands. Elsewhere: make ENV_SH=/path/to/env.sh, or source it yourself
-# (docs/GETTING_STARTED.md).
+# First time (docs/GETTING_STARTED.md):
+#   tools/setup-toolchains.sh   install the toolchains (OSS CAD Suite, cc65) next to the repository
+#   make doctor                 check that everything the project needs is here, and say how to get the rest
+#
+# The toolchains load themselves: if verilator or ca65 isn't on your PATH, make takes them
+# from tools/env.sh, which finds them in $(TOOLCHAINS) (default: the folder this repository
+# sits in), for make's own commands only. Tools already on your PATH win.
 #
 #   make shell        a terminal with the toolchains loaded (exit to leave it)
+#   make doctor       what the project needs: found, or how to get it
 #
 #   make rom          assemble kernel + BASIC (sw/rom, sw/basic -> build/sw/rom.hex, basic.hex)
 #   make              build the native simulator   (same as: make sim; builds the ROM too)
@@ -36,12 +40,16 @@
 # ============================================================================
 
 # ---- Toolchains: loaded automatically -----------------------------------------
-# If verilator isn't on the PATH, take PATH and the tools' variables from env.sh
-# (sourced in bash, for make's own commands only: your terminal is unchanged).
-ENV_SH ?= $(abspath $(CURDIR)/../env.sh)
-ifeq ($(shell command -v verilator 2>/dev/null),)
+# If verilator or ca65 isn't on the PATH, take PATH and the tools' variables from
+# tools/env.sh (sourced in bash, for make's own commands only: your terminal is
+# unchanged). It looks in $(TOOLCHAINS); any other script that sets the same things
+# works too: make ENV_SH=/path/to/env.sh.
+TOOLCHAINS ?= $(abspath $(CURDIR)/..)
+ENV_SH ?= $(abspath $(CURDIR)/tools/env.sh)
+NEED_ENV := $(if $(shell command -v verilator 2>/dev/null),$(if $(shell command -v ca65 2>/dev/null),,yes),yes)
+ifneq ($(NEED_ENV),)
 ifneq ($(wildcard $(ENV_SH)),)
-env_var = $(shell bash -c 'source "$(ENV_SH)" >/dev/null 2>&1; printf "%s" "$$$(1)"')
+env_var = $(shell TOOLCHAINS="$(TOOLCHAINS)" bash -c 'source "$(ENV_SH)" >/dev/null 2>&1; printf "%s" "$$$(1)"')
 export PATH           := $(call env_var,PATH)
 export VERILATOR_ROOT := $(call env_var,VERILATOR_ROOT)
 export CC65_HOME      := $(call env_var,CC65_HOME)
@@ -183,7 +191,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-chase test-starlane test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-sound4 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run board-link test-web wave schematic lint clean shell site site-serve check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-chase test-starlane test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-sound4 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run board-link test-web wave schematic lint clean shell site site-serve check-env check-emcc doctor
 
 all: sim
 
@@ -197,7 +205,7 @@ $(VIDEO_DATA): sw/tools/make_video_data.py third_party/fonts/u_vga16/FullGreek-V
 # Each .s file is assembled on its own (with a listing: build/sw/NAME.lst),
 # then ld65 links them all, resolving the .import/.export names between them.
 $(SW_BUILD)/%.o: sw/rom/%.s $(wildcard sw/include/*.inc)
-	@command -v ca65 >/dev/null || { echo "ca65 not found: put cc65 on your PATH (docs/GETTING_STARTED.md, 2.4 + 2.6)"; exit 1; }
+	@command -v ca65 >/dev/null || { echo "ca65 not found (looked in $(TOOLCHAINS)/cc65). Install it: tools/setup-toolchains.sh cc65 (then make doctor)"; exit 1; }
 	@mkdir -p $(SW_BUILD)
 	ca65 -g -I sw/include -l $(SW_BUILD)/$*.lst -o $@ $<
 
@@ -953,10 +961,15 @@ site-serve: site
 	@echo "The site: http://localhost:8000/ (Ctrl-C to stop)"
 	cd $(BUILD)/site && $(SITE_PY) -m http.server 8000
 
-# Friendly errors if the toolchains aren't loaded in this shell.
+# Everything the project needs: found, or how to get it (tools/doctor.sh).
+doctor:
+	@bash tools/doctor.sh
+
+# Friendly errors if a toolchain is missing.
 check-env:
 	@command -v verilator >/dev/null || { \
-	  echo "verilator not found: put the OSS CAD Suite on your PATH (docs/GETTING_STARTED.md, 2.3 + 2.6)"; exit 1; }
+	  echo "verilator not found (looked in $(TOOLCHAINS)/oss-cad-suite). Install it: tools/setup-toolchains.sh"; \
+	  echo "(then make doctor). Or put the OSS CAD Suite on your PATH yourself (docs/GETTING_STARTED.md)."; exit 1; }
 check-emcc:
 	@command -v em++ >/dev/null || { \
-	  echo "em++ not found: the browser version needs Emscripten (docs/GETTING_STARTED.md, 2.5 + 2.6)"; exit 1; }
+	  echo "em++ not found: the browser version needs Emscripten. Install it: tools/setup-toolchains.sh emsdk"; exit 1; }

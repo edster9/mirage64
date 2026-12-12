@@ -42,65 +42,43 @@ sudo apt install -y build-essential git python3 python3-pip libsdl2-dev xxd zip
 sudo apt install -y clang lld llvm        # optional: a ~5% faster lab bench (used automatically when present)
 ```
 
-### 2.3 Verilator and Yosys: OSS CAD Suite
-
-The [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases) bundles Verilator (Verilog -> C++), Yosys
-(synthesis, schematics) and the FPGA tools, in one folder. Download the newest `oss-cad-suite-linux-x64-*.tgz`, then:
-
-```sh
-mkdir -p ~/tools
-tar -xzf ~/Downloads/oss-cad-suite-linux-x64-*.tgz -C ~/tools      # -> ~/tools/oss-cad-suite
-```
-
-(In WSL your Windows Downloads folder is `/mnt/c/Users/<you>/Downloads`.)
-
-Ubuntu's own `verilator` package is older than this project was tested with. Use the OSS CAD Suite.
-
-### 2.4 cc65: the 6502 assembler
-
-The kernel ROM and BASIC are assembled with [cc65](https://cc65.github.io/). Build it from source (about a minute):
-
-```sh
-git clone https://github.com/cc65/cc65.git ~/tools/cc65
-make -C ~/tools/cc65 -j"$(nproc)"
-```
-
-### 2.5 Optional: Emscripten (only for the browser version)
-
-```sh
-git clone https://github.com/emscripten-core/emsdk.git ~/tools/emsdk
-cd ~/tools/emsdk && ./emsdk install latest && ./emsdk activate latest && cd -
-```
-
-### 2.6 One script that puts the tools on your PATH
-
-Create `~/tools/mirage64-env.sh`:
-
-```sh
-# Mirage 64 toolchain: run `source ~/tools/mirage64-env.sh` in each new terminal
-source ~/tools/oss-cad-suite/environment                      # Verilator, Yosys, FPGA tools
-export PATH="$HOME/tools/cc65/bin:$PATH"                      # ca65, ld65
-[ -f ~/tools/emsdk/emsdk_env.sh ] && source ~/tools/emsdk/emsdk_env.sh >/dev/null 2>&1   # em++ (optional)
-```
-
-Then, in every new terminal (or add the line to `~/.bashrc`):
-
-```sh
-source ~/tools/mirage64-env.sh
-```
-
-Check: `verilator --version`, `yosys -V` and `ca65 --version` all answer.
-
-**Or let make do it.** If `verilator` isn't on your PATH, the Makefile sources an `env.sh` itself, for its own
-commands, so plain `make run` works in a fresh terminal. By default it looks for `env.sh` in the folder above the
-Mirage 64's (the layout used while building it); anywhere else, name your script: `make run
-ENV_SH=$HOME/tools/mirage64-env.sh`. `make shell` opens a terminal with the tools loaded (`exit` leaves it).
-
-### 2.7 Get the code and run it
+### 2.3 Get the code
 
 ```sh
 git clone --recurse-submodules https://github.com/edster9/mirage64.git
-cd mirage64
+cd mirage64                      # (cloned without the submodules? git submodule update --init)
+```
+
+### 2.4 The toolchains: one command
+
+```sh
+tools/setup-toolchains.sh        # the OSS CAD Suite 2026-12-01 (Verilator, Yosys) and cc65 (built from source)
+tools/setup-toolchains.sh emsdk  # optional: Emscripten 7.0.1, only for the browser version (make web)
+```
+
+They go **next to the repository** (in the folder `mirage64/` sits in), at the versions the Mirage 64 is built and
+tested with, so other projects there can share them: about 3 GB, and a few minutes (the OSS CAD Suite is a 750 MB
+download). `TOOLCHAINS=/somewhere tools/setup-toolchains.sh` installs them elsewhere; then pass the same
+`TOOLCHAINS` to make. A toolchain already installed is left alone.
+
+**You never "activate" anything.** When `verilator` or `ca65` isn't on your PATH, make loads the toolchains itself
+(`tools/env.sh`), for its own commands only; `make shell` opens a terminal with them loaded, and `source
+tools/env.sh` loads them into the current one. Tools already on your PATH win, so if you'd rather install them your
+own way, any recent OSS CAD Suite (Verilator 5, Yosys) and cc65 on the PATH work too: Ubuntu's own `verilator`
+package is older than this project was tested with.
+
+### 2.5 Check
+
+```sh
+make doctor
+```
+
+lists everything the project needs, found (with versions) or missing (with the command that gets it): the system
+packages, the toolchains, the submodules, and the optional extras (Emscripten, clang, ImageMagick, openFPGALoader).
+
+### 2.6 Run
+
+```sh
 make run
 ```
 
@@ -112,7 +90,7 @@ panels.)
 
 Check everything works: `make test` (a few minutes; every suite should say PASS).
 
-### 2.8 WSL notes
+### 2.7 WSL notes
 
 - **The window** is a normal Windows window (WSLg). On startup the lab bench prints how it draws:
   `drawing with SDL opengl, Mesa driver d3d12` means your GPU is drawing it (fast). Under WSL the lab bench asks for the
@@ -136,7 +114,7 @@ the program.
    pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-SDL2 mingw-w64-x86_64-pkgconf
    ```
 
-3. In WSL, in the `mirage64` folder (with `source ~/tools/mirage64-env.sh` done):
+3. In WSL, in the `mirage64` folder:
 
    ```sh
    make win                    # plain build, about 1 minute
@@ -159,7 +137,7 @@ runs entirely inside MSYS2 and has been tested there. Until then, use WSL (Secti
 
 ## 5. The browser version
 
-Needs Emscripten (Section 2.5).
+Needs Emscripten (`tools/setup-toolchains.sh emsdk`, section 2.4).
 
 ```sh
 make web && make serve          # then open http://localhost:8064
@@ -187,7 +165,7 @@ Everything above needs no hardware. To run the Mirage 64 on a real FPGA:
   supports the Primer 25K's chip: download it from gowinsemi.com, and ask Gowin for an education license (it arrives by
   email at once; check the spam folder). The build runs it from WSL, headless; it expects it in
   `C:\Gowin\Gowin_V1.9.12.04_x64` (or set `GW_SH=/mnt/c/.../IDE/bin/gw_sh.exe`).
-- **openFPGALoader** loads the bitstream: it comes with the OSS CAD Suite (2.3).
+- **openFPGALoader** loads the bitstream: it comes with the OSS CAD Suite (2.4).
 - **WSL:** the board's USB port must be handed to WSL with [usbipd-win](https://github.com/dorssel/usbipd-win): once,
   in an administrator terminal, `usbipd bind --busid <id>`; then `usbipd attach --wsl --busid <id> --auto-attach`.
 
@@ -205,7 +183,7 @@ and `0  252` in the simulator.
 
 | | |
 |---|---|
-| `verilator not found` / `ca65 not found` | run `source ~/tools/mirage64-env.sh` in this terminal (2.6) |
+| `verilator not found` / `ca65 not found` | `make doctor` says what's missing; `tools/setup-toolchains.sh` installs it (2.4) |
 | `BASIC sources missing`, missing `imgui.h` | the submodules aren't there: `git submodule update --init` |
 | slow lab bench window under WSL | the startup message should say `d3d12`; update your Windows graphics driver |
 | compiler | `make sim` uses clang + PGO if clang, `lld` and `llvm-profdata` are installed, else gcc + PGO. `make sim COMPILER=gcc` or `PGO=0` to choose; switching rebuilds everything |

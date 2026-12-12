@@ -225,9 +225,9 @@ Every commit is still in the history. From a clone with the toolchains installed
 [Getting started](../docs/GETTING_STARTED.md)), you can step back to that evening:
 
 ```sh
+source tools/env.sh                           # first: load the toolchains (that old commit has no tools/ folder)
 git checkout 5b46430                          # Phase 1: the color bars
 git submodule update --init third_party/imgui
-source ~/projects/electronics/env.sh
 make run
 ```
 

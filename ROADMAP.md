@@ -81,9 +81,9 @@ sim-only.) That keeps every part of the computer real and portable to an FPGA. T
 | Schematic, loading the board | **OSS CAD Suite** (yosys for the live schematic, openFPGALoader; also includes Verilator, Icarus and GTKWave) |
 | Build | GNU make |
 
-The big toolchains are **shared** and live outside this project in `~/projects/electronics/` (`oss-cad-suite/`, `cc65/`,
-`emsdk/`). Load them into a shell with `source ~/projects/electronics/env.sh`. To update one, download the latest release into
-the same place.
+The big toolchains are **shared** and live outside this project, next to it (`oss-cad-suite/`, `cc65/`, `emsdk/`):
+`tools/setup-toolchains.sh` installs them at the tested versions, `make doctor` checks them, and make loads them itself
+(`tools/env.sh`). To update one, change its pinned version in `tools/setup-toolchains.sh`.
 
 ## Draft hardware spec (decided for real in Phase 2)
 
