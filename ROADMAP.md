@@ -766,7 +766,7 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
 
 ### STARLANE, the flagship: designed (Day 9); milestones 1 (flight + combat) ✔️ on the board and 2 (docking, the station, the market) ✔️ in the simulator (Day 10)
 - Agreed with the user: our own space trading and combat game in the genre (trade, upgrade, dogfights, pirates,
-  docking), working title STARLANE. Ours: solid shaded 3D (SPIN3DB) and textured planets (landing: maybe later), a
+  docking), named STARLANE (the name confirmed by the user on Day 10). Ours: solid shaded 3D (SPIN3DB) and textured planets (landing: maybe later), a
   docking tube with a guide beam (an auto-dock computer to buy), talking stations and ship computer (SAMPLE), a
   story thread with an end goal (find the MIRAGE, a ghost station that moves between systems), SID music. Two flight
   modes: assisted (like a plane in space, the default) and Newtonian (assist off: drift, turn, thrust).
@@ -823,6 +823,15 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
 - License chosen 2026-12-08 (the user left it to me: "to be shared with everybody"): **MIT** for code and hardware,
   **CC BY 4.0** for the blog; third-party licenses checked (all compatible; README "License").
 - The blog's first journey: Days 1-8, ending with sound. Where to post, and making the GitHub repo public: the user's call.
+- **2026-12-12 (the user's decisions): public on GitHub, the blog as a website.** The author is named (Ed Sahakian,
+  edster9, with an email to write to) in the README, the LICENSE, the blog's byline and the site's footer; commits
+  stay on the GitHub no-reply address. The site: `site/build.py` (Markdown -> HTML: the README, the roadmap, the
+  blog, docs/; links between pages rewritten, links to code sent to GitHub, GitHub-style heading anchors, a lessons
+  index, a footer), `site/style.css` (the C64's start-up screen colours), published by GitHub Actions
+  (`.github/workflows/pages.yml`) on every push to main; `make site` / `make site-serve` locally. Not Jekyll: its
+  templates read `{{` and `{%` as commands, and Verilog and 6502 code would be garbled. Reviewed before going public:
+  no personal details or secrets in the files or the history, the HVSC tunes and the text-to-speech samples never
+  committed, every third-party part's licence travelling with it (README, "Licence").
 
 ### Phase 15 — MAZE3D, a first-person maze ✔️ in the simulator (2026-12-08)
 - A minimal Wolfenstein 3D-style raycaster: a small grid maze, textured walls drawn as vertical columns (the data

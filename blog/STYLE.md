@@ -1,9 +1,10 @@
 # How I Used Claude to Build a Retro 64K Computer — how the posts are written
 
 **The series title: "How I Used Claude to Build a Retro 64K Computer".** It's a **true story**: how one hobbyist,
-working with Claude (Anthropic's AI, used through Claude Code), designed and built the Mirage 64, a 6502 computer
-in Verilog, in a few days, day by day: "this is what we set out to do", then what happened. It's not published yet
-(platform: see README.md). Every post is plain Markdown that reads well on GitHub as it is.
+Ed Sahakian, working with Claude (Anthropic's AI, used through Claude Code), designed and built the Mirage 64, a
+6502 computer in Verilog, in a few days, day by day: "this is what we set out to do", then what happened. It's
+published at <https://edster9.github.io/mirage64/> (GitHub Pages, rebuilt on every push; see README.md). Every post
+is plain Markdown that reads well on GitHub as it is, and on the site.
 
 ## The story it tells (decided 2026-12-11)
 
@@ -40,8 +41,10 @@ the details if they want them (the lessons in `docs/lessons/` go deep; the blog 
   the first time in a few words ("a **raster interrupt**: the video chip taps the CPU on the shoulder when the beam
   reaches a given line").
 - No hype words ("revolutionary", "game-changer", "blazing"). No emoji in the text.
-- **No personal details**: no real names (placeholder `[author]` if a byline is needed), no email addresses, no home
-  details. Hardware brands and public projects are fine.
+- **The author is named** (decided 2026-12-12): Ed Sahakian ([edster9](https://github.com/edster9),
+  ed.sahakian@gmail.com) may appear in a byline, an "about" and the site's footer. The posts themselves stay in the
+  first person ("I"). **Nobody else's personal details**: no other people's names (unless they are public authors of
+  projects we use), emails or home details. Hardware brands and public projects are fine.
 
 ## The facts
 

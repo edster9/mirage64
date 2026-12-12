@@ -1,11 +1,16 @@
 # How I Used Claude to Build a Retro 64K Computer
 
+*By Ed Sahakian ([edster9](https://github.com/edster9), <ed.sahakian@gmail.com>), with Claude.*
+
 What if Commodore's 8-bit line had kept going after the Commodore 64, the 128 and the cancelled 65? The Mirage 64
 is our answer: a 6502 computer with BASIC at power-on and a SID-compatible sound chip, grown the way that line was
 heading (a faster CPU, 128 KB of video memory of its own, 256 colors from 4,096, a blitter). This is the true story of
 building it with Claude, day by day: what we set out to do, what worked, what broke, with pictures. Its big sibling,
-the [Mirage 2000](../../mirage-2000/blog/README.md), asks the same question of the Amiga.
-It's written to be published as a blog (not yet: see below), and it never ends: every working day adds to it.
+the [Mirage 2000](https://github.com/edster9/mirage2000) ([its story](https://edster9.github.io/mirage2000/)), asks
+the same question of the Amiga.
+
+Published at <https://edster9.github.io/mirage64/> (GitHub Pages, built from this folder on every push). It never
+ends: every working day adds to it.
 
 | # | Post | Day |
 |---|---|---|
@@ -40,26 +45,18 @@ It's written to be published as a blog (not yet: see below), and it never ends: 
 How the posts are written (voice, facts, format, pictures): [STYLE.md](STYLE.md). The deep technical version of
 each step is in the lessons, [docs/lessons/](../docs/lessons/); the posts tell the story and link there.
 
-## Where to publish it (researched 2026-12-04; not decided yet)
+## Where it's published
 
-The project has three kinds of audience: people who read build stories, people who might **join** (make games,
-write code), and people who just want to **try it** in the browser. No single site does all three, so the plan is
-one home and a few places that point to it:
+**Decided 2026-12-12: GitHub Pages is the home.** `site/build.py` turns the repository's Markdown (this blog, the
+lessons, the README and the roadmap) into a website, and a GitHub Actions workflow (`.github/workflows/pages.yml`)
+publishes it on every push to `main`: write the day's chapter, push, and it's live a minute later. (Not Jekyll: its
+templates read `{{` as a command, and the Verilog and 6502 code in the lessons would come out garbled.) `make site`
+builds the same site locally, `make site-serve` shows it on <http://localhost:8000/>.
 
-| Where | What for | Why |
-|---|---|---|
-| **GitHub Pages** (from this repo, when it goes public) | **The home of the blog** | Free; the posts are already Markdown in the repo, so publishing = pushing. A static site generator (Jekyll is built in; Hugo or Astro also work) turns `blog/` into a site. We own everything, no platform risk. The **browser version of the Mirage 64 can live on the same site**, so a reader can go from a post straight to typing `RUN "ZORK"`. (GitHub Pages can't send the headers the multi-threaded build needs, so the page would use the single-threaded build, or a small service-worker shim that adds them.) |
-| **Hackaday.io** project page | The build log for the hardware/retro community; **recruiting** | The natural home of homebrew-computer and FPGA projects: a project page with "project logs" (short entries linking to the full posts), and people can follow it or ask to join the team. |
-| **itch.io** | **Play it** + devlogs | The Mirage 64 in the browser as a "game" page (HTML5 builds run in the page), with devlog posts. Where people who make small retro games hang out: the best place to find game makers for it. |
-| dev.to (optional) | Reach among programmers | Cross-post selected chapters (it supports a canonical link back to the original). |
-| Reddit, YouTube (later) | Telling people | r/beneater, r/6502, r/FPGA, r/retrocomputing for milestones; YouTube once there's real hardware to film. |
-
-Not recommended as the home: Substack (built for newsletters, weak for code and pictures), Medium (paywall, and
-the posts belong to the platform's look and feed).
-
-**Before anything goes public:** the license is chosen (2026-12-08: MIT for the project, CC BY 4.0 for this blog:
-`LICENSE.md`) and the third-party terms are checked (README, "License"); still to do: read every post once more for
-personal details.
+The other places researched on 2026-12-04, for later: a **Hackaday.io** project page (project logs pointing here,
+for the hardware and retro community, and for finding people who want to join), **itch.io** (the Mirage 64 in the
+browser as a playable page, with devlogs: where makers of small retro games are), dev.to for cross-posting
+selected chapters, Reddit and YouTube for telling people. Not chosen as the home: Substack and Medium.
 
 Sources: [GitHub Pages / dev.to / Hashnode / Substack comparisons](https://dev.to/rb_36f3afb77d0780/best-platforms-for-technical-blogging-in-2026-19k1),
 [draft.dev on technical blog platforms](https://draft.dev/learn/technical-blog-platforms),

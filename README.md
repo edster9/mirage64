@@ -1,5 +1,8 @@
 # Mirage 64
 
+**Read the story: <https://edster9.github.io/mirage64/>** (the blog, day by day: [blog/](blog/README.md); the
+lessons behind each step: [docs/lessons/](docs/lessons/))
+
 **A home-designed 8-bit computer:** a 6502 CPU, 64K of memory, its own video chip, Microsoft BASIC, built entirely as
 synthesizable Verilog, then run in a software "lab bench" (natively on Linux/WSL, and in the browser via WebAssembly)
 with the tools to look inside it while it runs. The same Verilog runs on a real FPGA board, a Sipeed Tang Primer 25K,
@@ -283,16 +286,41 @@ Mirage 64 stands on the work of others:
 - **GUI:** [Dear ImGui](https://github.com/ocornut/imgui) by Omar Cornut (MIT), [SDL2](https://libsdl.org) (zlib).
 - **Tools:** Verilator, Yosys (the live schematic), openFPGALoader, cc65, Emscripten; the board's bitstream: Gowin EDA
   (Education edition). Until Day 8 the board was built with nextpnr and Apicula.
+- **HDMI:** our own encoder (`boards/primer25k/hdmi*.v`), written to the HDMI 1.4 specification and checked against
+  [hdl-util/hdmi](https://github.com/hdl-util/hdmi) (MIT or Apache-2.0); no code copied.
 - **Inspiration:** the Commodore 64, the Commander X16 and its VERA video chip, Ben Eater's 6502 computer.
 
-## License
+## Author
+
+The Mirage 64 is built by **Ed Sahakian** ([edster9 on GitHub](https://github.com/edster9),
+<ed.sahakian@gmail.com>), together with Claude (Anthropic's AI, through Claude Code): the blog tells how. Its big
+sibling, the 32-bit [Mirage 2000](https://github.com/edster9/mirage2000) ([its story](https://edster9.github.io/mirage2000/)),
+asks the same "what if" of the Amiga.
+
+Questions, ideas, a game you made for it, a bug you found: write to me, or
+[open an issue](https://github.com/edster9/mirage64/issues).
+
+## Licence
 
 The Mirage 64 is free and open: share it, learn from it, build on it.
 
-- **Code, hardware design, tools** (everything we wrote): the **MIT license** ([`LICENSE`](LICENSE)).
+- **Code, hardware design, tools** (everything we wrote): the **MIT licence** ([`LICENSE`](LICENSE)),
+  Copyright (c) 2026 Ed Sahakian (edster9) and the Mirage 64 contributors.
 - **The blog** (`blog/`: text and pictures): **CC BY 4.0** ([`blog/LICENSE.md`](blog/LICENSE.md)).
-- **Third-party parts** keep their own licenses, all of which allow this (see Credits above): the 6502 core
-  (Arlet Ottens: free to use with its notice kept), nandland's UART (MIT, `rtl/uart/LICENSE`), Microsoft BASIC
-  (msbasic: BSD 2-clause; Microsoft's 6502 BASIC: MIT), Zork I-III (MIT), usb_hid_host (Apache-2.0), the u_vga16
-  font (MIT-style), Dear ImGui (MIT), SDL2 (zlib). The 6502 functional tests (GPL-3.0) are a submodule used only
-  for testing; nothing of them is built into the Mirage 64.
+- **Third-party parts** keep their own licences; each one's licence text travels with it:
+
+| Part | Where | Licence | Its licence text |
+|---|---|---|---|
+| 6502 CPU core, Arlet Ottens | `rtl/cpu/` (unmodified) | free to use, keeping its notice | the header of [`rtl/cpu/cpu.v`](rtl/cpu/cpu.v) |
+| UART, nandland (Russell Merrick) | `rtl/uart/` (unmodified) | MIT | [`rtl/uart/LICENSE`](rtl/uart/LICENSE) |
+| Microsoft BASIC for 6502, reconstructed by Michael Steil (mist64/msbasic) | `third_party/msbasic` (submodule) + our patch `sw/basic/mirage.patch` | BSD 2-clause (its README); Microsoft's own 6502 BASIC source: MIT (2025) | in the msbasic repository |
+| Zork I, II, III story files, Infocom / Microsoft | `third_party/zork/` (unchanged) | MIT (2025) | [`third_party/zork/LICENSE-zork1`](third_party/zork/LICENSE-zork1) (2, 3 the same) |
+| usb_hid_host, nand2mario | `third_party/usb_hid_host/` (unmodified) | Apache-2.0 | [`third_party/usb_hid_host/LICENSE`](third_party/usb_hid_host/LICENSE) |
+| u_vga16 font, Dmitry Bolkhovityanov | `third_party/fonts/u_vga16/` | MIT-style | [`third_party/fonts/u_vga16/LICENSE.txt`](third_party/fonts/u_vga16/LICENSE.txt) |
+| Dear ImGui, Omar Cornut | `third_party/imgui` (submodule) | MIT | in the imgui repository |
+| SDL2 | the system's library (not in this repository) | zlib | |
+| 6502 functional tests, Klaus Dormann | `third_party/6502_tests` (submodule; for testing only, nothing of it is built into the Mirage 64) | GPL-3.0 | in its repository |
+
+The tunes and games in this repository are our own. Two kinds of files the Mirage 64 can use are not in it, and
+never were: the classic C64 tunes SIDPLAY plays (from the High Voltage SID Collection), and the speech samples we
+made with a PC's text-to-speech voice. You copy files like those onto the card yourself.

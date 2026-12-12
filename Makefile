@@ -23,6 +23,8 @@
 #   make schematic MODULE=sysctl   draw a module's circuit (build/schematics/*.svg)
 #   make lint         strict Verilog check with Verilator (-Wall)
 #   make board        the real board's bitstream, by Gowin's tools (then make prog / make flash)
+#   make site         the website (the blog, the lessons, the project pages) -> build/site
+#   make site-serve   ... and look at it on http://localhost:8000/
 #   make clean        delete everything generated (the build/ folder)
 #
 # The pipeline:
@@ -181,7 +183,7 @@ VERILATOR_FLAGS = --cc --exe --build -j 0 $(VERILATOR_OPTS) $(ROM_PARAMS) $(FEAT
                    --Mdir $(NATIVE) -o $(EXE) \
                    -CFLAGS "$(SIM_OPT) $(NATIVE_PGO) $(FEATURE_DEFS) -std=c++17 -I$(COMMON) -I$(GEN) -I$(IMGUI) -I$(IMGUI)/backends $(SDL_CFLAGS)" \
                    -LDFLAGS "$(SIM_OPT) $(SIM_LD) $(NATIVE_PGO) $(SDL_LIBS) -pthread"
-.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-chase test-starlane test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-sound4 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run board-link test-web wave schematic lint clean shell check-env check-emcc
+.PHONY: FORCE all rom examples m64 sim run speed prof bench prof6502 screenshots web web-bench serve dist test test-cpu test-serial test-video test-keyboard test-schematic test-programs test-sd test-link test-sound test-irq test-pad test-game test-chase test-starlane test-full test-zork test-zork-full test-zork1 test-zork2 test-zork3 test-serial1 test-serial2 test-serial3 test-serial4 test-serial5 test-video-plain test-video-stress test-sound1 test-sound2 test-sound3 test-sound4 test-blit1 test-blit2 test-blit3 test-blit4 test-blit5 test-sdram test-sdram16 test-board-sys test-hdmi test-hdmi-sound test-engine test-math test-blit zref board prog flash term board-run board-link test-web wave schematic lint clean shell site site-serve check-env check-emcc
 
 all: sim
 
@@ -936,6 +938,20 @@ clean:
 shell: check-env
 	@echo "Toolchains loaded (verilator, ca65, em++). Type exit to leave this shell."
 	@MIRAGE_ENV=1 exec $${SHELL:-bash} -i
+
+# ------------------------------------------------------------------ the website ----
+# The blog, the lessons and the project pages as a static site (site/build.py), the same
+# one GitHub Pages publishes on every push to main (.github/workflows/pages.yml).
+# (The first Python that has the markdown library: the toolchains' PATH may put another one
+# first, and $(shell) and the recipes may see different PATHs: so /usr/bin/python3 is tried first.)
+SITE_PY = $(firstword $(foreach p,/usr/bin/python3 python3,$(shell $(p) -c "import markdown" 2>/dev/null && echo $(p))))
+site:
+	@test -n "$(SITE_PY)" || { \
+	  echo "site/build.py needs Python's markdown library: sudo apt-get install -y python3-markdown"; exit 1; }
+	$(SITE_PY) site/build.py $(BUILD)/site
+site-serve: site
+	@echo "The site: http://localhost:8000/ (Ctrl-C to stop)"
+	cd $(BUILD)/site && $(SITE_PY) -m http.server 8000
 
 # Friendly errors if the toolchains aren't loaded in this shell.
 check-env:
