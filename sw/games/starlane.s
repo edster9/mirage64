@@ -187,24 +187,29 @@ pkz     = $B9
 ai_s    = $BB                   ; (2 each) where you are, seen from a pirate
 ai_r    = $BD
 ai_n    = $BF
-; the object being worked on: its place and arrows (27 bytes, copied in and out)
+; the object being worked on: its place and arrows (30 bytes, copied in and out)
+; A coordinate: a fraction (1/256 of a unit: what the turning steps leave over, so a
+; turn can't creep things nearer or farther), then 24 bits of whole units.
 W       = $C1
-wx      = $C1                   ; (3 each: low, high, top) its place
-wy      = $C4
-wz      = $C7
-wsx     = $CA                   ; (2 each) SIDE
-wsy     = $CC
-wsz     = $CE
-wrx     = $D0                   ; ROOF
-wry     = $D2
-wrz     = $D4
-wnx     = $D6                   ; NOSE
-wny     = $D8
-wnz     = $DA
-WSIZE   = 27
-spd     = $DC                   ; the object's speed (units a frame)
-fire_on = $DD                   ; (a pirate's shot this frame: its index + 1)
-gm_tmp  = $DE
+wxf     = $C1                   ; x: the fraction ...
+wx      = $C2                   ; ... (3: low, high, top) the whole units
+wyf     = $C5
+wy      = $C6
+wzf     = $C9
+wz      = $CA
+wsx     = $CD                   ; (2 each) SIDE
+wsy     = $CF
+wsz     = $D1
+wrx     = $D3                   ; ROOF
+wry     = $D5
+wrz     = $D7
+wnx     = $D9                   ; NOSE
+wny     = $DB
+wnz     = $DD
+WSIZE   = 30
+d24f    = $DF                   ; mul24's answer: the fraction
+fire_on = $8750                 ; (a pirate's shot this frame: its index + 1)
+gm_tmp  = $8751
 pnum    = $9C                   ; the pad we listen to: 0 or 1
 pboff   = $9D                   ; (x 2: its buttons)
 psoff   = $9E                   ; (x 4: its sticks)
@@ -223,23 +228,23 @@ SXH     = $78E0
 SYL     = $7900
 SYH     = $7920
 PV      = $7940                 ; (9) a face's corners, as a closed ring
-OBJW    = $7A00                 ; the objects' places and arrows: 27 lists of MAXOBJ
-O_TYPE  = $7BB0
-O_SHAPE = $7BC0
-O_SPD   = $7BD0
-O_HP    = $7BE0
-O_AI    = $7BF0                 ; a pirate: 0 attack, else frames left breaking away
-O_TMR   = $7C00
-O_FIRE  = $7C10                 ; frames till its next shot
-O_ROLL  = $7C20                 ; its own turn rates
-O_PITCH = $7C30
-O_ORD   = $7C40                 ; the drawing order
-O_KEYL  = $7C50                 ; its depth (to draw far ones first)
-O_KEYH  = $7C60
-O_CON   = $7C70                 ; 1: its middle is on the screen (for its laser)
-O_CXL   = $7C80
-O_CXH   = $7C90
-O_CY    = $7CA0
+OBJW    = $7A00                 ; the objects' places and arrows: 30 lists of MAXOBJ
+O_TYPE  = $7BE0
+O_SHAPE = $7BF0
+O_SPD   = $7C00
+O_HP    = $7C10
+O_AI    = $7C20                 ; a pirate: 0 attack, else frames left breaking away
+O_TMR   = $7C30
+O_FIRE  = $7C40                 ; frames till its next shot
+O_ROLL  = $7C50                 ; its own turn rates
+O_PITCH = $7C60
+O_ORD   = $7C70                 ; the drawing order
+O_KEYL  = $7C80                 ; its depth (to draw far ones first)
+O_KEYH  = $7C90
+O_CON   = $7CA0                 ; 1: its middle is on the screen (for its laser)
+O_CXL   = $7CB0
+O_CXH   = $7CC0
+O_CY    = $7CD0
 P_XL    = $7D00                 ; particles: dust (kind 1), debris (2)
 P_XH    = $7D40
 P_YL    = $7D80
@@ -299,7 +304,14 @@ start:  cld
         jsr title_start
 
 frame:  jsr read_input
-        jsr flight
+        lda state               ; docking, docked, launching: their own frame
+        cmp #S_DOCKING
+        bcc @world
+        jsr dock_frame
+        jsr msg_tick
+        jsr blt_wait
+        jmp @end
+@world: jsr flight
         jsr clear_view          ; the blitter wipes the hidden picture ...
         jsr turn_misc           ; ... while we move the world
         jsr update_objects
@@ -313,7 +325,7 @@ frame:  jsr read_input
         jsr draw_lasers
         jsr blt_wait
         jsr cockpit
-        jsr sound_frame
+@end:   jsr sound_frame
         jsr flip
         lda quit
         bne leave
@@ -451,6 +463,7 @@ read_input:
         sta yaw_in
         sta thr_in
         sta tmp                 ; buttons
+        sta tmp4                ; (more buttons: btn2)
         lda PAD_STATUS          ; which pad: pad 1 if it answers, else pad 2
         lsr
         bcs @p1
@@ -541,7 +554,19 @@ read_input:
         ora tmp
         sta tmp
 :       ldy pboff
-        lda PAD1,y
+        lda PAD1H,y
+        and #$80                ; SQUARE: sell
+        beq :+
+        lda #1
+        ora tmp4
+        sta tmp4
+:       lda PAD1H,y
+        and #$20                ; CIRCLE: the docking computer
+        beq :+
+        lda #2
+        ora tmp4
+        sta tmp4
+:       lda PAD1,y
         and #$01                ; SELECT: quit
         beq @keys
         lda #8
@@ -554,6 +579,8 @@ read_input:
         beq @kn
         lda key_var,x
         beq @kb
+        cmp #1
+        beq @k2
         tay                     ; a rate: (variable, value)
         lda key_val,x
         sta 0,y
@@ -561,28 +588,64 @@ read_input:
 @kb:    lda key_val,x           ; a button
         ora tmp
         sta tmp
+        jmp @kn
+@k2:    lda key_val,x           ; a button of btn2
+        ora tmp4
+        sta tmp4
 @kn:    dex
         bpl @k
 @drain: lda KBD_STATUS          ; (the key events themselves: not needed)
         bpl @b
         sta KBD_EVENT
         jmp @drain
-@b:     lda tmp
+@b:     lda pitch_in            ; the directions (menus): from the stick, d-pad or arrows
+        cmp #$80
+        bcc :+
+        cmp #<-20
+        bcs @dl
+        lda #$10                ; up
+        bne @dor
+:       cmp #21
+        bcc @dl
+        lda #$20                ; down
+@dor:   ora tmp
+        sta tmp
+@dl:    lda roll_in
+        cmp #$80
+        bcc :+
+        cmp #<-20
+        bcs @dd
+        lda #$40                ; left
+        bne @dor2
+:       cmp #21
+        bcc @dd
+        lda #$80                ; right
+@dor2:  ora tmp
+        sta tmp
+@dd:    lda tmp
         sta btn
         eor btn_old
         and btn
         sta btn_new
         lda btn
         sta btn_old
+        lda tmp4
+        sta btn2
+        eor btn2_old
+        and btn2
+        sta btn2_new
+        lda btn2
+        sta btn2_old
         rts
 ; USB key numbers: byte = n / 8, bit = n % 8. Arrows (up: nose down), W S, A D, Space,
 ; N, Enter, Esc, Q
-KEYN = 13
-key_byte: .byte 82/8, 81/8, 80/8, 79/8, 26/8, 22/8, 4/8, 7/8, 44/8, 17/8, 40/8, 41/8, 20/8
+; (and Backspace: sell, C: the docking computer)
+KEYN = 15
+key_byte: .byte 82/8, 81/8, 80/8, 79/8, 26/8, 22/8, 4/8, 7/8, 44/8, 17/8, 40/8, 41/8, 20/8, 42/8, 6/8
 key_bit:  .byte 1<<(82&7), 1<<(81&7), 1<<(80&7), 1<<(79&7), 1<<(26&7), 1<<(22&7), 1<<(4&7), 1<<(7&7)
-          .byte 1<<(44&7), 1<<(17&7), 1<<(40&7), 1<<(41&7), 1<<(20&7)
-key_var:  .byte pitch_in, pitch_in, roll_in, roll_in, thr_in, thr_in, yaw_in, yaw_in, 0, 0, 0, 0, 0
-key_val:  .byte <-40, 40, <-40, 40, 40, <-40, <-24, 24, 1, 2, 4, 8, 8
+          .byte 1<<(44&7), 1<<(17&7), 1<<(40&7), 1<<(41&7), 1<<(20&7), 1<<(42&7), 1<<(6&7)
+key_var:  .byte pitch_in, pitch_in, roll_in, roll_in, thr_in, thr_in, yaw_in, yaw_in, 0, 0, 0, 0, 0, 1, 1
+key_val:  .byte <-40, 40, <-40, 40, 40, <-40, <-24, 24, 1, 2, 4, 8, 8, 1, 2
 
 ; ============================================================================
 ; Flight: your turn rates and your velocity -> this frame's angles and move
@@ -610,7 +673,8 @@ flight: lda state
         lda #1
         sta pitch_in
         jmp @mv
-@play:  lda btn_new             ; flight assist on / off
+@play:  jsr autopilot            ; (the docking computer may take the controls)
+        lda btn_new             ; flight assist on / off
         and #2
         beq @thr
         lda newton
@@ -845,7 +909,8 @@ rot16:  lda 0,y
         sta MATH_B_LO
         lda 1,y
         sta MATH_B_HI           ; go: q x ang
-        clc
+        lda MATH_R1             ; (rounded, not cut: the half left over goes into the carry;
+        asl                     ;  cutting pulled everything a little nearer at every turn)
         lda 0,x
         adc MATH_R2             ; (>> 16: the top two bytes)
         sta 0,x
@@ -856,7 +921,9 @@ rot16:  lda 0,y
         sta MATH_B_LO
         lda 1,x
         sta MATH_B_HI           ; go: p (new) x ang
-        sec
+        lda MATH_R1             ; (rounded: a borrow when the half left over is NOT there)
+        eor #$80
+        asl
         lda 0,y
         sbc MATH_R2
         sta 0,y
@@ -865,15 +932,20 @@ rot16:  lda 0,y
         sta 1,y
         rts
 
-; 24-bit p (at X) and q (at Y)
+; 24-bit p (at X, its fraction just below it) and q (at Y, the same): kept to 1/256
 rot24:  lda 0,y
         sta m24
         lda 1,y
         sta m24+1
         lda 2,y
         sta m24+2
-        jsr mul24
+        jsr mul24               ; d = q x ang (24.8)
+        dex                     ; p += d (from its fraction up)
         clc
+        lda 0,x
+        adc d24f
+        sta 0,x
+        inx
         lda 0,x
         adc d24
         sta 0,x
@@ -888,8 +960,13 @@ rot24:  lda 0,y
         sta m24
         lda 1,x
         sta m24+1
-        jsr mul24
+        jsr mul24               ; d = p (new) x ang
+        dey                     ; q -= d
         sec
+        lda 0,y
+        sbc d24f
+        sta 0,y
+        iny
         lda 0,y
         sbc d24
         sta 0,y
@@ -901,11 +978,14 @@ rot24:  lda 0,y
         sta 2,y
         rts
 
-; d24 = (m24 x ang) >> 16: (top 16 bits x ang) >> 8 + (low byte x ang) >> 16
+; d24.d24f = (m24 x ang) >> 16, with 8 bits of fraction:
+; (top 16 bits x ang) >> 8 + (low byte x ang) >> 16
 mul24:  lda m24+1
         sta MATH_B_LO
         lda m24+2
         sta MATH_B_HI
+        lda MATH_R0
+        sta d24f
         lda MATH_R1
         sta d24
         lda MATH_R2
@@ -917,6 +997,9 @@ mul24:  lda m24+1
         lda #0
         sta MATH_B_HI
         clc
+        lda MATH_R1
+        adc d24f
+        sta d24f
         lda MATH_R2
         adc d24
         sta d24
@@ -1120,10 +1203,12 @@ update_objects:
         bne :+
         jmp @next
 :       jsr load_w
-        lda state
-        cmp #S_TITLE
-        beq @own
-        jsr turn_w
+        lda state               ; (the world turns and moves only while flying)
+        cmp #S_PLAY
+        beq :+
+        cmp #S_DEAD
+        bne @own
+:       jsr turn_w
         ldx #0                  ; we moved: everything moves the other way
         ldy #wx
         jsr sub_disp
@@ -1145,9 +1230,13 @@ update_objects:
         sta O_ROLL,x
         lda #0
         sta O_PITCH,x
-        jsr station_near
+        jsr station_logic
         jmp @mv
-@demo:  lda #3                  ; the title's ship shows itself off
+@demo:  cmp #T_CARGO
+        bne :+
+        jsr cargo_logic
+        jmp @mv
+:       lda #3                  ; the title's ship shows itself off
         sta O_ROLL,x
         lda #5
         sta O_PITCH,x
@@ -1257,11 +1346,8 @@ own_move:
         lda wnx+1,x
         sta MATH_B_HI
         stx tmp
-        txa                     ; (axis x 3: the place's bytes)
-        lsr
-        sta tmp2
+        txa                     ; (axis x 4: the place's bytes)
         asl
-        adc tmp2
         tay
         clc
         lda MATH_R2
@@ -1299,7 +1385,8 @@ near16: ldx #0
         inx
         inx
         inx
-        cpx #9
+        inx
+        cpx #12
         bne @a
         clc
         rts
@@ -1336,6 +1423,7 @@ pirate: ldx obj
         inx
         inx
         inx
+        inx
         iny
         iny
         cpy #6
@@ -1352,6 +1440,7 @@ pirate: ldx obj
         lda #0
         sbc wx+2,x
         sta u16+1,y
+        inx
         inx
         inx
         inx
@@ -1608,40 +1697,6 @@ scale_rate:
         sta MATH_B_HI           ; go
         lda MATH_R0
         rts
-
-; ---- The station: hit it and you bounce off ---------------------------------------
-station_near:
-        jsr near16
-        bcs @r
-        lda #wx
-@a:     sta tmp4                ; within 330 units on every axis?
-        tax
-        jsr abs16
-        cpx #>330
-        bcc @in
-        bne @r
-        cmp #<330
-        bcs @r
-@in:    lda tmp4
-        clc
-        adc #3
-        cmp #wx + 9
-        bne @a
-        lda state
-        cmp #S_PLAY
-        bne @r
-        ldx #vel                ; bounce: the velocity turned round, the engines off
-        jsr neg16
-        ldx #vel+2
-        jsr neg16
-        ldx #vel+4
-        jsr neg16
-        lda #0
-        sta thr
-        sta thr+1
-        lda #40
-        jmp damage
-@r:     rts
 
 ; ============================================================================
 ; Straighten an object's arrows (they drift a little with every turn): the nose
@@ -2312,9 +2367,9 @@ draw_objects:
         stx ndraw
 @l:     lda O_TYPE,x
         beq @nx
-        lda OBJW + 7 * MAXOBJ,x ; (wz+1, wz+2)
+        lda OBJW + (wz + 1 - W) * MAXOBJ,x ; (wz+1, wz+2)
         sta O_KEYL,x
-        lda OBJW + 8 * MAXOBJ,x
+        lda OBJW + (wz + 2 - W) * MAXOBJ,x
         sta O_KEYH,x
         ldy ndraw
         txa
@@ -2369,7 +2424,15 @@ draw_objects:
         sta obj
         jsr load_w
         jsr draw_obj
-        inc vi
+        ldx obj                 ; the station, while flying: its guide beam
+        lda O_TYPE,x
+        cmp #T_STATION
+        bne :+
+        lda state
+        cmp #S_PLAY
+        bne :+
+        jsr guide_beam
+:       inc vi
         jmp @d
 @r:     rts
 
@@ -3657,16 +3720,8 @@ game_logic:
         lda hitflash
         beq :+
         dec hitflash
-:       lda msg_t
-        beq @m
-        sec
-        sbc dt
-        bcs :+
-        lda #0
-:       sta msg_t
-        bne @m
-        jsr clear_msg
-@m:     lda state
+:       jsr msg_tick
+        lda state
         cmp #S_PLAY
         beq @play
         cmp #S_DEAD
@@ -3761,6 +3816,18 @@ game_logic:
         jmp spawn_wave
 @r:     rts
 
+msg_tick:
+        lda msg_t
+        beq @r
+        sec
+        sbc dt
+        bcs :+
+        lda #0
+:       sta msg_t
+        bne @r
+        jmp clear_msg
+@r:     rts
+
 ; the byte at zero page X -= dt, not below 0
 dec_dt: lda 0,x
         sec
@@ -3792,8 +3859,10 @@ shoot:  lda #8
 @o:     stx obj
         lda O_TYPE,x
         cmp #T_PIRATE
+        beq :+
+        cmp #T_CARGO
         bne @n
-        jsr load_w
+:       jsr load_w
         jsr near16
         bcs @n
         lda wz+1                ; in front, nearer than 6000
@@ -3831,7 +3900,14 @@ shoot:  lda #8
         bne @o
         ldx tmp3
         bmi @r
-        lda O_HP,x
+        lda O_TYPE,x            ; a canister: just gone
+        cmp #T_CARGO
+        bne :+
+        stx obj
+        jsr load_w
+        ldx obj
+        jmp wreck
+:       lda O_HP,x
         sec
         sbc #40
         sta O_HP,x
@@ -3872,7 +3948,9 @@ destroy:
         lda wz+1
         sta pkz+1
         jsr burst
-:       jmp sfx_boom
+:       jsr sfx_boom
+        ldx obj
+        jmp pirate_end
 
 ; ---- You are hit (A = how hard): the shield first, then the energy -----------------
 damage: ldx state
@@ -4066,6 +4144,7 @@ facing_us:
 
 ; ---- Start a game ---------------------------------------------------------------
 begin_game:
+        jsr new_commander
         jsr clear_world
         lda #0                  ; the station, ahead and a little to the right
         sta obj
@@ -4277,7 +4356,10 @@ lab_txt_h: .byte >t_spd, >t_thr, >t_las, >t_mode, >t_shd, >t_nrg, >t_kil, >t_wav
 ; every frame: the gauges, the counts, the scanner
 cockpit:
         lda state
-        cmp #S_TITLE
+        cmp #S_DOCKING
+        bcc :+
+        rts
+:       cmp #S_TITLE
         bne :+
         jmp hide_sprites
 :       ; speed: |forward velocity| (32 = full): x 1.5 steps
@@ -4478,18 +4560,18 @@ scanner:
         cmp #T_DEMO
         beq @hide
         ; the place / 256 (16 bits; only the low byte matters when it's in range)
-        lda OBJW + 1 * MAXOBJ,x ; x: wx+1, wx+2
-        ldy OBJW + 2 * MAXOBJ,x
+        lda OBJW + (wx + 1 - W) * MAXOBJ,x ; x: wx+1, wx+2
+        ldy OBJW + (wx + 2 - W) * MAXOBJ,x
         jsr in31
         bcs @hide
         sta u16
-        lda OBJW + 7 * MAXOBJ,x ; z
-        ldy OBJW + 8 * MAXOBJ,x
+        lda OBJW + (wz + 1 - W) * MAXOBJ,x ; z
+        ldy OBJW + (wz + 2 - W) * MAXOBJ,x
         jsr in31
         bcs @hide
         sta w16
-        lda OBJW + 4 * MAXOBJ,x ; y (up to +-63)
-        ldy OBJW + 5 * MAXOBJ,x
+        lda OBJW + (wy + 1 - W) * MAXOBJ,x ; y (up to +-63)
+        ldy OBJW + (wy + 2 - W) * MAXOBJ,x
         jsr in63
         bcs @hide
         sta v16
@@ -4544,11 +4626,14 @@ scanner:
         lda #$F1
 @hok:   sta tmp3                ; h
         ldx obj
-        ldy #3                  ; the color: pirates red, the station green
+        ldy #3                  ; the color: pirates red, the station green, cargo gold
         lda O_TYPE,x
         cmp #T_STATION
         bne :+
         ldy #4
+:       cmp #T_CARGO
+        bne :+
+        ldy #2 + HUE_GOLD
 :       sty tmp4
         ; the stalk
         lda tmp3
@@ -5300,4 +5385,5 @@ t_wave_d: .byte "0: PIRATES INBOUND", 0
 ; ============================================================================
 ; Data (sw/tools/make_starlane_data.py)
 ; ============================================================================
+.include "starlane/station.s"
 .include "starlane_data.inc"

@@ -105,6 +105,30 @@ def make_shape(name, points, hue, decals=(), engine=None, radius=None):
     return dict(name=name, verts=verts, faces=out_faces, radius=int(math.ceil(r)))
 
 
+def kestrel():
+    """Your ship: a broad, flat wedge with a raised cockpit and two engine pods
+    at the back. About 130 long."""
+    return [
+        (0, 2, 70),                         # nose
+        (22, 10, 20), (-22, 10, 20),        # cockpit, front
+        (16, 16, -16), (-16, 16, -16),      # cockpit, back
+        (64, -2, -40), (-64, -2, -40),      # wing tips
+        (40, 10, -58), (-40, 10, -58),      # engine pods, top
+        (40, -10, -58), (-40, -10, -58),    # engine pods, bottom
+        (18, -10, 30), (-18, -10, 30),      # belly, front
+    ]
+
+
+def canister():
+    """A cargo canister: a six-sided drum, 34 long."""
+    pts = []
+    for z in (17, -17):
+        for k in range(6):
+            a = math.radians(60 * k)
+            pts.append((13 * math.cos(a), 13 * math.sin(a), z))
+    return pts
+
+
 SLOT = [(-70, -28, 131), (70, -28, 131), (70, 28, 131), (-70, 28, 131)]   # (z: just in front)
 
 HUES = [                                    # ramps: palette entries 32 + 16 x hue + shade
@@ -124,6 +148,8 @@ SHAPES = [
     make_shape('jackal', jackal(), HUE['red'], engine=True),
     make_shape('manta', manta(), HUE['violet'], engine=True),
     make_shape('station', station(), HUE['steel'], decals=[(SLOT, -1)]),
+    make_shape('kestrel', kestrel(), HUE['blue'], engine=True),
+    make_shape('canister', canister(), HUE['gold']),
 ]
 SHAPE_ID = {s['name']: i for i, s in enumerate(SHAPES)}
 
@@ -258,6 +284,40 @@ def stick_curve():
     return out
 
 
+
+
+# ---------------------------------------------------------------- the market ----
+# Ten goods of our own. Prices in tenths of a credit (shown 12.5), kept as BCD
+# (the 6502's decimal mode adds and subtracts them digit by digit). For now one
+# station, an industrial one: four sets of prices, one picked at each docking.
+GOODS = [  # name, base price (tenths), how much an industrial economy changes it (-: cheaper)
+    ('FOOD', 52, 0.35), ('WATER', 31, 0.25), ('MEDICINE', 186, 0.10), ('ORE', 70, -0.30),
+    ('ALLOYS', 118, -0.25), ('MACHINERY', 290, -0.20), ('CIRCUITS', 462, -0.15),
+    ('LUXURIES', 705, 0.10), ('CRYSTALS', 538, 0.05), ('RELICS', 1240, 0.0),
+]
+EQUIP = [('FUEL SCOOP', 2000), ('DOCKING COMPUTER', 5000)]       # tenths
+BOUNTY = {'jackal': 250, 'manta': 500}                            # tenths
+
+
+def bcd(v, nbytes=2):
+    out = []
+    for _ in range(nbytes):
+        out.append((v % 10) | ((v // 10) % 10) << 4)
+        v //= 100
+    return out
+
+
+def price_sets():
+    import random
+    rng = random.Random(7)
+    sets = []
+    for k in range(4):
+        row = []
+        for name, base, ind in GOODS:
+            p = base * (1 + ind) * (1 + rng.uniform(-0.08, 0.08))
+            row.append(max(1, int(round(p))))
+        sets.append(row)
+    return sets
 
 # ---------------------------------------------------------------- the title theme ----
 # Our own tune (A minor, about 128 beats a minute): a sixteenth note = TICK frames.
@@ -403,6 +463,22 @@ def main():
     out.append(f'SPRBYTES = {len(allb)}')
     out += rows('SPRDATA', allb)
     out += rows('STICK', stick_curve())
+    out.append(f'NGOODS = {len(GOODS)}')
+    for i, (name, _, _) in enumerate(GOODS):
+        out.append(f'g_name{i}: .byte "{name}", 0')
+    out.append('GOOD_L: .byte ' + ', '.join(f'<g_name{i}' for i in range(len(GOODS))))
+    out.append('GOOD_H: .byte ' + ', '.join(f'>g_name{i}' for i in range(len(GOODS))))
+    ps = price_sets()
+    out += rows('PRICE_L', [bcd(p)[0] for row in ps for p in row])    # set k: entries k x NGOODS ..
+    out += rows('PRICE_H', [bcd(p)[1] for row in ps for p in row])
+    out.append(f'NEQUIP = {len(EQUIP)}')
+    for i, (name, _) in enumerate(EQUIP):
+        out.append(f'e_name{i}: .byte "{name}", 0')
+    out.append('EQUIP_NL: .byte ' + ', '.join(f'<e_name{i}' for i in range(len(EQUIP))))
+    out.append('EQUIP_NH: .byte ' + ', '.join(f'>e_name{i}' for i in range(len(EQUIP))))
+    out += rows('EQUIP_PL', [bcd(p)[0] for _, p in EQUIP]) + rows('EQUIP_PH', [bcd(p)[1] for _, p in EQUIP])
+    out += rows('BOUNTY_L', [bcd(BOUNTY.get(sh['name'], 0))[0] for sh in SHAPES])
+    out += rows('BOUNTY_H', [bcd(BOUNTY.get(sh['name'], 0))[1] for sh in SHAPES])
     out.append(f'TICK = {TICK}')
     out += rows('FREQ_L', [sid_freq(n) & 255 for n in range(96)])
     out += rows('FREQ_H', [sid_freq(n) >> 8 for n in range(96)])

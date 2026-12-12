@@ -43,7 +43,7 @@ On the SD card (in the lab bench, the browser and on the board):
 | --- | --- |
 | `RUN "GAMES/PATROL"` | **MIRAGE PATROL**: an original side-scrolling shooter: layers, sprites, raster splits, SID music, gamepads |
 | `RUN "GBASIC"`, then `RUN "ROCKRAIN"` | **ROCK RAIN**: a 60 fps arcade game written in plain BASIC (about 50 lines), with the graphics BASIC's sprites, collisions, joystick and sound |
-| `RUN "GAMES/STARLANE"` | **STARLANE** (milestone 1 of our flagship): an Elite-style space game in solid 3D: fly with the analog sticks (or the keyboard), flight assist or Newtonian, a cockpit with a 3D scanner, pirate waves near a station, lasers, an original title theme |
+| `RUN "GAMES/STARLANE"` | **STARLANE** (milestones 1-2 of our flagship): an Elite-style space game in solid 3D: fly with the analog sticks (or the keyboard), flight assist or Newtonian, a cockpit with a 3D scanner, pirate waves, lasers; dock at a spinning station (by hand or with a docking computer), trade 10 goods, scoop cargo, buy equipment; an original title theme |
 | `RUN "GAMES/CHASE"` | **CIRCUIT CHASE**: our own maze chase: BLIP, a spark on a circuit board, against four glitches with their own ways of hunting (arrows/WASD/pad; it talks if `CHASE/READY.SMP` and `CHASE/OVER.SMP` are on the card) |
 | `RUN "ZORK"` | **Zork I, II, III** on our own Z-machine |
 | `RUN "DEMOS/SPIN3D"` | **SPIN3D**: a 3D benchmark: wireframe and solid cubes, solids and spaceships, measured as they spin (an Elite-style scene at 60 fps) |

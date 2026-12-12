@@ -764,7 +764,7 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   neighbour's code); `GO` is no name for a variable in Microsoft BASIC (it starts GOTO); BASIC lines over ~70
   characters are cut off.
 
-### STARLANE, the flagship: designed (Day 9); milestone 1 (flight + combat) ✔️ on the board (Day 10)
+### STARLANE, the flagship: designed (Day 9); milestones 1 (flight + combat) ✔️ on the board and 2 (docking, the station, the market) ✔️ in the simulator (Day 10)
 - Agreed with the user: our own space trading and combat game in the genre (trade, upgrade, dogfights, pirates,
   docking), working title STARLANE. Ours: solid shaded 3D (SPIN3DB) and textured planets (landing: maybe later), a
   docking tube with a guide beam (an auto-dock computer to buy), talking stations and ship computer (SAMPLE), a
@@ -793,7 +793,21 @@ pins; serial BREAK reset doesn't pass the dock's USB bridge; the hardware debug 
   backwards: backing away from the station); engines with inertia in assist mode (the speed follows the throttle
   at 1/8 unit a frame a frame: about 4 seconds to full speed and back; sideways drift fades at 1/32 a frame).
 - Not yet: a ship nearer than its own size (a corner behind the eye) is left out rather than cut at the near plane;
-  touching the station bounces you off (docking: milestone 2).
+  touching the station bounces you off (docking: milestone 2, below).
+- **Milestone 2, docking and the station: built Day 10 (2026-12-11), in the simulator** (`sw/games/starlane/station.s`).
+  Decided with the user: docking by skill with help (a guide beam; tolerances fair; a docking computer to buy);
+  scoopable cargo canisters (a fuel scoop to buy); the station's screens as text menus over live 3D (your ship, the
+  KESTREL, turning in the hangar). Docking: where you are in the station's own frame (the drawing's "eye"); inside
+  the drum you came through the slot (|s| < 64, |r| < 24, wings within ~33 degrees of the slot, facing it within
+  ~37, slower than 12) or you hit the hull (damage, bounced back). The tube: rectangles rushing past (LINE jobs).
+  HAVEN STATION: MARKET (10 goods of our own, prices in BCD tenths of a credit, 4 price sets, random stock), EQUIPMENT
+  (fuel scoop 200.0, docking computer 500.0), STATUS, LAUNCH; credits 100.0 to start; bounties 25.0 / 50.0; half of
+  the pirates leave a canister. The docking computer: three phases (to a point 1200 out on the axis; stop and turn
+  to face the slot, rolling to match the spin; straight in at 6), the velocity following its throttle exactly.
+- **A bug found by the docking computer:** turning crept everything nearer. Each small rotation step (p += q x a)
+  kept whole units only; turning slowly moves a point 1-2 units a frame, so the cut-off fraction added up (a station
+  2.5% nearer after 5 s of turning; in its own frame, the axis seemed to swing 2 degrees a second). Places now keep a
+  fraction byte (1/256 of a unit) per coordinate (the work area 27 -> 30 bytes) that the turning steps carry.
 - **The analog sticks (done Day 9, the board still to try):** `rtl/io/gamepad.v` now asks 9 bytes an exchange and
   switches DualShock pads to analog mode by itself (config mode, analog + lock, back: the PlayStation's own
   commands), again about once a second while a pad answers as digital. $D708-$D70F: both pads' sticks (right X/Y,

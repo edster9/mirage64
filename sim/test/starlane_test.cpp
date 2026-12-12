@@ -9,6 +9,7 @@
 // ============================================================================
 #include <cstdio>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -37,10 +38,15 @@ static std::vector<uint8_t> ReadFile(const char* path) {
 enum : uint16_t {
     kState = 0x1D, kNewton = 0x3A, kShield = 0x3B, kEnergy = 0x3C, kKills = 0x40, kWave = 0x42, kLive = 0x43,
     kVel = 0x2E, kThr = 0x2C, kDt = 0x19, kFrames = 0x4F,
-    kObjW = 0x7A00, kType = 0x7BB0, kShape = 0x7BC0, kHp = 0x7BE0, kAi = 0x7BF0, kFire = 0x7C10,
+    kObjW = 0x7A00, kType = 0x7BE0, kShape = 0x7BF0, kSpd = 0x7C00, kHp = 0x7C10, kAi = 0x7C20, kTmr = 0x7C30,
+    kFire = 0x7C40,
 };
-enum { S_TITLE, S_PLAY, S_DEAD };
-enum { T_NONE, T_STATION, T_PIRATE, T_DEMO };
+enum { S_TITLE, S_PLAY, S_DEAD, S_DOCKING, S_STATION, S_LAUNCH };
+enum { T_NONE, T_STATION, T_PIRATE, T_DEMO, T_CARGO };
+enum { SH_JACKAL, SH_MANTA, SH_STATION, SH_KESTREL, SH_CANISTER };
+// milestone 2 (sw/games/starlane/station.s)
+enum : uint16_t { kCredits = 0x8720, kCargo = 0x8724, kStock = 0x872E, kScoop = 0x8739, kDockC = 0x873A,
+                  kPage = 0x873C, kAuto = 0x873E, kStimer = 0x1E };
 constexpr int kMaxObj = 16;
 
 int main() {
@@ -83,11 +89,12 @@ int main() {
     // an object's coordinate (24 bits, signed): axis 0 x, 1 y, 2 z
     auto coord = [&](int obj, int axis) {
         int v = 0;
-        for (int b = 2; b >= 0; --b) v = v << 8 | m.Peek(kObjW + (axis * 3 + b) * kMaxObj + obj);
+        for (int b = 2; b >= 0; --b) v = v << 8 | m.Peek(kObjW + (axis * 4 + 1 + b) * kMaxObj + obj);
         return v & 0x800000 ? v - 0x1000000 : v;
     };
     auto set_coord = [&](int obj, int axis, int v) {
-        for (int b = 0; b < 3; ++b) m.Poke(kObjW + (axis * 3 + b) * kMaxObj + obj, uint8_t(v >> (8 * b)));
+        m.Poke(kObjW + (axis * 4) * kMaxObj + obj, 0);                     // (the fraction)
+        for (int b = 0; b < 3; ++b) m.Poke(kObjW + (axis * 4 + 1 + b) * kMaxObj + obj, uint8_t(v >> (8 * b)));
     };
     auto pirates = [&] {
         int n = 0;
@@ -96,6 +103,66 @@ int main() {
     };
     auto bcd = [](int lo, int hi) { return (hi >> 4) * 1000 + (hi & 15) * 100 + (lo >> 4) * 10 + (lo & 15); };
 
+    auto clear_pirates = [&] {
+        for (int i = 1; i < kMaxObj; ++i) m.Poke(kType + i, T_NONE);
+        m.Poke(kLive, 0);
+        m.Poke(kStimer, 250);                            // (no new wave for a while)
+    };
+    auto set_arrows = [&](int obj, const int a[9]) {
+        for (int k = 0; k < 9; ++k) {
+            m.Poke(kObjW + (12 + 2 * k) * kMaxObj + obj, uint8_t(a[k]));
+            m.Poke(kObjW + (13 + 2 * k) * kMaxObj + obj, uint8_t(a[k] >> 8));
+        }
+    };
+    // the station at (x, y, z), its slot facing us, turned by th round the line of sight
+    auto place_station = [&](int x, int y, int z, double th) {
+        const int c = int(16384 * std::cos(th)), sn = int(16384 * std::sin(th));
+        const int a[9] = {-c, sn, 0, sn, c, 0, 0, 0, -16384};   // side, roof, nose
+        set_coord(0, 0, x);
+        set_coord(0, 1, y);
+        set_coord(0, 2, z);
+        set_arrows(0, a);
+    };
+    auto set_speed = [&](int v) {                        // 8.8, along the nose, assisted
+        for (int i = 0; i < 6; ++i) m.Poke(kVel + i, 0);
+        m.Poke(kVel + 4, uint8_t(v));
+        m.Poke(kVel + 5, uint8_t(v >> 8));
+        m.Poke(kThr, uint8_t(v));
+        m.Poke(kThr + 1, uint8_t(v >> 8));
+    };
+    auto press2 = [&](int bit) {                         // a button on pad 2
+        m.Pads().buttons[1] = uint16_t(1 << bit);
+        m.Run(60 * kMs);
+        m.Pads().buttons[1] = 0;
+        m.Run(60 * kMs);
+    };
+    // The docking computer: off to the side and turned away; it flies us in
+    auto dock_computer = [&] {
+        clear_pirates();
+        m.Poke(kDockC, 1);
+        place_station(1200, 500, 4000, 0.5);
+        set_speed(0x0400);
+        press2(13);                                          // CIRCLE: the docking computer
+        Check(m.Peek(kAuto) == 1, "CIRCLE: the docking computer on");
+        bool in = false;
+        for (int t = 0; t < 300 && !in; ++t) {               // (up to 30 s)
+            m.Run(100 * kMs);
+            if (m.Peek(kLive)) clear_pirates();
+            in = m.Peek(kState) == S_DOCKING || m.Peek(kState) == S_STATION;
+            if (t % 50 == 49 || (m.Peek(kAuto) == 0 && t % 10 == 0))
+                std::printf("    (%d s: on %d, phase %d, station %d %d %d; slot frame s %d r %d n %d)\n", (t + 1) / 10,
+                            m.Peek(kAuto), m.Peek(0x873F), coord(0, 0), coord(0, 1), coord(0, 2),
+                            int16_t(m.Peek(0x8741) | m.Peek(0x8742) << 8), int16_t(m.Peek(0x8743) | m.Peek(0x8744) << 8),
+                            int16_t(m.Peek(0x8745) | m.Peek(0x8746) << 8));
+            if (t % 50 == 49)
+                std::printf("      side %d %d %d  roll_in %d yaw_in %d pitch_in %d\n",
+                            int16_t(m.Peek(kObjW + 12 * kMaxObj) | m.Peek(kObjW + 13 * kMaxObj) << 8),
+                            int16_t(m.Peek(kObjW + 14 * kMaxObj) | m.Peek(kObjW + 15 * kMaxObj) << 8),
+                            int16_t(m.Peek(kObjW + 16 * kMaxObj) | m.Peek(kObjW + 17 * kMaxObj) << 8),
+                            int8_t(m.Peek(0x28)), int8_t(m.Peek(0x2A)), int8_t(m.Peek(0x29)));
+        }
+        Check(in, "... and docks us");
+    };
     std::printf("STARLANE\n");
     m.Serial().Send("RUN \"GAMES/STARLANE\"\r");
     const bool title = run_until(5000, [&] {
@@ -120,6 +187,26 @@ int main() {
     key(0x28, 60);                                       // Enter
     Check(run_until(500, [&] { return m.Peek(kState) == S_PLAY; }) && m.Peek(0x8710) == 0,
           "Enter: we fly (the music stops)");
+    if (std::getenv("STARLANE_DOCKONLY")) {              // (quick: just the docking computer)
+        m.Run(300 * kMs);
+        m.Pads().connected[0] = false;
+        dock_computer();
+        Check(run_until(3000, [&] { return m.Peek(kState) == S_STATION; }), "docked");
+        key(0x29, 60);
+        Check(run_until(500, [&] { return m.Peek(kState) == S_TITLE; }), "ESC at the station: the title");
+        key(0x28, 60);
+        Check(run_until(500, [&] { return m.Peek(kState) == S_PLAY; }), "Enter: a game");
+        key(0x29, 60);
+        Check(run_until(500, [&] { return m.Peek(kState) == S_TITLE; }), "ESC: the title");
+        m.Run(300 * kMs);
+        shot("end-title");
+        key(0x29, 60);
+        Check(run_until(3000, [&] { return m.Serial().TakeReceived().find("READY.") != std::string::npos; }),
+              "ESC on the title: BASIC");
+        std::printf("    (state %d, quit %d, PC $%04X)\n", m.Peek(kState), m.Peek(0x53), m.InstrPc());
+        std::printf(g_failures ? "STARLANE: %d FAILED\n" : "STARLANE: all passed\n", g_failures);
+        return g_failures ? 1 : 0;
+    }
     Check(m.Peek(kType) == T_STATION && coord(0, 2) > 3000 && m.Peek(kShield) == 255 && m.Peek(kEnergy) == 255 &&
               m.Peek(kNewton) == 0,
           "the station ahead (z " + std::to_string(coord(0, 2)) + "), shields and energy full, assist on");
@@ -180,6 +267,13 @@ int main() {
     Check(p >= 0 && m.Peek(kType + p) == T_NONE && bcd(m.Peek(kKills), m.Peek(kKills + 1)) == 1 &&
               m.Peek(kLive) == 1,
           "R1 fires: the pirate in the crosshair is destroyed (1 kill, 1 left)");
+    auto credits = [&] {                                 // BCD tenths -> tenths
+        int v = 0;
+        for (int b = 3; b >= 0; --b) { const int x = m.Peek(kCredits + b); v = v * 100 + (x >> 4) * 10 + (x & 15); }
+        return v;
+    };
+    Check(credits() == 1250, "... its bounty: 100.0 + 25.0 = " + std::to_string(credits() / 10) + "." +
+                                 std::to_string(credits() % 10) + " credits");
     shot("boom");
 
     // The other one, lined up on us and close: it shoots
@@ -196,8 +290,8 @@ int main() {
             // its arrows: facing us (side -x, roof +y, nose -z)
             const int arrows[9] = {-16384, 0, 0, 0, 16384, 0, 0, 0, -16384};
             for (int k = 0; k < 9; ++k) {
-                m.Poke(kObjW + (9 + 2 * k) * kMaxObj + q, uint8_t(arrows[k]));
-                m.Poke(kObjW + (10 + 2 * k) * kMaxObj + q, uint8_t(arrows[k] >> 8));
+                m.Poke(kObjW + (12 + 2 * k) * kMaxObj + q, uint8_t(arrows[k]));
+                m.Poke(kObjW + (13 + 2 * k) * kMaxObj + q, uint8_t(arrows[k] >> 8));
             }
             m.Poke(kAi + q, 0);
             m.Run(50 * kMs);
@@ -258,6 +352,85 @@ int main() {
           "right stick down: the throttle into reverse, we back away (speed " + std::to_string(vz() / 256) +
               ", the station z " + std::to_string(sz0) + " -> " + std::to_string(coord(0, 2)) + ")");
     shot("reverse");
+
+    // ---- Milestone 2: docking, the station, the market, cargo ----
+    // A bump: the slot ahead but we're rolled 60 degrees to it
+    m.Pads().sticks[1][1] = 128;
+    clear_pirates();
+    m.Poke(kNewton, 0);
+    place_station(0, 0, 600, 1.05);
+    set_speed(0x0800);
+    const int shb = m.Peek(kShield);
+    const bool bumped = run_until(2500, [&] { return m.Peek(kShield) < shb; });
+    Check(bumped && m.Peek(kState) == S_PLAY, "rolled 60 degrees to the slot: we hit the hull (shield " +
+                                                  std::to_string(shb) + " -> " + std::to_string(m.Peek(kShield)) + ")");
+    // Docking: lined up, slow, straight in
+    clear_pirates();
+    place_station(0, 0, 700, 0.0);
+    set_speed(0x0800);
+    m.Run(400 * kMs);
+    shot("approach");
+    Check(run_until(3000, [&] { return m.Peek(kState) == S_DOCKING; }), "lined up and slow: into the slot, docking");
+    m.Run(500 * kMs);
+    shot("tube");
+    Check(run_until(3000, [&] { return m.Peek(kState) == S_STATION; }) && m.Peek(kShield) == 255 &&
+              m.Peek(kEnergy) == 255,
+          "docked: the station's screens, repaired");
+    m.Run(500 * kMs);
+    shot("market");
+    // The market: buy a ton of food, sell it back
+    m.Poke(kStock, 10);
+    const int cr0 = credits();
+    press2(11);                                          // R1: buy
+    const int cr1 = credits();
+    Check(m.Peek(kCargo) == 1 && m.Peek(kStock) == 9 && cr1 < cr0,
+          "R1: a ton of food bought (" + std::to_string(cr0 - cr1) + " tenths of a credit)");
+    press2(15);                                          // SQUARE: sell
+    Check(m.Peek(kCargo) == 0 && credits() == cr0, "SQUARE: sold back, the credits as they were");
+    // Equipment: a fuel scoop (200.0)
+    press2(5);                                           // RIGHT: the next page
+    Check(m.Peek(kPage) == 1, "RIGHT: the equipment page");
+    press2(11);
+    Check(m.Peek(kScoop) == 0 && credits() == cr0, "100 credits: not enough for a fuel scoop");
+    m.Poke(kCredits + 0, 0x00);                          // 1000.0 credits
+    m.Poke(kCredits + 1, 0x00);
+    m.Poke(kCredits + 2, 0x01);
+    m.Poke(kCredits + 3, 0x00);
+    press2(11);
+    Check(m.Peek(kScoop) == 1 && credits() == 8000, "with 1000: the fuel scoop fitted, 800.0 left");
+    m.Run(200 * kMs);
+    shot("equipment");
+    // Launch
+    press2(3);                                           // START
+    Check(run_until(500, [&] { return m.Peek(kState) == S_LAUNCH; }), "START: launching");
+    Check(run_until(3000, [&] { return m.Peek(kState) == S_PLAY; }) && coord(0, 2) < 0,
+          "out of the tube: flying, the station behind us (z " + std::to_string(coord(0, 2)) + ")");
+    m.Run(300 * kMs);
+    shot("launched");
+    // Scooping a canister (of ore) ahead
+    clear_pirates();
+    m.Poke(kType + 5, T_CARGO);
+    m.Poke(kShape + 5, SH_CANISTER);
+    m.Poke(kTmr + 5, 3);                                 // O_TMR: what's in it (ORE)
+    set_coord(5, 0, 0);
+    set_coord(5, 1, 0);
+    set_coord(5, 2, 300);
+    {
+        const int a[9] = {-16384, 0, 0, 0, 16384, 0, 0, 0, -16384};
+        set_arrows(5, a);
+    }
+    m.Poke(kSpd + 5, 0);                                 // (O_SPD: it drifts, no engine)
+    set_speed(0x0600);
+    const bool gone = run_until(1500, [&] { return m.Peek(kType + 5) == T_NONE; });
+    Check(gone && m.Peek(kCargo + 3) == 1, "a canister ahead, a fuel scoop fitted: scooped (1 t of ore; scoop " +
+                                               std::to_string(m.Peek(kScoop)) + ", gone " + std::to_string(gone) +
+                                               ", z " + std::to_string(coord(5, 2)) + ")");
+    dock_computer();
+    Check(run_until(3000, [&] { return m.Peek(kState) == S_STATION; }), "docked again");
+    key(0x29, 60);                                       // ESC on the station: the title
+    Check(run_until(500, [&] { return m.Peek(kState) == S_TITLE; }), "ESC at the station: the title");
+    key(0x28, 60);                                       // (a game again, to leave it as before)
+    run_until(500, [&] { return m.Peek(kState) == S_PLAY; });
     key(0x29, 60);
     Check(run_until(500, [&] { return m.Peek(kState) == S_TITLE; }), "ESC: the title again");
     key(0x29, 60);
